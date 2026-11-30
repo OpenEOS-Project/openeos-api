@@ -10,11 +10,17 @@ import {
   localMonthRange,
   monthKey,
   monthlyPhase,
+  keepReasonFor,
   nextMonthEvents,
   plannedDeactivationFor,
   postponedDeactivation,
+  upcomingEvents,
 } from './tse-monthly';
-import { parseTseLifecycle, tseSettingsFromEnv } from './tse.config';
+import {
+  parseKeepWindowMonths,
+  parseTseLifecycle,
+  tseSettingsFromEnv,
+} from './tse.config';
 
 const event = (
   id: string,
@@ -319,9 +325,9 @@ describe('next month already booked (decision 2026-11-06)', () => {
     });
   });
 
-  it('outlook: a month gap ends the chain (only the directly following month counts)', () => {
+  it('outlook with TSE_KEEP_WINDOW_MONTHS=1: a month gap ends the chain (only the directly following month counts)', () => {
     const jan = event('jan', berlinTime(2027, 1, 9, 10));
-    expect(deactivationOutlook([jan], planned).months).toEqual([]);
+    expect(deactivationOutlook([jan], planned, 6, 24, 1).months).toEqual([]);
   });
 
   it('currentKeep: only the latest, not revoked entry that led to the current date', () => {
@@ -351,5 +357,139 @@ describe('next month already booked (decision 2026-11-06)', () => {
     expect(
       currentKeep({ plannedDeactivationAt: planned, metadata: {} }),
     ).toBeNull();
+  });
+});
+
+describe('keep window: next paid event within 3 months (decision 2026-11-30)', () => {
+  // Monatsende November: M = 2026-11, Fenster = Dezember, Januar, Februar.
+  const planned = berlinTime(2026, 11, 30, 20);
+  const on = (id: string, y: number, m: number, d: number) =>
+    event(id, berlinTime(y, m, d, 14), berlinTime(y, m, d, 23));
+
+  it.each([
+    [1, 2026, 12, '2026-12', 'paid_event_next_month'],
+    [2, 2027, 1, '2027-01', 'paid_event_within_window'],
+    [3, 2027, 2, '2027-02', 'paid_event_within_window'],
+  ] as const)(
+    'gap %i month(s): keeps (event in %i-%i)',
+    (gap, y, m, eventMonth, reason) => {
+      const found = upcomingEvents([on('fest', y, m, 13)], planned);
+      expect(found).toEqual({
+        events: [expect.objectContaining({ id: 'fest' })],
+        monthsAhead: gap,
+        eventMonth,
+      });
+      expect(keepReasonFor(found!.monthsAhead)).toBe(reason);
+    },
+  );
+
+  it('gap 4 months (event in March): no keep, deactivated at month end', () => {
+    expect(upcomingEvents([on('maerz', 2027, 3, 6)], planned)).toBeNull();
+    expect(deactivationOutlook([on('maerz', 2027, 3, 6)], planned)).toEqual({
+      at: planned,
+      months: [],
+    });
+  });
+
+  it('picks the nearest month and all its events', () => {
+    const found = upcomingEvents(
+      [
+        on('feb', 2027, 2, 6),
+        on('jan-a', 2027, 1, 9),
+        on('jan-b', 2027, 1, 23),
+      ],
+      planned,
+    );
+    expect(found?.monthsAhead).toBe(2);
+    expect(found?.events.map((e) => e.id)).toEqual(['jan-a', 'jan-b']);
+  });
+
+  it('respects the window size (config): 1 = only next month, 0 = never', () => {
+    const jan = on('jan', 2027, 1, 9);
+    expect(upcomingEvents([jan], planned, 1)).toBeNull();
+    expect(upcomingEvents([jan], planned, 2)?.monthsAhead).toBe(2);
+    expect(upcomingEvents([on('dec', 2026, 12, 5)], planned, 0)).toBeNull();
+    expect(
+      upcomingEvents([on('apr', 2027, 4, 5)], planned, 5)?.monthsAhead,
+    ).toBe(5);
+  });
+
+  it('the overhang until 06:00 on the 1st of M+1 does not count; an event spanning into the window does', () => {
+    const party = event(
+      'party',
+      berlinTime(2026, 11, 30, 18),
+      berlinTime(2026, 12, 1, 3),
+    );
+    expect(upcomingEvents([party], planned)).toBeNull();
+    // Fest vom 30. Januar bis 2. Februar: zaehlt im Januar (2 Monate).
+    const spanning = event(
+      'spanning',
+      berlinTime(2027, 1, 30, 10),
+      berlinTime(2027, 2, 2, 22),
+    );
+    expect(upcomingEvents([spanning], planned)?.monthsAhead).toBe(2);
+    // Fest vom 28. Februar bis 2. März: beginnt im Februar (3 Monate).
+    const late = event(
+      'late',
+      berlinTime(2027, 2, 28, 10),
+      berlinTime(2027, 3, 2, 22),
+    );
+    expect(upcomingEvents([late], planned)?.monthsAhead).toBe(3);
+  });
+
+  it('works across the year change and with leap years', () => {
+    const dec = berlinTime(2027, 12, 31, 20);
+    expect(upcomingEvents([on('mar', 2028, 3, 1)], dec)?.monthsAhead).toBe(3);
+    expect(upcomingEvents([on('feb29', 2028, 2, 29)], dec)?.eventMonth).toBe(
+      '2028-02',
+    );
+  });
+
+  it('outlook chains idle months until the event month (gap 3 → Dec, Jan idle, then Feb)', () => {
+    const feb = on('fest', 2027, 2, 13);
+    const outlook = deactivationOutlook([feb], planned);
+    expect(
+      outlook.months.map((m) => [
+        m.month,
+        m.reason,
+        m.monthsAhead,
+        m.eventMonth,
+      ]),
+    ).toEqual([
+      ['2026-12', 'paid_event_within_window', 3, '2027-02'],
+      ['2027-01', 'paid_event_within_window', 2, '2027-02'],
+      ['2027-02', 'paid_event_next_month', 1, '2027-02'],
+    ]);
+    expect(outlook.at).toEqual(berlinTime(2027, 2, 28, 20));
+  });
+
+  it('outlook continues over several events and ends at a gap larger than the window', () => {
+    const outlook = deactivationOutlook(
+      [on('jan', 2027, 1, 9), on('mar', 2027, 3, 20), on('aug', 2027, 8, 1)],
+      planned,
+    );
+    expect(outlook.months.map((m) => m.month)).toEqual([
+      '2026-12',
+      '2027-01',
+      '2027-02',
+      '2027-03',
+    ]);
+    // Nach März: August ist 5 Monate entfernt → Abmeldung Ende März.
+    expect(outlook.at).toEqual(berlinTime(2027, 3, 31, 20));
+  });
+
+  it('TSE_KEEP_WINDOW_MONTHS: default 3, 0–12 allowed, invalid → default', () => {
+    expect(parseKeepWindowMonths(undefined)).toBe(3);
+    expect(parseKeepWindowMonths('')).toBe(3);
+    expect(parseKeepWindowMonths('1')).toBe(1);
+    expect(parseKeepWindowMonths('0')).toBe(0);
+    expect(parseKeepWindowMonths('12')).toBe(12);
+    expect(parseKeepWindowMonths('13')).toBe(3);
+    expect(parseKeepWindowMonths('2.5')).toBe(3);
+    expect(parseKeepWindowMonths('abc')).toBe(3);
+    expect(tseSettingsFromEnv({}).keepWindowMonths).toBe(3);
+    expect(
+      tseSettingsFromEnv({ TSE_KEEP_WINDOW_MONTHS: '2' }).keepWindowMonths,
+    ).toBe(2);
   });
 });

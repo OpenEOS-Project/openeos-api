@@ -8,6 +8,10 @@ import {
   isInsideDir,
   privateStorageFromEnv,
 } from '../../common/storage/private-storage';
+import {
+  DEFAULT_KEEP_WINDOW_MONTHS,
+  MAX_KEEP_WINDOW_MONTHS,
+} from './tse-monthly';
 
 export type TseProviderName = 'none' | 'swissbit';
 /**
@@ -66,6 +70,13 @@ export const SWISSBIT_PROD_URL = 'https://web-tse.de';
 export interface TseSettings {
   provider: TseProviderName;
   lifecycle: TseLifecycle;
+  /**
+   * `TSE_KEEP_WINDOW_MONTHS` (Standard 3, 0–12): Lebenszyklus `monthly`
+   * behaelt die TSE zum Monatsende, wenn die naechste bezahlte
+   * Veranstaltung in einem der naechsten so vielen Kalendermonate beginnt
+   * (1 = nur Folgemonat wie vor 2026-11-30, 0 = nie).
+   */
+  keepWindowMonths: number;
   swissbit: {
     baseUrl: string;
     vendorClient: string;
@@ -113,6 +124,18 @@ function intValue(
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+/** `TSE_KEEP_WINDOW_MONTHS` lesen: ganze Zahl 0–12, sonst Standard 3. */
+export function parseKeepWindowMonths(raw: string | undefined): number {
+  const text = (raw ?? '').trim();
+  if (!text) return DEFAULT_KEEP_WINDOW_MONTHS;
+  const parsed = Number(text);
+  return Number.isInteger(parsed) &&
+    parsed >= 0 &&
+    parsed <= MAX_KEEP_WINDOW_MONTHS
+    ? parsed
+    : DEFAULT_KEEP_WINDOW_MONTHS;
+}
+
 export function tseSettingsFromEnv(
   env: Record<string, string | undefined>,
 ): TseSettings {
@@ -144,6 +167,7 @@ export function tseSettingsFromEnv(
   return {
     provider,
     lifecycle,
+    keepWindowMonths: parseKeepWindowMonths(env.TSE_KEEP_WINDOW_MONTHS),
     swissbit: {
       baseUrl: value(env, 'SWISSBIT_BASE_URL') || SWISSBIT_PROD_URL,
       vendorClient: value(env, 'SWISSBIT_VENDOR_CLIENT'),
@@ -180,6 +204,7 @@ export class TseConfig {
     const keys = [
       'TSE_PROVIDER',
       'TSE_LIFECYCLE',
+      'TSE_KEEP_WINDOW_MONTHS',
       'SWISSBIT_BASE_URL',
       'SWISSBIT_VENDOR_CLIENT',
       'SWISSBIT_VENDOR_SECRET',
@@ -230,5 +255,10 @@ export class TseConfig {
 
   get lifecycle(): TseLifecycle {
     return this.settings.lifecycle;
+  }
+
+  /** `TSE_KEEP_WINDOW_MONTHS` (Standard 3). */
+  get keepWindowMonths(): number {
+    return this.settings.keepWindowMonths ?? DEFAULT_KEEP_WINDOW_MONTHS;
   }
 }

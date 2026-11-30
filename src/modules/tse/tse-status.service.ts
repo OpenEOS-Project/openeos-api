@@ -16,6 +16,7 @@ import { TseUnitService } from './tse-unit.service';
 import type { TseReceiptView } from './tse-view';
 import type { TsePostponement } from './tse-monthly-cycle.service';
 import {
+  DEFAULT_KEEP_WINDOW_MONTHS,
   currentKeep,
   deactivationOutlook,
   keepsOf,
@@ -75,10 +76,22 @@ export function postponementsOf(unit: Pick<TseUnit, 'metadata'>) {
  */
 export interface TseLifecycleOutlook {
   expectedDeactivationAt: string;
+  /** `TSE_KEEP_WINDOW_MONTHS` (Standard 3). */
+  keepWindowMonths: number;
   months: {
     month: string;
+    /**
+     * `paid_event_next_month` | `paid_event_running` |
+     * `paid_event_within_window` (naechste Veranstaltung erst in 2 bis
+     * `keepWindowMonths` Monaten — der Monat laeuft ohne Veranstaltung,
+     * die Kosten traegt OpenEOS).
+     */
     reason: KeepReason;
     decided: boolean;
+    /** Abstand der Veranstaltung in Monaten (1 = in `month`), sonst null. */
+    monthsAhead: number | null;
+    /** Monat der Veranstaltung (`YYYY-MM`), sonst null. */
+    eventMonth: string | null;
     events: {
       id: string;
       name: string;
@@ -91,13 +104,21 @@ export interface TseLifecycleOutlook {
 export function lifecycleOutlookOf(
   unit: Pick<TseUnit, 'state' | 'plannedDeactivationAt' | 'metadata'>,
   events: readonly PaidEventSpan[],
+  keepWindowMonths: number = DEFAULT_KEEP_WINDOW_MONTHS,
 ): TseLifecycleOutlook | null {
   if (unit.state !== 'active' || !unit.plannedDeactivationAt) return null;
   const planned = new Date(unit.plannedDeactivationAt);
   const decided = currentKeep(unit);
-  const outlook = deactivationOutlook(events, planned, businessDayStartHour());
+  const outlook = deactivationOutlook(
+    events,
+    planned,
+    businessDayStartHour(),
+    24,
+    keepWindowMonths,
+  );
   return {
     expectedDeactivationAt: outlook.at.toISOString(),
+    keepWindowMonths,
     months: [
       ...(decided
         ? [
@@ -105,6 +126,8 @@ export function lifecycleOutlookOf(
               month: decided.month,
               reason: decided.reason,
               decided: true,
+              monthsAhead: decided.monthsAhead ?? 1,
+              eventMonth: decided.eventMonth ?? decided.month,
               events: decided.events,
             },
           ]
@@ -113,6 +136,8 @@ export function lifecycleOutlookOf(
         month: m.month,
         reason: m.reason,
         decided: false,
+        monthsAhead: m.monthsAhead ?? null,
+        eventMonth: m.eventMonth ?? null,
         events: m.events.map((e) => ({
           id: e.id,
           name: e.name,
@@ -349,7 +374,7 @@ export class TseStatusService {
       unit.organizationId,
       new Date(unit.plannedDeactivationAt),
     );
-    return lifecycleOutlookOf(unit, events);
+    return lifecycleOutlookOf(unit, events, this.config.keepWindowMonths);
   }
 
   async transactions(

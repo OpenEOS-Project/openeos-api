@@ -467,6 +467,7 @@ Die vollständige, kommentierte Liste steht in `.env.example` (Entwicklung) und 
 | `TSE_PROVIDER` | Cloud-TSE: `none` oder `swissbit` (siehe „Cloud-TSE“) | none |
 | `TSE_COMING_SOON` | `true`: ohne eingerichteten Provider kündigt die gehostete Installation die Cloud-TSE als „Bald verfügbar“ an (`availability: 'coming_soon'`); eigene Installationen ignorieren den Wert | false |
 | `TSE_LIFECYCLE` | `monthly` (TSE läuft für den Monat der Veranstaltung, Abmeldung am letzten Tag 20:00 Berlin; `per_event` = alter Name) oder `persistent` (TSE bleibt aktiv) | monthly |
+| `TSE_KEEP_WINDOW_MONTHS` | Nur `monthly`: TSE zum Monatsende behalten, wenn die nächste bezahlte Veranstaltung in einem der nächsten N Kalendermonate beginnt (Paket S: 10 € Aktivierung vs. 3,90 €/Monat; die Leermonate trägt der Betreiber). 1 = nur Folgemonat, 0 = nie, max. 12 | 3 |
 | `SWISSBIT_BASE_URL` | Swissbit Cloud-TSE 2 (Dev: `https://dev.web-tse.de`) | https://web-tse.de |
 | `SWISSBIT_VENDOR_CLIENT` / `SWISSBIT_VENDOR_SECRET` | Vendor-Zugang (Billing API: Credit Token anlegen, Nutzungsbericht, Notfall-Deaktivierung) | – |
 | `SWISSBIT_CREDIT_CLIENT_ID` / `SWISSBIT_CREDIT_CLIENT_SECRET` | Credit Token der Plattform, legt TSEs an (`pnpm tse:create-credit-token`) | – |
@@ -645,10 +646,16 @@ Integration `tse` wie SumUp (Plan und API-Vertrag:
   Export-Lauf den automatischen Abmelde-Export ab. Laufen um 20:00 die
   Geschäftstage (6–6 Uhr) einer bezahlten Veranstaltung, bleibt die TSE
   bis zum Ende des Folgemonats (Protokoll `tse_deactivation_postponed`
-  mit Kostenhinweis). Lauf alle 15 Minuten, Wiederholung mit Backoff; um
+  mit Kostenhinweis). Beginnt die nächste bezahlte Veranstaltung in einem
+  der nächsten `TSE_KEEP_WINDOW_MONTHS` Kalendermonate (Standard 3), bleibt
+  die TSE ebenfalls einen Monat länger (`metadata.keeps[]`, Protokoll
+  `tse_kept_for_next_month` mit `monthsAhead`), monatlich neu entschieden;
+  Stornierung bis zum Monatswechsel → `tse_keep_revoked`, doch abgemeldet.
+  Lauf alle 15 Minuten, Wiederholung mit Backoff; um
   22:00 noch aktiv → Mail an `ADMIN_NOTIFY_EMAIL` und roter Hinweis in
   `GET /admin/tse/alerts`. Täglich 07:00 Prüfung: aktive TSE in einem Monat
-  ohne bezahlte Veranstaltung → Mail.
+  ohne bezahlte Veranstaltung → Mail (nicht, wenn sie für eine Veranstaltung
+  im Fenster behalten wurde).
 - **Exporte**: Täglich 06:15 (Berlin) holt der Server alle Exporte (auch
   Swissbits automatische Nachtexporte) als TAR mit SHA-256 nach
   `TSE_EXPORT_DIR/<org>/<seriennummer>/<zeitraum>_<zufall>.tar` und löscht sie erst

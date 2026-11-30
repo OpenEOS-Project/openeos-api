@@ -188,22 +188,43 @@ export function isDeactivationOverdue(
 }
 
 // ------------------------------------------------ Folgemonat (2026-11-06)
+// ------------------------------- Fenster von 3 Monaten (2026-11-30)
 
 /**
- * Beginn (`startHour` Uhr Berlin) des ersten Geschaeftstags im Monat nach
- * dem Monat von `at` und des ersten Geschaeftstags im Monat danach.
+ * Standard fuer `TSE_KEEP_WINDOW_MONTHS` (Entscheidung 2026-11-30):
+ * Swissbit Paket S kostet 10 € Aktivierung je TSE und 3,90 € je aktivem
+ * Monat. Ein Leerlaufmonat ist also billiger als eine neue TSE, bis zu
+ * zwei Leerlaufmonate (7,80 €) auch — drei (11,70 €) nicht mehr. Deshalb
+ * bleibt die TSE, wenn die naechste bezahlte Veranstaltung in einem der
+ * naechsten **3** Kalendermonate beginnt (M+1, M+2 oder M+3).
  */
-function nextMonthBusinessRange(
-  at: Date,
+export const DEFAULT_KEEP_WINDOW_MONTHS = 3;
+/** Obergrenze fuer `TSE_KEEP_WINDOW_MONTHS` (Prognose rechnet so weit). */
+export const MAX_KEEP_WINDOW_MONTHS = 12;
+
+/**
+ * Beginn (`startHour` Uhr Berlin) des ersten Geschaeftstags im Monat
+ * `offset` Monate nach dem Monat von `at` (offset 1 = Folgemonat).
+ */
+function monthBusinessStart(at: Date, offset: number, startHour: number): Date {
+  const p = localParts(at);
+  const index = p.year * 12 + (p.month - 1) + offset;
+  return berlinTime(Math.floor(index / 12), (index % 12) + 1, 1, startHour);
+}
+
+/** Veranstaltungen mit einem Geschaeftstag, der in [from, to) beginnt. */
+function eventsWithBusinessDayIn<T extends PaidEventSpan>(
+  events: readonly T[],
+  range: { from: Date; to: Date },
   startHour: number,
-): { from: Date; to: Date } {
-  const next = localParts(localMonthRange(at).to);
-  const afterYear = next.month === 12 ? next.year + 1 : next.year;
-  const afterMonth = next.month === 12 ? 1 : next.month + 1;
-  return {
-    from: berlinTime(next.year, next.month, 1, startHour),
-    to: berlinTime(afterYear, afterMonth, 1, startHour),
-  };
+): T[] {
+  return events.filter((event) => {
+    const span = businessSpan(event, startHour);
+    return (
+      span.from.getTime() < range.to.getTime() &&
+      span.to.getTime() > range.from.getTime()
+    );
+  });
 }
 
 /**
@@ -221,59 +242,135 @@ export function nextMonthEvents<T extends PaidEventSpan>(
   at: Date,
   startHour = 6,
 ): T[] {
-  const next = nextMonthBusinessRange(at, startHour);
-  return events.filter((event) => {
-    const span = businessSpan(event, startHour);
-    return (
-      span.from.getTime() < next.to.getTime() &&
-      span.to.getTime() > next.from.getTime()
-    );
-  });
+  return eventsWithBusinessDayIn(
+    events,
+    {
+      from: monthBusinessStart(at, 1, startHour),
+      to: monthBusinessStart(at, 2, startHour),
+    },
+    startHour,
+  );
 }
 
-/** Warum die TSE ueber einen Monatswechsel hinaus aktiv bleibt. */
-export type KeepReason = 'paid_event_next_month' | 'paid_event_running';
+/** Naechste bezahlte Veranstaltung(en) im Fenster und ihr Abstand. */
+export interface UpcomingEvents<T extends PaidEventSpan = PaidEventSpan> {
+  /** Veranstaltungen im naechstgelegenen Monat mit Geschaeftstag. */
+  events: T[];
+  /** Abstand in Kalendermonaten zum Monat von `at` (1 = Folgemonat). */
+  monthsAhead: number;
+  /** Monat der Veranstaltung (`YYYY-MM`). */
+  eventMonth: string;
+}
+
+/**
+ * Verallgemeinerung von `nextMonthEvents` (Entscheidung 2026-11-30): die
+ * naechste bezahlte Veranstaltung, deren erster Geschaeftstag in einem der
+ * `windowMonths` Monate nach dem Monat von `at` beginnt (M+1 … M+window).
+ * `null`, wenn im Fenster nichts gebucht ist (oder `windowMonths` = 0).
+ * Wie beim Folgemonat zaehlt der Ueberhang bis 6 Uhr am 1. nicht.
+ */
+export function upcomingEvents<T extends PaidEventSpan>(
+  events: readonly T[],
+  at: Date,
+  windowMonths: number = DEFAULT_KEEP_WINDOW_MONTHS,
+  startHour = 6,
+): UpcomingEvents<T> | null {
+  for (let offset = 1; offset <= windowMonths; offset++) {
+    const from = monthBusinessStart(at, offset, startHour);
+    const found = eventsWithBusinessDayIn(
+      events,
+      { from, to: monthBusinessStart(at, offset + 1, startHour) },
+      startHour,
+    );
+    if (found.length > 0) {
+      return { events: found, monthsAhead: offset, eventMonth: monthKey(from) };
+    }
+  }
+  return null;
+}
+
+/**
+ * Warum die TSE ueber einen Monatswechsel hinaus aktiv bleibt:
+ * - `paid_event_next_month`: bezahlte Veranstaltung im Folgemonat,
+ * - `paid_event_within_window`: naechste bezahlte Veranstaltung erst in 2
+ *   bis `TSE_KEEP_WINDOW_MONTHS` Monaten (Leerlaufmonat billiger als eine
+ *   neue TSE; die Zwischenmonate traegt OpenEOS),
+ * - `paid_event_running`: Veranstaltung laeuft zum Termin.
+ */
+export type KeepReason =
+  | 'paid_event_next_month'
+  | 'paid_event_within_window'
+  | 'paid_event_running';
+
+/** Grund fuer eine Behalten-Entscheidung nach Abstand zur Veranstaltung. */
+export function keepReasonFor(
+  monthsAhead: number,
+): 'paid_event_next_month' | 'paid_event_within_window' {
+  return monthsAhead <= 1
+    ? 'paid_event_next_month'
+    : 'paid_event_within_window';
+}
 
 export interface OutlookMonth<T extends PaidEventSpan = PaidEventSpan> {
   /** Monat, in dem die TSE zusaetzlich aktiv bleibt (`YYYY-MM`). */
   month: string;
   reason: KeepReason;
   events: T[];
+  /**
+   * Bei `paid_event_next_month`/`paid_event_within_window`: Abstand der
+   * Veranstaltung in Monaten ab dem Monat vor `month` (1 = in `month`)
+   * und ihr Monat.
+   */
+  monthsAhead?: number;
+  eventMonth?: string;
 }
 
 /**
  * Voraussichtliche Abmeldung ab dem Termin `planned` nach den Regeln des
- * Monatslaufs: laeuft zum Termin eine bezahlte Veranstaltung oder hat der
- * Folgemonat eine, bleibt die TSE einen Monat laenger — so lange, bis ein
- * Monatsende keinen Grund mehr hat (hoechstens `maxMonths` Monate).
+ * Monatslaufs: laeuft zum Termin eine bezahlte Veranstaltung oder beginnt
+ * die naechste innerhalb von `windowMonths` Monaten, bleibt die TSE einen
+ * Monat laenger — so lange, bis ein Monatsende keinen Grund mehr hat
+ * (hoechstens `maxMonths` Monate).
  */
 export function deactivationOutlook<T extends PaidEventSpan>(
   events: readonly T[],
   planned: Date,
   startHour = 6,
   maxMonths = 24,
+  windowMonths: number = DEFAULT_KEEP_WINDOW_MONTHS,
 ): { at: Date; months: OutlookMonth<T>[] } {
   const months: OutlookMonth<T>[] = [];
   let current = planned;
   for (let i = 0; i < maxMonths; i++) {
     const running = blockingEvents(events, current, startHour);
-    const booked = running.length
-      ? []
-      : nextMonthEvents(events, current, startHour);
-    if (running.length === 0 && booked.length === 0) break;
+    const upcoming = running.length
+      ? null
+      : upcomingEvents(events, current, windowMonths, startHour);
+    if (running.length === 0 && !upcoming) break;
     current = plannedDeactivationOfNextMonth(current);
-    months.push({
-      month: monthKey(current),
-      reason: running.length ? 'paid_event_running' : 'paid_event_next_month',
-      events: running.length ? running : booked,
-    });
+    months.push(
+      upcoming
+        ? {
+            month: monthKey(current),
+            reason: keepReasonFor(upcoming.monthsAhead),
+            events: upcoming.events,
+            monthsAhead: upcoming.monthsAhead,
+            eventMonth: upcoming.eventMonth,
+          }
+        : {
+            month: monthKey(current),
+            reason: 'paid_event_running',
+            events: running,
+          },
+    );
   }
   return { at: current, months };
 }
 
 /**
- * Eintrag in `tse_units.metadata.keeps` (Entscheidung 2026-11-06): die TSE
- * bleibt zum Monatsende, weil der Verein im Folgemonat schon eine bezahlte
+ * Eintrag in `tse_units.metadata.keeps` (Entscheidung 2026-11-06, Fenster
+ * 2026-11-30): die TSE bleibt zum Monatsende, weil der Verein im Folgemonat
+ * oder innerhalb von `TSE_KEEP_WINDOW_MONTHS` Monaten schon eine bezahlte
  * Veranstaltung hat. Bis `recheckUntil` (Monatswechsel) prueft jeder Lauf
  * nach; ist die Veranstaltung bis dahin storniert/erstattet, wird der
  * Eintrag widerrufen (`revokedAt`) und die TSE doch abgemeldet.
@@ -284,7 +381,16 @@ export interface TseKeep {
   from: string;
   /** Neuer Termin (Ende des Folgemonats). */
   to: string;
-  reason: 'paid_event_next_month';
+  reason: 'paid_event_next_month' | 'paid_event_within_window';
+  /**
+   * Abstand der Veranstaltung in Kalendermonaten (1 = Folgemonat, bis
+   * `TSE_KEEP_WINDOW_MONTHS`) und ihr Monat (`YYYY-MM`). Fehlt bei
+   * Eintraegen von vor 2026-11-30 (dann immer 1).
+   */
+  monthsAhead?: number;
+  eventMonth?: string;
+  /** `TSE_KEEP_WINDOW_MONTHS` zum Zeitpunkt der Entscheidung. */
+  windowMonths?: number;
   /** Monat, in dem die TSE dadurch weiterlaeuft (`YYYY-MM`). */
   month: string;
   events: {

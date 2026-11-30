@@ -71,6 +71,8 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
     },
   );
   const orgIds: string[] = [];
+  /** TseConfig-Ersatz; `keepWindowMonths` setzen einzelne Tests. */
+  let config: { keepWindowMonths: number } & Record<string, unknown>;
 
   beforeAll(async () => {
     for (const level of ['log', 'warn', 'error'] as const) {
@@ -91,11 +93,12 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
     });
     await ds.initialize();
 
-    const config = {
+    config = {
       enabled: true,
       lifecycle: 'monthly',
+      keepWindowMonths: 3,
       settings: { swissbit: { productType: '850007' } },
-    } as unknown as TseConfig;
+    };
     units = new TseUnitService(
       ds.getRepository(TseUnit),
       ds.getRepository(Organization),
@@ -103,7 +106,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
       ds.getRepository(Event),
       ds.getRepository(TseTransaction),
       ds,
-      config,
+      config as unknown as TseConfig,
       { client, hasVendorCredentials: false } as never,
       {
         encrypt: (s: string) => `enc:${s}`,
@@ -119,7 +122,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
       ds.getRepository(TseUnit),
       ds.getRepository(TseExport),
       ds,
-      config,
+      config as unknown as TseConfig,
       units,
       { collect } as unknown as TseExportService,
       notify as unknown as TseNotifyService,
@@ -136,6 +139,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     exportSucceeds = true;
+    config.keepWindowMonths = 3;
     client.disableSecureElement.mockResolvedValue({
       value: null,
       requestId: 'r',
@@ -754,13 +758,181 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
       expect((await runAt(berlinTime(2027, 1, 31, 20)))[u]).toBe('deactivated');
     });
 
-    it('a gap month ends the chain: event in January only → deactivated end of November', async () => {
+    it('TSE_KEEP_WINDOW_MONTHS=1: a gap month ends the chain: event in January only → deactivated end of November', async () => {
+      config.keepWindowMonths = 1;
       const o = await org();
       await event(o, berlinTime(2027, 1, 16, 18), null);
       const u = await activeUnit(o, planned);
       expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe(
         'deactivated',
       );
+    });
+  });
+  describe('next paid event within the keep window (decision 2026-11-30)', () => {
+    const setBilling = (id: string, status: string) =>
+      ds.query(`UPDATE events SET billing_status = $2 WHERE id = $1`, [
+        id,
+        status,
+      ]);
+
+    it('gap 2 (January): kept through an idle December (within_window), no health alert, kept again, deactivated end of January', async () => {
+      const o = await org();
+      await event(
+        o,
+        berlinTime(2027, 1, 16, 18),
+        null,
+        'paid',
+        'Neujahrsempfang',
+      );
+      const u = await activeUnit(o, planned);
+
+      const outlook = lifecycleOutlookOf(
+        await ds.getRepository(TseUnit).findOneByOrFail({ id: u }),
+        await units.paidEventsAround(o, planned),
+        3,
+      );
+      expect(outlook?.expectedDeactivationAt).toBe('2027-01-31T19:00:00.000Z');
+      expect(
+        outlook?.months.map((m) => [
+          m.month,
+          m.reason,
+          m.monthsAhead,
+          m.eventMonth,
+        ]),
+      ).toEqual([
+        ['2026-12', 'paid_event_within_window', 2, '2027-01'],
+        ['2027-01', 'paid_event_next_month', 1, '2027-01'],
+      ]);
+
+      expect((await runAt(berlinTime(2026, 11, 30, 18)))[u]).toBe('keeping');
+      expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe('kept');
+      const row = await unitRow(u);
+      expect(row.planned_deactivation_at?.toISOString()).toBe(
+        '2026-12-31T19:00:00.000Z',
+      );
+      expect(row.metadata.keeps?.[0]).toMatchObject({
+        reason: 'paid_event_within_window',
+        monthsAhead: 2,
+        eventMonth: '2027-01',
+        windowMonths: 3,
+        month: '2026-12',
+      });
+      const kept = (await actions(o)).find(
+        (a) => a.action === 'tse_kept_for_next_month',
+      );
+      expect(kept?.details).toMatchObject({
+        reason: 'paid_event_within_window',
+        monthsAhead: 2,
+        costNote: expect.stringContaining('OpenEOS trägt ihn') as unknown,
+      });
+
+      // Dezember ohne Veranstaltung: erwartet, keine Warnung.
+      const december = await cycle.healthCheck(berlinTime(2026, 12, 15, 7));
+      expect(december.filter((i) => i.unitId === u)).toEqual([]);
+
+      expect((await runAt(berlinTime(2026, 12, 31, 20)))[u]).toBe('kept');
+      expect((await unitRow(u)).metadata.keeps?.[1]).toMatchObject({
+        reason: 'paid_event_next_month',
+        monthsAhead: 1,
+        month: '2027-01',
+      });
+      expect((await runAt(berlinTime(2027, 1, 31, 20)))[u]).toBe('deactivated');
+    });
+
+    it('gap 3 (February): chain over two idle months, deactivated end of February', async () => {
+      const o = await org();
+      await event(o, berlinTime(2027, 2, 13, 14), null, 'invoice', 'Fasching');
+      const u = await activeUnit(o, planned);
+      expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe('kept');
+      expect((await runAt(berlinTime(2026, 12, 31, 20)))[u]).toBe('kept');
+      const january = await cycle.healthCheck(berlinTime(2027, 1, 10, 7));
+      expect(january.filter((i) => i.unitId === u)).toEqual([]);
+      expect((await runAt(berlinTime(2027, 1, 31, 20)))[u]).toBe('kept');
+      expect(
+        (await unitRow(u)).metadata.keeps?.map((k) => [k.month, k.monthsAhead]),
+      ).toEqual([
+        ['2026-12', 3],
+        ['2027-01', 2],
+        ['2027-02', 1],
+      ]);
+      expect((await runAt(berlinTime(2027, 2, 28, 20)))[u]).toBe('deactivated');
+    });
+
+    it('gap 4 (March): deactivated at the end of November as before', async () => {
+      const o = await org();
+      await event(o, berlinTime(2027, 3, 6, 14), null);
+      const u = await activeUnit(o, planned);
+      expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe(
+        'deactivated',
+      );
+    });
+
+    it('window config 2: February (gap 3) is too far → deactivated', async () => {
+      config.keepWindowMonths = 2;
+      const o = await org();
+      await event(o, berlinTime(2027, 2, 13, 14), null);
+      const u = await activeUnit(o, planned);
+      expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe(
+        'deactivated',
+      );
+    });
+
+    it('event cancelled before the month change: keep revoked, normal deactivation', async () => {
+      const o = await org();
+      const feb = await event(o, berlinTime(2027, 2, 13, 14), null);
+      const u = await activeUnit(o, planned);
+      expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe('kept');
+      await setBilling(feb, 'none');
+      expect((await runAt(berlinTime(2026, 11, 30, 20, 15)))[u]).toBe(
+        'deactivated',
+      );
+      const revoked = (await actions(o)).find(
+        (a) => a.action === 'tse_keep_revoked',
+      );
+      expect(revoked?.reason).toContain('nächsten 3 Monaten');
+    });
+
+    it('event cancelled after the month change: idle month is reported by the health check, deactivated at month end', async () => {
+      const o = await org();
+      const jan = await event(o, berlinTime(2027, 1, 16, 18), null);
+      const u = await activeUnit(o, planned);
+      expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe('kept');
+      await setBilling(jan, 'none');
+      const issues = await cycle.healthCheck(berlinTime(2026, 12, 2, 7));
+      expect(issues.map((i) => [i.unitId, i.kind])).toContainEqual([
+        u,
+        'no_paid_event_this_month',
+      ]);
+      expect((await runAt(berlinTime(2026, 12, 31, 20)))[u]).toBe(
+        'deactivated',
+      );
+    });
+
+    it('cancelled, but another paid event is still within the window: keep stays', async () => {
+      const o = await org();
+      const dec = await event(o, berlinTime(2026, 12, 12, 15), null);
+      await event(o, berlinTime(2027, 2, 13, 14), null);
+      const u = await activeUnit(o, planned);
+      expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe('kept');
+      await setBilling(dec, 'none');
+      expect((await runAt(berlinTime(2026, 11, 30, 21)))[u]).toBe('kept');
+      expect((await unitRow(u)).state).toBe('active');
+    });
+
+    it('event spanning January into February: kept through December (gap 2), then postponed while it runs', async () => {
+      const o = await org();
+      await event(
+        o,
+        berlinTime(2027, 1, 29, 10),
+        berlinTime(2027, 2, 2, 22),
+        'paid',
+        'Wintermarkt',
+      );
+      const u = await activeUnit(o, planned);
+      expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe('kept');
+      expect((await runAt(berlinTime(2026, 12, 31, 20)))[u]).toBe('kept');
+      expect((await runAt(berlinTime(2027, 1, 31, 18)))[u]).toBe('postponed');
+      expect((await runAt(berlinTime(2027, 2, 28, 20)))[u]).toBe('deactivated');
     });
   });
 });

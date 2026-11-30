@@ -29,13 +29,16 @@ import {
   keepsOf,
   localMonthRange,
   monthKey,
+  keepReasonFor,
   monthlyPhase,
-  nextMonthEvents,
   plannedDeactivationFor,
   plannedDeactivationOfNextMonth,
   postponedDeactivation,
+  upcomingEvents,
+  DEFAULT_KEEP_WINDOW_MONTHS,
   type PaidEventSpan,
   type TseKeep,
+  type UpcomingEvents,
 } from './tse-monthly';
 import { TseNotifyService } from './tse-notify.service';
 import { rowsOf } from './tse-sql.util';
@@ -122,6 +125,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  *   `metadata.keeps`). Bis zum Monatswechsel prueft jeder Lauf nach — ist
  *   die Veranstaltung storniert/erstattet, wird doch abgemeldet
  *   (`tse_keep_revoked`).
+ * - **Fenster** (Entscheidung 2026-11-30, Swissbit Paket S: 10 €
+ *   Aktivierung, 3,90 € je Monat): beginnt die naechste bezahlte
+ *   Veranstaltung erst in M+2 … M+`TSE_KEEP_WINDOW_MONTHS` (Standard 3),
+ *   bleibt die TSE genauso — Leerlaufmonate sind billiger als eine neue
+ *   TSE und gehen auf OpenEOS, nicht auf den Verein. Jeden Monat neu
+ *   entschieden; ist die Luecke groesser, wird abgemeldet.
  * - **Garantie**: Fehler → Wiederholung mit Backoff; um 22:00 noch aktiv →
  *   Mail an den Betreiber (`tse_deactivation_overdue`) und roter Hinweis in
  *   der Super-Admin-Liste. Mehrere Instanzen: CronLockService je Lauf,
@@ -151,6 +160,11 @@ export class TseMonthlyCycleService {
 
   get active(): boolean {
     return this.config.enabled && this.config.lifecycle === 'monthly';
+  }
+
+  /** `TSE_KEEP_WINDOW_MONTHS` (Standard 3). */
+  get keepWindowMonths(): number {
+    return this.config.keepWindowMonths ?? DEFAULT_KEEP_WINDOW_MONTHS;
   }
 
   // ------------------------------------------------------------ Zeitplan
@@ -297,15 +311,21 @@ export class TseMonthlyCycleService {
       return 'postponed';
     }
 
-    // Folgemonat schon gebucht: TSE behalten. Entschieden wird erst zum
+    // Naechste bezahlte Veranstaltung im Fenster (Folgemonat bis
+    // TSE_KEEP_WINDOW_MONTHS): TSE behalten. Entschieden wird erst zum
     // Termin (20:00) — bis dahin kann die Veranstaltung noch storniert oder
     // kurzfristig gebucht werden. Kein Abschlussexport, die taeglichen
     // Exporte laufen weiter; Kassenabschluesse wie sonst.
-    const booked = nextMonthEvents(events, planned, businessDayStartHour());
-    if (booked.length > 0) {
+    const upcoming = upcomingEvents(
+      events,
+      planned,
+      this.keepWindowMonths,
+      businessDayStartHour(),
+    );
+    if (upcoming) {
       await this.closeBusinessDays(unit, now);
       if (phase === 'prepare') return 'keeping';
-      await this.keep(unit, planned, booked, now);
+      await this.keep(unit, planned, upcoming, now);
       return 'kept';
     }
 
@@ -387,15 +407,19 @@ export class TseMonthlyCycleService {
   private async keep(
     unit: TseUnit,
     planned: Date,
-    booked: PaidEventSpan[],
+    upcoming: UpcomingEvents,
     now: Date,
   ): Promise<void> {
+    const booked = upcoming.events;
     const to = plannedDeactivationOfNextMonth(planned);
     const entry: TseKeep = {
       at: now.toISOString(),
       from: planned.toISOString(),
       to: to.toISOString(),
-      reason: 'paid_event_next_month',
+      reason: keepReasonFor(upcoming.monthsAhead),
+      monthsAhead: upcoming.monthsAhead,
+      eventMonth: upcoming.eventMonth,
+      windowMonths: this.keepWindowMonths,
       month: monthKey(to),
       events: booked.map((e) => ({
         id: e.id,
@@ -409,6 +433,13 @@ export class TseMonthlyCycleService {
     const keeps = [...keepsOf(unit), entry].slice(-24);
     await this.writePlan(unit, to, 'keeps', keeps);
     const names = booked.map((e) => `„${e.name}“`).join(', ');
+    const nextMonth = upcoming.monthsAhead <= 1;
+    const eventMonthName = germanMonthOfKey(upcoming.eventMonth);
+    // Leerlaufmonat bis zur Veranstaltung: OpenEOS-Kosten, nicht dem
+    // Verein berechnet (wie die Ausnahme „laeuft zum Termin“).
+    const costNote = nextMonth
+      ? null
+      : `Die TSE bleibt im ${germanMonth(to)} ohne Veranstaltung aktiv – günstiger als eine neue TSE im ${eventMonthName}. Swissbit berechnet den Monat, OpenEOS trägt ihn.`;
     await this.units.audit(
       AdminAction.TSE_KEPT_FOR_NEXT_MONTH,
       unit.organizationId,
@@ -419,14 +450,21 @@ export class TseMonthlyCycleService {
           plannedDeactivationAt: entry.from,
           newPlannedDeactivationAt: entry.to,
           month: entry.month,
+          reason: entry.reason,
+          monthsAhead: upcoming.monthsAhead,
+          eventMonth: upcoming.eventMonth,
+          windowMonths: entry.windowMonths,
           eventId: booked[0].id,
           events: entry.events,
+          ...(costNote ? { costNote } : {}),
         },
-        reason: `Bezahlte Veranstaltung im ${germanMonth(to)} schon gebucht (${names}) – die TSE bleibt aktiv, keine neue Aktivierung.`,
+        reason: nextMonth
+          ? `Bezahlte Veranstaltung im ${germanMonth(to)} schon gebucht (${names}) – die TSE bleibt aktiv, keine neue Aktivierung.`
+          : `Nächste bezahlte Veranstaltung im ${eventMonthName} (${names}, in ${upcoming.monthsAhead} Monaten) – die TSE bleibt aktiv, keine neue Aktivierung. ${costNote}`,
       },
     );
     this.logger.log(
-      `TSE ${unit.serialNumber ?? unit.id} of org ${unit.organizationId}: kept for ${entry.month} (paid event booked: ${names}), next deactivation ${entry.to}`,
+      `TSE ${unit.serialNumber ?? unit.id} of org ${unit.organizationId}: kept for ${entry.month} (paid event in ${upcoming.eventMonth}, ${upcoming.monthsAhead} month(s) ahead: ${names}), next deactivation ${entry.to}`,
     );
   }
 
@@ -440,8 +478,13 @@ export class TseMonthlyCycleService {
     if (!keep) return 'idle';
     const from = new Date(keep.from);
     const events = await this.units.paidEventsAround(unit.organizationId, from);
-    const booked = nextMonthEvents(events, from, businessDayStartHour());
-    if (booked.length > 0) return 'kept';
+    const upcoming = upcomingEvents(
+      events,
+      from,
+      this.keepWindowMonths,
+      businessDayStartHour(),
+    );
+    if (upcoming) return 'kept';
 
     const keeps = keepsOf(unit).map((k, i, all) =>
       i === all.length - 1 ? { ...k, revokedAt: now.toISOString() } : k,
@@ -458,7 +501,10 @@ export class TseMonthlyCycleService {
           month: keep.month,
           events: keep.events,
         },
-        reason: `Keine bezahlte Veranstaltung mehr im ${germanMonth(new Date(keep.to))} – die TSE wird doch zum Monatsende abgemeldet.`,
+        reason:
+          (keep.monthsAhead ?? 1) <= 1
+            ? `Keine bezahlte Veranstaltung mehr im ${germanMonth(new Date(keep.to))} – die TSE wird doch zum Monatsende abgemeldet.`
+            : `Keine bezahlte Veranstaltung mehr in den nächsten ${this.keepWindowMonths} Monaten – die TSE wird doch zum Monatsende abgemeldet.`,
       },
     );
     this.logger.warn(
@@ -669,6 +715,28 @@ export class TseMonthlyCycleService {
   // ------------------------------------------------- Gesundheitspruefung
 
   /**
+   * Leerlaufmonat erwartet (Entscheidung 2026-11-30): die TSE wurde zum
+   * letzten Monatsende fuer eine Veranstaltung im Fenster behalten
+   * (`currentKeep` fuehrt zu diesem Monat) und es gibt weiterhin eine
+   * bezahlte Veranstaltung in den naechsten `TSE_KEEP_WINDOW_MONTHS`
+   * Monaten. Ist die weggefallen, meldet die Pruefung wie sonst.
+   */
+  private idleMonthCovered(
+    unit: TseUnit,
+    events: PaidEventSpan[],
+    now: Date,
+  ): boolean {
+    const keep = currentKeep(unit);
+    if (!keep || keep.month !== monthKey(now)) return false;
+    return !!upcomingEvents(
+      events,
+      now,
+      this.keepWindowMonths,
+      businessDayStartHour(),
+    );
+  }
+
+  /**
    * TSEs, die es so nicht geben duerfte: aktiv in einem Monat ohne bezahlte
    * Veranstaltung, ohne Termin oder mit ueberfaelliger Abmeldung.
    */
@@ -706,7 +774,10 @@ export class TseMonthlyCycleService {
         unit.organizationId,
         localMonthRange(now).from,
       );
-      if (eventsInMonth(events, now, businessDayStartHour()).length === 0) {
+      if (
+        eventsInMonth(events, now, businessDayStartHour()).length === 0 &&
+        !this.idleMonthCovered(unit, events, now)
+      ) {
         issues.push({ ...base, kind: 'no_paid_event_this_month' });
       }
     }
@@ -773,6 +844,12 @@ const MONTHS = [
   'November',
   'Dezember',
 ];
+
+/** `YYYY-MM` → „Februar 2027“. */
+function germanMonthOfKey(key: string): string {
+  const [year, month] = key.split('-').map(Number);
+  return `${MONTHS[month - 1]} ${year}`;
+}
 
 function germanMonth(at: Date): string {
   const p = localParts(at);
