@@ -1,3 +1,10 @@
+import {
+  isGermanState,
+  isWellFormedGermanTaxNumber,
+  normalizeWIdNr,
+  parseGermanTaxNumber,
+  type GermanState,
+} from '../../common/utils/german-tax-number';
 import type { Organization } from '../../database/entities/organization.entity';
 import { missingMasterData } from '../dsfinvk/dsfinvk-master';
 
@@ -8,6 +15,13 @@ import { missingMasterData } from '../dsfinvk/dsfinvk-master';
  * Organisationen mit Cloud-TSE zusaetzlich Steuernummer oder USt-IdNr.
  * (dieselben Felder wie Einstellungen → Steuerangaben, dieselbe Regel wie
  * `TSE_MASTER_DATA_REQUIRED`).
+ *
+ * Mitteilung nach § 146a Abs. 4 AO (Entscheidung 2026-11-30): bei einem
+ * Kauf mit Cloud-TSE in Deutschland ist die **Steuernummer** Pflicht (die
+ * USt-IdNr. ersetzt sie nicht, AEAO zu § 146a Nr. 1.16.2), im
+ * Laenderformat mit **Bundesland** (beim 13-stelligen Format ergibt es sich
+ * selbst), und der **Auftrag zur Uebermittlung** muss erteilt sein — ausser
+ * der Verein hat ihn ausdruecklich widerrufen (dann meldet er selbst).
  */
 export type PurchaseMasterDataField =
   | 'legalName'
@@ -15,7 +29,9 @@ export type PurchaseMasterDataField =
   | 'zip'
   | 'city'
   | 'taxNumber'
-  | 'vatId';
+  | 'taxState'
+  | 'vatId'
+  | 'transmissionMandate';
 
 export interface PurchaseMasterDataValues {
   legalName: string;
@@ -23,8 +39,17 @@ export interface PurchaseMasterDataValues {
   zip: string;
   city: string;
   taxNumber: string;
+  /** Bundesland der Steuernummer (`BY`, `NW`, …) oder leer. */
+  taxState: string;
+  /** 13-stelliges ELSTER-Format, wenn bestimmbar. */
+  taxNumberElster: string | null;
   vatId: string;
+  /** Wirtschafts-Identifikationsnummer (optional). */
+  wIdNr: string;
 }
+
+/** Stand des Auftrags zur Uebermittlung (siehe TaxNotificationMandateService). */
+export type MandateStatus = 'none' | 'granted' | 'revoked';
 
 type OrgLike = Pick<Organization, 'name' | 'country' | 'settings'> & {
   billingAddress: Organization['billingAddress'];
@@ -33,6 +58,8 @@ type OrgLike = Pick<Organization, 'name' | 'country' | 'settings'> & {
 type SettingsLike = {
   legalName?: unknown;
   taxNumber?: unknown;
+  taxState?: unknown;
+  wIdNr?: unknown;
   vatId?: unknown;
   contact?: { address?: unknown; zipCode?: unknown; city?: unknown };
   address?: { street?: unknown; zip?: unknown; city?: unknown };
@@ -54,14 +81,18 @@ export function isValidVatId(value: string): boolean {
 }
 
 /**
- * Deutsche Steuernummer: Ziffern mit Schraegstrichen, Leerzeichen oder
- * Bindestrichen, 10–13 Ziffern (Laenderformat 10/11, bundeseinheitlich 13).
+ * Deutsche Steuernummer: Ziffern mit Schraegstrichen, Leerzeichen, Punkten
+ * oder Bindestrichen — 10/11 Ziffern im Laenderformat oder 13 Ziffern im
+ * bundeseinheitlichen ELSTER-Format (seit 2026-11-30; vorher 10–13).
  */
 export function isValidTaxNumber(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed || !/^[0-9/\s-]+$/.test(trimmed)) return false;
-  const digits = trimmed.replace(/\D/g, '').length;
-  return digits >= 10 && digits <= 13;
+  return isWellFormedGermanTaxNumber(value);
+}
+
+/** Bundesland aus den Einstellungen (`settings.taxState`), sonst null. */
+export function taxStateOf(settings: unknown): GermanState | null {
+  const value = (settings as SettingsLike | null)?.taxState;
+  return isGermanState(value) ? value : null;
 }
 
 /**
@@ -82,19 +113,25 @@ export function purchaseMasterDataOf(org: OrgLike): PurchaseMasterDataValues {
     zip: text(billing?.zip) || text(s.contact?.zipCode) || text(s.address?.zip),
     city: text(billing?.city) || text(s.contact?.city) || text(s.address?.city),
     taxNumber: text(s.taxNumber),
+    taxState: taxStateOf(s) ?? '',
+    taxNumberElster:
+      parseGermanTaxNumber(text(s.taxNumber), taxStateOf(s)).federal ?? null,
     vatId: normalizeVatId(text(s.vatId)),
+    wIdNr: normalizeWIdNr(text(s.wIdNr)),
   };
 }
 
 /**
  * Was vor dem Kauf fehlt. `withTse`: die Freischaltung bringt die
  * Cloud-TSE mit (DE, „Alle Funktionen“ oder Bestand mit „Ja“) — dann auch
- * Steuernummer/USt-IdNr. (Format DE) und die Anschrift der Organisation
- * (DSFinV-K-Stammdaten).
+ * die Anschrift der Organisation (DSFinV-K-Stammdaten) und in Deutschland
+ * die Steuernummer (mit Bundesland beim Laenderformat) und der Auftrag zur
+ * Uebermittlung (`mandate`; ohne Angabe nicht geprueft). Andere Laender:
+ * Steuernummer oder USt-IdNr. wie bisher.
  */
 export function missingPurchaseMasterData(
   org: OrgLike,
-  options: { withTse: boolean },
+  options: { withTse: boolean; mandate?: MandateStatus },
 ): PurchaseMasterDataField[] {
   const s = (org.settings ?? {}) as SettingsLike;
   const billing = org.billingAddress;
@@ -116,9 +153,16 @@ export function missingPurchaseMasterData(
     const taxNumber = text(s.taxNumber);
     const vatId = normalizeVatId(text(s.vatId));
     const german = (org.country ?? 'DE').toUpperCase() === 'DE';
-    const taxOk = taxNumber && (!german || isValidTaxNumber(taxNumber));
     const vatOk = vatId && isValidVatId(vatId);
-    if (!taxOk && !vatOk) missing.add('taxNumber');
+    if (german) {
+      // Steuernummer ist Pflicht, die USt-IdNr. ersetzt sie nicht.
+      const parsed = parseGermanTaxNumber(taxNumber, taxStateOf(s));
+      if (!taxNumber || parsed.problem === 'format') missing.add('taxNumber');
+      else if (parsed.problem) missing.add('taxState');
+      if (options.mandate === 'none') missing.add('transmissionMandate');
+    } else if (!taxNumber && !vatOk) {
+      missing.add('taxNumber');
+    }
     if (vatId && !vatOk) missing.add('vatId');
   }
   const order: PurchaseMasterDataField[] = [
@@ -127,7 +171,9 @@ export function missingPurchaseMasterData(
     'zip',
     'city',
     'taxNumber',
+    'taxState',
     'vatId',
+    'transmissionMandate',
   ];
   return order.filter((field) => missing.has(field));
 }

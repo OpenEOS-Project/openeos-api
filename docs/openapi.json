@@ -1513,7 +1513,7 @@
     },
     "/api/admin/tse/units": {
       "get": {
-        "description": "Alle TSEs aller Organisationen mit Zustand, Auslöser (`manual`, `auto`, `super_admin`), auslösender Veranstaltung, Anlage-/Aktiv-/Deaktivierungszeit und aktiven Monaten. Lebenszyklus `monthly`: `lifecycleOutlook` (voraussichtliche Abmeldung, Monate, in denen die TSE wegen einer gebuchten Veranstaltung im Folgemonat oder einer über das Monatsende laufenden Veranstaltung aktiv bleibt) und `keeps` (Entscheidungen „bleibt im Folgemonat“).",
+        "description": "Alle TSEs aller Organisationen mit Zustand, Auslöser (`manual`, `auto`, `super_admin`), auslösender Veranstaltung, Anlage-/Aktiv-/Deaktivierungszeit und aktiven Monaten. Lebenszyklus `monthly`: `lifecycleOutlook` (voraussichtliche Abmeldung, Monate, in denen die TSE wegen einer gebuchten Veranstaltung im Folgemonat (`paid_event_next_month`), einer Veranstaltung innerhalb von `TSE_KEEP_WINDOW_MONTHS` Monaten (`paid_event_within_window`, mit `monthsAhead`/`eventMonth`; Leerlaufmonat, OpenEOS-Kosten) oder einer über das Monatsende laufenden Veranstaltung (`paid_event_running`) aktiv bleibt) und `keeps` (Behalten-Entscheidungen).",
         "operationId": "tseAdmin_units",
         "parameters": [],
         "responses": {
@@ -1534,7 +1534,7 @@
     },
     "/api/admin/tse/alerts": {
       "get": {
-        "description": "Lebenszyklus `monthly`: ueberfaellige Abmeldungen zum Monatsende (nach 22:00 noch aktiv) und Ergebnisse der Gesundheitspruefung (aktive TSE in einem Monat ohne bezahlte Veranstaltung, fehlender Abmeldetermin). Eine TSE, die wegen einer gebuchten Veranstaltung im Folgemonat aktiv bleibt, hat einen neuen Termin (Ende des Folgemonats) und erscheint deshalb nicht als überfällig. Leere Liste bei `persistent`.",
+        "description": "Lebenszyklus `monthly`: ueberfaellige Abmeldungen zum Monatsende (nach 22:00 noch aktiv) und Ergebnisse der Gesundheitspruefung (aktive TSE in einem Monat ohne bezahlte Veranstaltung, fehlender Abmeldetermin; ein Leerlaufmonat zählt nicht, wenn die TSE für eine bezahlte Veranstaltung innerhalb von `TSE_KEEP_WINDOW_MONTHS` Monaten behalten wurde und die noch gebucht ist). Eine TSE, die wegen einer gebuchten Veranstaltung im Folgemonat aktiv bleibt, hat einen neuen Termin (Ende des Folgemonats) und erscheint deshalb nicht als überfällig. Leere Liste bei `persistent`.",
         "operationId": "tseAdmin_alerts",
         "parameters": [],
         "responses": {
@@ -1714,7 +1714,7 @@
     },
     "/api/organizations/{id}/legal/elster": {
       "get": {
-        "description": "Angaben für die Mitteilung nach § 146a Abs. 4 AO: Software, Hersteller, Version, Seriennummer der Kasse (`OEOS-…`), Betriebsstätte, Steuernummer und je Cloud-TSE Seriennummer, Zertifizierungs-ID, Zertifikat, Inbetriebnahme und Außerbetriebnahme.",
+        "description": "Angaben für die Mitteilung nach § 146a Abs. 4 AO: Software, Hersteller, Version, Seriennummer der Kasse (`OEOS-…`), Betriebsstätten (Anschrift der Organisation und abweichende Festorte der Veranstaltungen, je mit Veranstaltungen und TSEs), Steuernummer (auch im 13-stelligen ELSTER-Format mit Bundesland und Finanzamtsnummer), W-IdNr., Auftrag zur Übermittlung, fehlende Angaben (`missing`) und je Cloud-TSE Seriennummer, Zertifizierungs-ID, Zertifikat, Inbetriebnahme und Außerbetriebnahme.",
         "operationId": "legalElster_get",
         "parameters": [
           {
@@ -1739,6 +1739,78 @@
           }
         ],
         "summary": "Data for the tax office notification (ELSTER, admins)",
+        "tags": [
+          "Legal"
+        ]
+      }
+    },
+    "/api/organizations/{id}/legal/tax-notification-mandate": {
+      "get": {
+        "description": "Stand des Auftrags an OpenEOS, die Mitteilung über elektronische Aufzeichnungssysteme zu übermitteln: `status` (`none` | `granted` | `revoked`), aktueller Text mit Fassung (`version`, `text`) und Verlauf (wer, wann, Fassung, Kontext).",
+        "operationId": "legalElster_mandate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "ID der Organisation",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Mandate to submit the tax office notification (§ 146a Abs. 4 AO, admins)",
+        "tags": [
+          "Legal"
+        ]
+      },
+      "put": {
+        "description": "Erteilen (`grant: true` mit der aktuellen `version`, sonst 400 `TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED`) oder widerrufen (`grant: false`). Jede Änderung wird mit Benutzer, Zeitpunkt, IP-Adresse, Browser und Fassung gespeichert. Nach dem Widerruf übermittelt OpenEOS nichts – der Verein meldet selbst.",
+        "operationId": "legalElster_setMandate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "ID der Organisation",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaxNotificationMandateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Grant or revoke the notification mandate (admins)",
         "tags": [
           "Legal"
         ]
@@ -1963,7 +2035,7 @@
         "x-api-token-scope": "read"
       },
       "patch": {
-        "description": "Ändert Name, Kontaktdaten oder Einstellungen. In `settings` sind nur diese Abschnitte änderbar: `currency`, `timezone`, `locale`, `description`, `taxId`, `legalName`, `taxNumber`, `vatId`, `vatExempt`, `address`, `contact`, `receipt`, `legal`, `pos`, `pfand`, `onlineOrdering`, `orderFlow`, `sumup`, `waiters`, `eventReminders`. Unverändert mitgeschickte andere Abschnitte werden ignoriert; Änderungen daran (z. B. `assistant`, `integrations`, Betriebsart) → 400 ORGANIZATION_SETTING_NOT_UPDATABLE, dafür gibt es eigene Endpunkte. Drucker und Vorlagen in `orderFlow` müssen zur Organisation gehören (400 ORGANIZATION_SETTINGS_INVALID). Die Betriebsart und das Land ändern sich nur über ihre eigenen Endpunkte. Scope `settings:write`, nur für Administratoren; geänderte Einstellungen gehen sofort an die Kassen.",
+        "description": "Ändert Name, Kontaktdaten oder Einstellungen. In `settings` sind nur diese Abschnitte änderbar: `currency`, `timezone`, `locale`, `description`, `taxId`, `legalName`, `taxNumber`, `taxState` (Bundesland der Steuernummer), `vatId`, `wIdNr` (W-IdNr., DE123456789-00001), `vatExempt`, `address`, `contact`, `receipt`, `legal`, `pos`, `pfand`, `onlineOrdering`, `orderFlow`, `sumup`, `waiters`, `eventReminders`. Unverändert mitgeschickte andere Abschnitte werden ignoriert; Änderungen daran (z. B. `assistant`, `integrations`, Betriebsart) → 400 ORGANIZATION_SETTING_NOT_UPDATABLE, dafür gibt es eigene Endpunkte. Drucker und Vorlagen in `orderFlow` müssen zur Organisation gehören (400 ORGANIZATION_SETTINGS_INVALID). Die Betriebsart und das Land ändern sich nur über ihre eigenen Endpunkte. Scope `settings:write`, nur für Administratoren; geänderte Einstellungen gehen sofort an die Kassen.",
         "operationId": "updateOrganization",
         "parameters": [
           {
@@ -8948,6 +9020,7 @@
                       "copiedFromEventId": null,
                       "name": "Sommerfest 2026",
                       "description": "Festwochenende am Sportplatz",
+                      "venue": null,
                       "startDate": "2026-07-10T16:00:00.000Z",
                       "endDate": "2026-07-12T22:00:00.000Z",
                       "status": "active",
@@ -8996,6 +9069,7 @@
                       "copiedFromEventId": null,
                       "name": "Weihnachtsmarkt 2025",
                       "description": null,
+                      "venue": null,
                       "startDate": "2025-12-06T14:00:00.000Z",
                       "endDate": "2025-12-07T20:00:00.000Z",
                       "status": "inactive",
@@ -9754,7 +9828,7 @@
     },
     "/api/organizations/{organizationId}/purchase-master-data": {
       "put": {
-        "description": "Offizieller Name (`settings.legalName`), Rechnungsanschrift (`billingAddress`) und optional Steuernummer/USt-IdNr. (`settings.taxNumber`/`vatId`, Format DE geprüft: 400 `TAX_ID_INVALID` mit `params.field`). Ist die Anschrift der Organisation (Kontakt) noch leer, wird sie mit der Rechnungsanschrift gefüllt. Antwort: der neue Stand wie `masterData` in `GET …/events/:eventId/billing`.",
+        "description": "Offizieller Name (`settings.legalName`), Rechnungsanschrift (`billingAddress`) und optional Steuernummer mit Bundesland, USt-IdNr. und W-IdNr. (`settings.taxNumber`/`taxState`/`vatId`/`wIdNr`, Format DE geprüft: 400 `TAX_ID_INVALID` mit `params.field`; beim 13-stelligen ELSTER-Format wird das Bundesland abgeleitet). Mit `eventId` + `venue` zusätzlich der Festort der Veranstaltung (Betriebsstätte, `null` = Anschrift der Organisation), mit `transmissionMandate: true` + `transmissionMandateVersion` der Auftrag zur Übermittlung der Mitteilung nach § 146a Abs. 4 AO (Nachweis mit IP und Browser). Ist die Anschrift der Organisation (Kontakt) noch leer, wird sie mit der Rechnungsanschrift gefüllt. Antwort: der neue Stand wie `masterData` in `GET …/events/:eventId/billing`.",
         "operationId": "eventBilling_savePurchaseMasterData",
         "parameters": [
           {
@@ -9794,7 +9868,7 @@
     },
     "/api/organizations/{organizationId}/events/{eventId}/order-invoice": {
       "post": {
-        "description": "Fehlen Pflichtangaben (offizieller Name, Rechnungsanschrift; bei Cloud-TSE Steuernummer/USt-IdNr.), 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing`. Die Anschrift aus dem Formular zählt mit.",
+        "description": "Fehlen Pflichtangaben (offizieller Name, Rechnungsanschrift; bei Cloud-TSE in DE Steuernummer mit Bundesland und Auftrag zur Übermittlung, sonst Steuernummer/USt-IdNr.), 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing`. Die Anschrift aus dem Formular zählt mit.",
         "operationId": "eventBilling_orderInvoice",
         "parameters": [
           {
@@ -9842,7 +9916,7 @@
     },
     "/api/organizations/{organizationId}/events/{eventId}/checkout": {
       "post": {
-        "description": "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `vatId`).",
+        "description": "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt – außer er wurde widerrufen.",
         "operationId": "eventBilling_createCheckout",
         "parameters": [
           {
@@ -23020,6 +23094,23 @@
           }
         }
       },
+      "TaxNotificationMandateDto": {
+        "type": "object",
+        "properties": {
+          "grant": {
+            "type": "boolean",
+            "description": "`true` = Auftrag erteilen, `false` = widerrufen"
+          },
+          "version": {
+            "type": "string",
+            "example": "2026-11-30",
+            "description": "Beim Erteilen Pflicht: Fassung des bestätigten Textes"
+          }
+        },
+        "required": [
+          "grant"
+        ]
+      },
       "LegalAnnouncementDto": {
         "type": "object",
         "properties": {
@@ -25684,6 +25775,33 @@
           "startDate"
         ]
       },
+      "EventVenueDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Festplatz am See"
+          },
+          "street": {
+            "type": "string",
+            "example": "Seeweg 3"
+          },
+          "zip": {
+            "type": "string",
+            "example": "12345"
+          },
+          "city": {
+            "type": "string",
+            "example": "Musterstadt"
+          }
+        },
+        "required": [
+          "name",
+          "street",
+          "zip",
+          "city"
+        ]
+      },
       "UpdateEventDto": {
         "type": "object",
         "properties": {
@@ -25714,6 +25832,16 @@
               "requireTableNumber": false
             },
             "description": "Event-Einstellungen"
+          },
+          "venue": {
+            "nullable": true,
+            "description": "Abweichender Festort (Betriebsstätte für die Mitteilung nach § 146a Abs. 4 AO): Name und Anschrift. `null` = an der Anschrift der Organisation.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventVenueDto"
+              }
+            ]
           }
         }
       },
@@ -25847,12 +25975,46 @@
           "taxNumber": {
             "type": "string",
             "example": "12/345/67890",
-            "description": "Steuernummer (Deutschland: 10–13 Ziffern). Leerer Text löscht sie."
+            "description": "Steuernummer (Deutschland: 10/11 Ziffern im Länderformat mit `taxState` oder 13 Ziffern im ELSTER-Format, daraus ergibt sich das Bundesland). Leerer Text löscht sie."
+          },
+          "taxState": {
+            "type": "object",
+            "example": "BW",
+            "nullable": true,
+            "description": "Bundesland der Steuernummer (`BW`, `BY`, `BE`, `BB`, `HB`, `HH`, `HE`, `MV`, `NI`, `NW`, `RP`, `SL`, `SN`, `ST`, `SH`, `TH`). Beim 13-stelligen Format automatisch."
+          },
+          "wIdNr": {
+            "type": "string",
+            "example": "DE123456789-00001",
+            "description": "Wirtschafts-Identifikationsnummer (§ 139c AO), optional: DE + 9 Ziffern + „-“ + 5 Ziffern. Leerer Text löscht sie."
           },
           "vatId": {
             "type": "string",
             "example": "DE123456789",
             "description": "USt-IdNr. (DE + 9 Ziffern). Leerer Text löscht sie."
+          },
+          "transmissionMandate": {
+            "type": "boolean",
+            "description": "Auftrag zur Übermittlung der Mitteilung nach § 146a Abs. 4 AO erteilen (`true`, mit `transmissionMandateVersion`). Wird als Nachweis gespeichert (wer, wann, IP, Browser, Fassung)."
+          },
+          "transmissionMandateVersion": {
+            "type": "string",
+            "example": "2026-11-30",
+            "description": "Fassung des bestätigten Auftragstextes (`mandate.version`)."
+          },
+          "eventId": {
+            "type": "string",
+            "description": "Veranstaltung des Kaufdialogs: zusammen mit `venue` wird ihr Festort gespeichert; beim Auftrag zur Übermittlung mitprotokolliert."
+          },
+          "venue": {
+            "nullable": true,
+            "description": "Nur mit `eventId`: abweichender Festort der Veranstaltung; `null` = an der Anschrift der Organisation; fehlt = unverändert.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EventVenueDto"
+              }
+            ]
           }
         },
         "required": [

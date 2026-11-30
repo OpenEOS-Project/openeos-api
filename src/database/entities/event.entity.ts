@@ -168,6 +168,14 @@ export interface EventSettings {
   [key: string]: unknown;
 }
 
+/** Festort einer Veranstaltung (siehe `Event.venue`). */
+export interface EventVenue {
+  name: string;
+  street: string;
+  zip: string;
+  city: string;
+}
+
 @Entity('events')
 @Index(['organizationId', 'createdAt'])
 @Index(['status'])
@@ -183,6 +191,14 @@ export class Event extends SoftDeleteEntity {
 
   @Column({ type: 'text', nullable: true })
   description: string | null;
+
+  /**
+   * Abweichender Festort (Betriebsstaette fuer die Mitteilung nach § 146a
+   * Abs. 4 AO), wenn die Veranstaltung nicht an der Anschrift der
+   * Organisation stattfindet. NULL = Anschrift der Organisation.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  venue: EventVenue | null;
 
   @Column({
     name: 'start_date',

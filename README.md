@@ -632,11 +632,22 @@ Integration `tse` wie SumUp (Plan und API-Vertrag:
 - **Pflichtangaben beim Kauf**: Die Registrierung fragt keine Steuerdaten.
   Vor Zahlung, Rechnung oder Erlass prüft der Server offiziellen Namen
   (`settings.legalName`) und Rechnungsanschrift (`billing_address`), bei
-  einem Kauf mit Cloud-TSE (DE) zusätzlich Steuernummer oder USt-IdNr.
-  (Format DE) und die Anschrift der Organisation — sonst 400
+  einem Kauf mit Cloud-TSE (DE) zusätzlich die Anschrift der Organisation,
+  die **Steuernummer** (Pflichtschlüssel der Mitteilung nach § 146a Abs. 4
+  AO; die USt-IdNr. ersetzt sie nicht) — 10/11 Ziffern im Länderformat mit
+  **Bundesland** (`settings.taxState`) oder 13 Ziffern im ELSTER-Format
+  (Bundesland daraus abgeleitet, Umrechnung in
+  `src/common/utils/german-tax-number.ts`) — und den **Auftrag zur
+  Übermittlung** (Tabelle `tax_notification_mandates`, wer/wann/IP/Browser/
+  Fassung; nach Widerruf nicht mehr verlangt, dann meldet der Verein
+  selbst). Optional: W-IdNr. (`settings.wIdNr`) und je Veranstaltung ein
+  abweichender Festort (`events.venue`, Betriebsstätte). Sonst 400
   `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing`. Der Bezahldialog
   speichert fehlende Angaben über `PUT /organizations/:id/purchase-master-data`;
   der Support kann beim Erlass mit `overrideMasterData` + Grund übersteuern.
+  Übersicht für die Mitteilung (je Betriebsstätte, fehlende Angaben):
+  `GET /organizations/:id/legal/elster`; Auftrag:
+  `GET|PUT /organizations/:id/legal/tax-notification-mandate`.
 - **Lebenszyklus `monthly`** (Standard): Swissbit berechnet volle Monate.
   Die TSE läuft deshalb für den Kalendermonat ihrer Veranstaltung (weitere
   Veranstaltungen im selben Monat nutzen sie mit) und wird am letzten Tag

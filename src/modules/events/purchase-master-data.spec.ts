@@ -70,6 +70,7 @@ const complete = {
   settings: {
     legalName: 'Musikverein Harmonie e.V.',
     taxNumber: '12/345/67890',
+    taxState: 'BW',
     contact: { address: 'Hauptstr. 1', zipCode: '12345', city: 'Musterstadt' },
   },
 };
@@ -92,7 +93,7 @@ describe('purchase master data rules', () => {
     ]);
   });
 
-  it('complete data passes; a valid USt-IdNr. alone is enough', () => {
+  it('complete data passes; in Germany a USt-IdNr. alone is no longer enough (decision 2026-11-30)', () => {
     expect(
       missingPurchaseMasterData(freshOrg(complete), { withTse: true }),
     ).toEqual([]);
@@ -104,7 +105,64 @@ describe('purchase master data rules', () => {
         vatId: 'de 123 456 789',
       },
     });
-    expect(missingPurchaseMasterData(vatOnly, { withTse: true })).toEqual([]);
+    expect(missingPurchaseMasterData(vatOnly, { withTse: true })).toEqual([
+      'taxNumber',
+    ]);
+    // Andere Laender: wie bisher Steuernummer oder USt-IdNr.
+    const austrian = freshOrg({
+      ...complete,
+      country: 'AT',
+      settings: { ...complete.settings, taxNumber: '', vatId: 'ATU12345678' },
+    } as Partial<Organization>);
+    expect(missingPurchaseMasterData(austrian, { withTse: true })).toEqual([]);
+  });
+
+  it('regional format needs the state; the 13-digit ELSTER format brings it along', () => {
+    const noState = freshOrg({
+      ...complete,
+      settings: { ...complete.settings, taxState: undefined },
+    });
+    expect(missingPurchaseMasterData(noState, { withTse: true })).toEqual([
+      'taxState',
+    ]);
+    // Ohne Cloud-TSE spielt das keine Rolle.
+    expect(missingPurchaseMasterData(noState, { withTse: false })).toEqual([]);
+    const mismatch = freshOrg({
+      ...complete,
+      settings: { ...complete.settings, taxState: 'BY' },
+    });
+    expect(missingPurchaseMasterData(mismatch, { withTse: true })).toEqual([
+      'taxState',
+    ]);
+    const federal = freshOrg({
+      ...complete,
+      settings: {
+        ...complete.settings,
+        taxNumber: '9181081508155',
+        taxState: undefined,
+      },
+    });
+    expect(missingPurchaseMasterData(federal, { withTse: true })).toEqual([]);
+    expect(purchaseMasterDataOf(freshOrg(complete))).toMatchObject({
+      taxState: 'BW',
+      taxNumberElster: '2812034567890',
+    });
+  });
+
+  it('transmission mandate: required with Cloud-TSE in Germany unless granted or explicitly revoked', () => {
+    const org = freshOrg(complete);
+    expect(
+      missingPurchaseMasterData(org, { withTse: true, mandate: 'none' }),
+    ).toEqual(['transmissionMandate']);
+    expect(
+      missingPurchaseMasterData(org, { withTse: true, mandate: 'granted' }),
+    ).toEqual([]);
+    expect(
+      missingPurchaseMasterData(org, { withTse: true, mandate: 'revoked' }),
+    ).toEqual([]);
+    expect(
+      missingPurchaseMasterData(org, { withTse: false, mandate: 'none' }),
+    ).toEqual([]);
   });
 
   it('validates the German formats', () => {
@@ -112,6 +170,8 @@ describe('purchase master data rules', () => {
     expect(isValidTaxNumber('2181508150')).toBe(true);
     expect(isValidTaxNumber('9181081508155')).toBe(true);
     expect(isValidTaxNumber('123')).toBe(false);
+    // 12 Ziffern gibt es nicht (Laenderformat 10/11, ELSTER 13).
+    expect(isValidTaxNumber('218150815012')).toBe(false);
     expect(isValidTaxNumber('12a/345/67890')).toBe(false);
     expect(isValidVatId('DE123456789')).toBe(true);
     expect(isValidVatId('DE12345678')).toBe(false);
@@ -137,7 +197,11 @@ describe('purchase master data rules', () => {
   it('with Cloud-TSE the organization address (DSFinV-K) is required too', () => {
     const noContact = freshOrg({
       ...complete,
-      settings: { legalName: 'X e.V.', taxNumber: '12/345/67890' },
+      settings: {
+        legalName: 'X e.V.',
+        taxNumber: '12/345/67890',
+        taxState: 'BW',
+      },
     });
     expect(missingPurchaseMasterData(noContact, { withTse: false })).toEqual(
       [],
@@ -171,7 +235,13 @@ describe('purchase master data rules', () => {
   });
 });
 
-function setup(org: Organization, options: { legacy?: boolean } = {}) {
+function setup(
+  org: Organization,
+  options: {
+    legacy?: boolean;
+    mandate?: 'none' | 'granted' | 'revoked';
+  } = {},
+) {
   if (options.legacy) org.operatingModeLegacy = true;
   const event = {
     id: EVENT_ID,
@@ -212,12 +282,22 @@ function setup(org: Organization, options: { legacy?: boolean } = {}) {
       .mockResolvedValue({ id: 'cs_1', url: 'https://stripe.test/cs_1' }),
   };
   const audit = { record: jest.fn() };
+  const mandateState = { status: options.mandate ?? 'none' };
+  const mandates = {
+    statusOf: jest.fn(() => Promise.resolve(mandateState.status)),
+    record: jest.fn(() => {
+      mandateState.status = 'granted';
+      return Promise.resolve({});
+    }),
+  };
+  const eventRepository = {
+    findOne: jest.fn(() => Promise.resolve(event)),
+    save: jest.fn((e: Event) => Promise.resolve(e)),
+    update: jest.fn(() => Promise.resolve({ affected: 1 })),
+    createQueryBuilder: () => queryBuilder,
+  };
   const billing = new EventBillingService(
-    {
-      findOne: jest.fn(() => Promise.resolve(event)),
-      save: jest.fn((e: Event) => Promise.resolve(e)),
-      createQueryBuilder: () => queryBuilder,
-    } as unknown as Repository<Event>,
+    eventRepository as unknown as Repository<Event>,
     organizationRepository as unknown as Repository<Organization>,
     { checkPermission: jest.fn(), checkRole: jest.fn() } as never,
     {} as never,
@@ -228,8 +308,19 @@ function setup(org: Organization, options: { legacy?: boolean } = {}) {
     audit as unknown as BillingAuditService,
     { isAvailable: false } as never,
     tseAuto,
+    undefined,
+    undefined,
+    options.mandate ? (mandates as never) : undefined,
   );
-  return { billing, stripe, organizationRepository, audit, event };
+  return {
+    billing,
+    stripe,
+    organizationRepository,
+    audit,
+    event,
+    mandates,
+    eventRepository,
+  };
 }
 
 async function errorOf(promise: Promise<unknown>) {
@@ -360,7 +451,8 @@ describe('EventBillingService — required data at purchase', () => {
       },
       admin,
     );
-    expect(status.missingWithTse).toEqual([]);
+    // USt-IdNr. allein reicht fuer die Cloud-TSE in DE nicht mehr.
+    expect(status.missingWithTse).toEqual(['taxNumber']);
     expect(org.settings).toMatchObject({
       legalName: 'MV Harmonie e.V.',
       vatId: 'DE123456789',
@@ -450,5 +542,172 @@ describe('EventBillingService — required data at purchase', () => {
     expect(status.missing).toEqual(['legalName', 'street', 'zip', 'city']);
     expect(status.missingWithTse).toContain('taxNumber');
     expect(f).toBeDefined();
+  });
+
+  describe('tax office notification data (decision 2026-11-30)', () => {
+    const base = {
+      legalName: 'MV Harmonie e.V.',
+      street: 'Hauptstr. 1',
+      zip: '12345',
+      city: 'Musterstadt',
+    };
+
+    it('checkout with Cloud-TSE is blocked until the mandate is granted; granting it in the purchase step records it', async () => {
+      const f = setup(freshOrg(complete), { mandate: 'none' });
+      const response = await errorOf(
+        f.billing.createStripeCheckout(ORG, EVENT_ID, admin, { withTse: true }),
+      );
+      expect(response).toMatchObject({
+        code: ErrorCodes.PURCHASE_MASTER_DATA_REQUIRED,
+        params: { missing: 'transmissionMandate' },
+      });
+      expect(f.stripe.createCheckoutSession).not.toHaveBeenCalled();
+
+      const status = await f.billing.savePurchaseMasterData(
+        ORG,
+        {
+          ...base,
+          transmissionMandate: true,
+          transmissionMandateVersion: '2026-11-30',
+          eventId: EVENT_ID,
+        },
+        admin,
+        { ip: '203.0.113.5', userAgent: 'jest' },
+      );
+      expect(f.mandates.record).toHaveBeenCalledWith(
+        ORG,
+        admin,
+        {
+          grant: true,
+          version: '2026-11-30',
+          context: 'purchase',
+          eventId: EVENT_ID,
+          client: { ip: '203.0.113.5', userAgent: 'jest' },
+        },
+        { checkRole: false },
+      );
+      expect(status.mandate.status).toBe('granted');
+      expect(status.missingWithTse).toEqual([]);
+      await expect(
+        f.billing.createStripeCheckout(ORG, EVENT_ID, admin, { withTse: true }),
+      ).resolves.toBeDefined();
+    });
+
+    it('a revoked mandate does not block the purchase (the club reports itself)', async () => {
+      const f = setup(freshOrg(complete), { mandate: 'revoked' });
+      await expect(
+        f.billing.createStripeCheckout(ORG, EVENT_ID, admin, { withTse: true }),
+      ).resolves.toBeDefined();
+    });
+
+    it('save: derives the state from the 13-digit format, validates state and W-IdNr.', async () => {
+      const org = freshOrg();
+      const f = setup(org, { mandate: 'granted' });
+      await f.billing.savePurchaseMasterData(
+        ORG,
+        { ...base, taxNumber: '9181081508155', wIdNr: 'de123456789-00001' },
+        admin,
+      );
+      expect(org.settings).toMatchObject({
+        taxNumber: '9181081508155',
+        taxState: 'BY',
+        wIdNr: 'DE123456789-00001',
+      });
+
+      expect(
+        await errorOf(
+          f.billing.savePurchaseMasterData(
+            ORG,
+            { ...base, taxNumber: '12/345/67890', taxState: 'XX' },
+            admin,
+          ),
+        ),
+      ).toMatchObject({
+        code: ErrorCodes.TAX_ID_INVALID,
+        params: { field: 'taxState' },
+      });
+      expect(
+        await errorOf(
+          f.billing.savePurchaseMasterData(
+            ORG,
+            { ...base, taxNumber: '12/345/67890', taxState: 'BY' },
+            admin,
+          ),
+        ),
+      ).toMatchObject({
+        code: ErrorCodes.TAX_ID_INVALID,
+        params: { field: 'taxState' },
+      });
+      expect(
+        await errorOf(
+          f.billing.savePurchaseMasterData(
+            ORG,
+            { ...base, wIdNr: 'DE123456789' },
+            admin,
+          ),
+        ),
+      ).toMatchObject({
+        code: ErrorCodes.TAX_ID_INVALID,
+        params: { field: 'wIdNr' },
+      });
+
+      const status = await f.billing.savePurchaseMasterData(
+        ORG,
+        { ...base, taxNumber: '12/345/67890', taxState: 'bw' },
+        admin,
+      );
+      expect(status.values).toMatchObject({
+        taxState: 'BW',
+        taxNumberElster: '2812034567890',
+      });
+      expect(status.missingWithTse).toEqual([]);
+    });
+
+    it('save: stores the event venue (Festort) or clears it; incomplete venue → 400', async () => {
+      const f = setup(freshOrg(complete), { mandate: 'granted' });
+      await f.billing.savePurchaseMasterData(
+        ORG,
+        {
+          ...base,
+          eventId: EVENT_ID,
+          venue: {
+            name: ' Festplatz ',
+            street: 'Seeweg 3',
+            zip: '12345',
+            city: 'Musterstadt',
+          },
+        },
+        admin,
+      );
+      expect(f.eventRepository.update).toHaveBeenCalledWith(EVENT_ID, {
+        venue: {
+          name: 'Festplatz',
+          street: 'Seeweg 3',
+          zip: '12345',
+          city: 'Musterstadt',
+        },
+      });
+      await f.billing.savePurchaseMasterData(
+        ORG,
+        { ...base, eventId: EVENT_ID, venue: null },
+        admin,
+      );
+      expect(f.eventRepository.update).toHaveBeenLastCalledWith(EVENT_ID, {
+        venue: null,
+      });
+      expect(
+        await errorOf(
+          f.billing.savePurchaseMasterData(
+            ORG,
+            {
+              ...base,
+              eventId: EVENT_ID,
+              venue: { name: 'Festplatz', street: '', zip: '1', city: 'X' },
+            },
+            admin,
+          ),
+        ),
+      ).toMatchObject({ code: ErrorCodes.EVENT_VENUE_INVALID });
+    });
   });
 });

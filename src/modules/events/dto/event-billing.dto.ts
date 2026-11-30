@@ -7,10 +7,13 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { EventVenueDto } from './event-venue.dto';
 
 const WITH_TSE_DESCRIPTION =
   'Nur Bestandsorganisationen in Deutschland (Bargeld ohne TSE): Antwort auf „Mit Cloud-TSE (Bargeld rechtssicher)?“. ' +
@@ -126,12 +129,33 @@ export class PurchaseMasterDataDto {
   @ApiPropertyOptional({
     example: '12/345/67890',
     description:
-      'Steuernummer (Deutschland: 10–13 Ziffern). Leerer Text löscht sie.',
+      'Steuernummer (Deutschland: 10/11 Ziffern im Länderformat mit `taxState` oder 13 Ziffern im ELSTER-Format, daraus ergibt sich das Bundesland). Leerer Text löscht sie.',
   })
   @IsOptional()
   @IsString()
   @MaxLength(30)
   taxNumber?: string;
+
+  @ApiPropertyOptional({
+    example: 'BW',
+    nullable: true,
+    description:
+      'Bundesland der Steuernummer (`BW`, `BY`, `BE`, `BB`, `HB`, `HH`, `HE`, `MV`, `NI`, `NW`, `RP`, `SL`, `SN`, `ST`, `SH`, `TH`). Beim 13-stelligen Format automatisch.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2)
+  taxState?: string | null;
+
+  @ApiPropertyOptional({
+    example: 'DE123456789-00001',
+    description:
+      'Wirtschafts-Identifikationsnummer (§ 139c AO), optional: DE + 9 Ziffern + „-“ + 5 Ziffern. Leerer Text löscht sie.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  wIdNr?: string;
 
   @ApiPropertyOptional({
     example: 'DE123456789',
@@ -141,6 +165,43 @@ export class PurchaseMasterDataDto {
   @IsString()
   @MaxLength(20)
   vatId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Auftrag zur Übermittlung der Mitteilung nach § 146a Abs. 4 AO erteilen (`true`, mit `transmissionMandateVersion`). Wird als Nachweis gespeichert (wer, wann, IP, Browser, Fassung).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  transmissionMandate?: boolean;
+
+  @ApiPropertyOptional({
+    example: '2026-11-30',
+    description: 'Fassung des bestätigten Auftragstextes (`mandate.version`).',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  transmissionMandateVersion?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Veranstaltung des Kaufdialogs: zusammen mit `venue` wird ihr Festort gespeichert; beim Auftrag zur Übermittlung mitprotokolliert.',
+  })
+  @IsOptional()
+  @IsUUID()
+  eventId?: string;
+
+  @ApiPropertyOptional({
+    type: EventVenueDto,
+    nullable: true,
+    description:
+      'Nur mit `eventId`: abweichender Festort der Veranstaltung; `null` = an der Anschrift der Organisation; fehlt = unverändert.',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @ValidateNested()
+  @Type(() => EventVenueDto)
+  venue?: EventVenueDto | null;
 }
 
 /**

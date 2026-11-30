@@ -7,10 +7,12 @@ import {
   Body,
   Query,
   ParseUUIDPipe,
+  Req,
   Res,
   StreamableFile,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
+import { clientOf } from '../legal/legal.controller';
 import {
   ApiTags,
   ApiOperation,
@@ -87,8 +89,9 @@ export class EventBillingController {
   @ApiOperation({
     summary: 'Pflichtangaben vor dem Kauf speichern (Admins)',
     description:
-      'Offizieller Name (`settings.legalName`), Rechnungsanschrift (`billingAddress`) und optional Steuernummer/USt-IdNr. ' +
-      '(`settings.taxNumber`/`vatId`, Format DE geprüft: 400 `TAX_ID_INVALID` mit `params.field`). ' +
+      'Offizieller Name (`settings.legalName`), Rechnungsanschrift (`billingAddress`) und optional Steuernummer mit Bundesland, USt-IdNr. und W-IdNr. ' +
+      '(`settings.taxNumber`/`taxState`/`vatId`/`wIdNr`, Format DE geprüft: 400 `TAX_ID_INVALID` mit `params.field`; beim 13-stelligen ELSTER-Format wird das Bundesland abgeleitet). ' +
+      'Mit `eventId` + `venue` zusätzlich der Festort der Veranstaltung (Betriebsstätte, `null` = Anschrift der Organisation), mit `transmissionMandate: true` + `transmissionMandateVersion` der Auftrag zur Übermittlung der Mitteilung nach § 146a Abs. 4 AO (Nachweis mit IP und Browser). ' +
       'Ist die Anschrift der Organisation (Kontakt) noch leer, wird sie mit der Rechnungsanschrift gefüllt. ' +
       'Antwort: der neue Stand wie `masterData` in `GET …/events/:eventId/billing`.',
   })
@@ -96,11 +99,13 @@ export class EventBillingController {
     @Param('organizationId', ParseUUIDPipe) organizationId: string,
     @Body() dto: PurchaseMasterDataDto,
     @CurrentUser() user: User,
+    @Req() request: Request,
   ) {
     const data = await this.eventBillingService.savePurchaseMasterData(
       organizationId,
       dto,
       user,
+      clientOf(request),
     );
     return { data };
   }
@@ -110,7 +115,7 @@ export class EventBillingController {
     summary:
       'Veranstaltung kostenpflichtig auf Rechnung bestellen (Kauf auf Rechnung)',
     description:
-      'Fehlen Pflichtangaben (offizieller Name, Rechnungsanschrift; bei Cloud-TSE Steuernummer/USt-IdNr.), ' +
+      'Fehlen Pflichtangaben (offizieller Name, Rechnungsanschrift; bei Cloud-TSE in DE Steuernummer mit Bundesland und Auftrag zur Übermittlung, sonst Steuernummer/USt-IdNr.), ' +
       '400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing`. Die Anschrift aus dem Formular zählt mit.',
   })
   async orderInvoice(
@@ -137,7 +142,8 @@ export class EventBillingController {
       'automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). ' +
       'Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. ' +
       'Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` ' +
-      '(`legalName`, `street`, `zip`, `city`, `taxNumber`, `vatId`).',
+      '(`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). ' +
+      'Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt – außer er wurde widerrufen.',
   })
   @ApiBody({ type: CreateEventCheckoutDto, required: false })
   async createCheckout(

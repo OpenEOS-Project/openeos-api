@@ -1,3 +1,4 @@
+import { normalizeEventVenue } from './event-venue';
 import {
   Injectable,
   NotFoundException,
@@ -251,6 +252,7 @@ export class EventsService {
           sourceEventId: source.id,
         });
         event.copiedFromEventId = source.id;
+        event.venue = source.venue ?? null;
         await manager.getRepository(Event).save(event);
         const { maps: _maps, ...result } = await this.copier.copyCatalog(
           manager,
@@ -362,6 +364,8 @@ export class EventsService {
             endDate,
             status: EventStatus.INACTIVE,
             settings,
+            // Festort (Betriebsstaette) wandert mit, wie die Einstellungen.
+            venue: source.venue ?? null,
             copiedFromEventId: source.id,
           }),
         );
@@ -622,6 +626,9 @@ export class EventsService {
     if (updateDto.name) event.name = updateDto.name;
     if (updateDto.description !== undefined)
       event.description = updateDto.description;
+    // Festort (Betriebsstaette, § 146a Abs. 4 AO); null = Vereinsanschrift.
+    const venue = normalizeEventVenue(updateDto.venue);
+    if (venue !== undefined) event.venue = venue;
     let settingsChanged = false;
     if (updateDto.settings) {
       const withTables = await this.withTablesSettings(
