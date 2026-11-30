@@ -1,5 +1,8 @@
+import { Type } from 'class-transformer';
 import {
   IsString,
+  ValidateIf,
+  ValidateNested,
   MinLength,
   MaxLength,
   IsOptional,
@@ -7,6 +10,7 @@ import {
   IsDateString,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { EventVenueDto } from './event-venue.dto';
 
 export class UpdateEventDto {
   @ApiPropertyOptional({
@@ -50,4 +54,16 @@ export class UpdateEventDto {
   @IsOptional()
   @IsObject()
   settings?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    type: EventVenueDto,
+    nullable: true,
+    description:
+      'Abweichender Festort (Betriebsstätte für die Mitteilung nach § 146a Abs. 4 AO): Name und Anschrift. `null` = an der Anschrift der Organisation.',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @ValidateNested()
+  @Type(() => EventVenueDto)
+  venue?: EventVenueDto | null;
 }

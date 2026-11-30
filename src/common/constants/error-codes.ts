@@ -138,6 +138,12 @@ export const ErrorCodes = {
     'PURCHASE_MASTER_DATA_OVERRIDE_REASON_REQUIRED',
   // Steuernummer/USt-IdNr. im falschen Format — 400, `params.field`
   TAX_ID_INVALID: 'TAX_ID_INVALID',
+  // Auftrag zur Uebermittlung der Mitteilung (§ 146a Abs. 4 AO) mit
+  // veralteter Fassung bestaetigt — 400
+  TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED:
+    'TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED',
+  // Festort einer Veranstaltung unvollstaendig — 400
+  EVENT_VENUE_INVALID: 'EVENT_VENUE_INVALID',
   // Es laufen noch TSE-Vorgaenge im Abschlusszeitraum — 409
   DSFINVK_PENDING_TRANSACTIONS: 'DSFINVK_PENDING_TRANSACTIONS',
   // Seit dem letzten Abschluss gibt es keine Vorgaenge — 409
@@ -297,7 +303,11 @@ export const ErrorMessages: Record<ErrorCode, string> = {
   [ErrorCodes.PURCHASE_MASTER_DATA_OVERRIDE_REASON_REQUIRED]:
     'Bitte gib einen Grund an, warum ohne vollständige Angaben erlassen wird',
   [ErrorCodes.TAX_ID_INVALID]:
-    'Steuernummer oder USt-IdNr. hat nicht das richtige Format',
+    'Steuernummer, Bundesland, USt-IdNr. oder W-IdNr. hat nicht das richtige Format',
+  [ErrorCodes.TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED]:
+    'Der Text des Auftrags hat sich geändert – bitte bestätige die aktuelle Fassung',
+  [ErrorCodes.EVENT_VENUE_INVALID]:
+    'Bitte gib Name, Straße, PLZ und Ort des Festorts an',
   [ErrorCodes.DSFINVK_PENDING_TRANSACTIONS]:
     'Es laufen gerade noch TSE-Vorgänge – bitte versuch es in einer Minute noch einmal',
   [ErrorCodes.DSFINVK_NOTHING_TO_CLOSE]:

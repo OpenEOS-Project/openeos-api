@@ -75,6 +75,7 @@ function orgFor(kind: Kind): Organization {
       currency: 'EUR',
       legalName: 'Musikverein Harmonie e.V.',
       taxNumber: '12/345/67890',
+      taxState: 'BW',
       address: { street: 'Hauptstr. 1', zip: '12345', city: 'Musterstadt' },
     },
   } as unknown as Organization;

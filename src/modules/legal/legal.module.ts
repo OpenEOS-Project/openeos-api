@@ -1,7 +1,12 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
-import { LegalAcceptance, Organization } from '../../database/entities';
+import {
+  Event,
+  LegalAcceptance,
+  Organization,
+  TaxNotificationMandate,
+} from '../../database/entities';
 import { TseUnit } from '../../database/entities/tse-unit.entity';
 import { OrganizationsModule } from '../organizations/organizations.module';
 import { BookingConfirmationService } from './booking-confirmation.service';
@@ -12,6 +17,7 @@ import { LegalAnnouncementMailer } from './announcements/legal-announcement-mail
 import { LegalAnnouncementsAdminController } from './announcements/legal-announcements.controller';
 import { LegalAnnouncementsService } from './announcements/legal-announcements.service';
 import { LegalService } from './legal.service';
+import { TaxNotificationMandateService } from './tax-notification-mandate.service';
 
 /**
  * Rechtstexte von LUXCODE: Fassungen, Annahme (Registrierung, erneute
@@ -20,7 +26,13 @@ import { LegalService } from './legal.service';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([LegalAcceptance, Organization, TseUnit]),
+    TypeOrmModule.forFeature([
+      LegalAcceptance,
+      Organization,
+      TseUnit,
+      Event,
+      TaxNotificationMandate,
+    ]),
     OrganizationsModule,
   ],
   controllers: [
@@ -34,7 +46,12 @@ import { LegalService } from './legal.service';
     BookingConfirmationService,
     LegalAnnouncementsService,
     LegalAnnouncementMailer,
+    TaxNotificationMandateService,
   ],
-  exports: [LegalService, BookingConfirmationService],
+  exports: [
+    LegalService,
+    BookingConfirmationService,
+    TaxNotificationMandateService,
+  ],
 })
 export class LegalModule {}

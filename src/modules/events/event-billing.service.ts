@@ -41,9 +41,24 @@ import {
   missingPurchaseMasterData,
   normalizeVatId,
   purchaseMasterDataOf,
+  type MandateStatus,
   type PurchaseMasterDataField,
   type PurchaseMasterDataValues,
 } from './purchase-master-data';
+import {
+  isGermanState,
+  isValidWIdNr,
+  normalizeWIdNr,
+  parseGermanTaxNumber,
+} from '../../common/utils/german-tax-number';
+import type { EventVenue } from '../../database/entities/event.entity';
+import { eventVenueOf, normalizeEventVenue } from './event-venue';
+import {
+  TAX_NOTIFICATION_MANDATE_TEXT,
+  TAX_NOTIFICATION_MANDATE_VERSION,
+  TaxNotificationMandateService,
+  type MandateClient,
+} from '../legal/tax-notification-mandate.service';
 import { TSE_SURCHARGE_LINE } from '../../common/constants/billing-text';
 import {
   TseAutoActivationService,
@@ -131,6 +146,16 @@ export interface PurchaseMasterDataStatus {
   missing: PurchaseMasterDataField[];
   missingWithTse: PurchaseMasterDataField[];
   country: string | null;
+  /**
+   * Auftrag zur Uebermittlung der Mitteilung (§ 146a Abs. 4 AO): Stand
+   * (`none` | `granted` | `revoked`, `null` = nicht ermittelbar) und der
+   * aktuelle Text samt Fassung zum Bestaetigen.
+   */
+  mandate: {
+    status: MandateStatus | null;
+    version: string;
+    text: string;
+  };
 }
 
 /** Preisvorschau samt der Grenze, bis zu der sich kostenlos testen laesst. */
@@ -144,6 +169,11 @@ export interface EventBillingInfo extends EventPrice {
   tse: EventTseTerms;
   /** Pflichtangaben, die vor dem Bezahlen fehlen (Dialogschritt). */
   masterData: PurchaseMasterDataStatus;
+  /**
+   * Festort der Veranstaltung (Betriebsstaette, § 146a Abs. 4 AO);
+   * `null` = an der Anschrift der Organisation.
+   */
+  venue: EventVenue | null;
   /** Ob die Online-Zahlung ueberhaupt zur Verfuegung steht. */
   onlinePaymentAvailable: boolean;
   /**
@@ -239,7 +269,18 @@ export class EventBillingService {
     /* Optional wie tseAuto: Tests ohne Phasen pruefen kein Datum. */
     @Optional()
     private readonly eventPhase?: EventPhaseService,
+    /* Optional wie tseAuto: Auftrag zur Uebermittlung der Mitteilung
+       (§ 146a Abs. 4 AO). Ohne den Dienst wird er nicht verlangt. */
+    @Optional()
+    private readonly mandates?: TaxNotificationMandateService,
   ) {}
+
+  /** Stand des Auftrags zur Uebermittlung (undefined ohne Dienst). */
+  private async mandateStatus(
+    organizationId: string,
+  ): Promise<MandateStatus | undefined> {
+    return this.mandates?.statusOf(organizationId);
+  }
 
   /**
    * Ist der letzte Geschaeftstag (Tageswechsel, Standard 6 Uhr) vorbei?
@@ -334,18 +375,28 @@ export class EventBillingService {
   }
 
   /** Pflichtangaben fuer Dialog und Pruefung (siehe purchase-master-data.ts). */
-  masterDataStatus(organization: Organization): PurchaseMasterDataStatus {
+  masterDataStatus(
+    organization: Organization,
+    mandate?: MandateStatus,
+  ): PurchaseMasterDataStatus {
     const missing = missingPurchaseMasterData(organization, {
       withTse: this.tseChoice(organization, false).included === true,
+      mandate,
     });
     const missingWithTse = missingPurchaseMasterData(organization, {
       withTse: this.tseChoice(organization, true).included === true,
+      mandate,
     });
     return {
       values: purchaseMasterDataOf(organization),
       missing,
       missingWithTse,
       country: organization.country ?? null,
+      mandate: {
+        status: mandate ?? null,
+        version: TAX_NOTIFICATION_MANDATE_VERSION,
+        text: TAX_NOTIFICATION_MANDATE_TEXT,
+      },
     };
   }
 
@@ -353,14 +404,24 @@ export class EventBillingService {
    * Vor Zahlung, Rechnung und Erlass: fehlen Pflichtangaben, 400
    * `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (kommagetrennt).
    */
-  assertPurchaseMasterData(organization: Organization, withTse: boolean): void {
-    const missing = missingPurchaseMasterData(organization, { withTse });
+  assertPurchaseMasterData(
+    organization: Organization,
+    withTse: boolean,
+    mandate?: MandateStatus,
+  ): void {
+    const missing = missingPurchaseMasterData(organization, {
+      withTse,
+      mandate,
+    });
     if (missing.length === 0) return;
+    const german = (organization.country ?? 'DE').toUpperCase() === 'DE';
     throw new BadRequestException({
       code: ErrorCodes.PURCHASE_MASTER_DATA_REQUIRED,
-      message: withTse
-        ? 'Bevor du bezahlst, brauchen wir den offiziellen Namen, die Rechnungsanschrift und – für die Cloud-TSE – Steuernummer oder USt-IdNr. deiner Organisation.'
-        : 'Bevor du bezahlst, brauchen wir den offiziellen Namen und die Rechnungsanschrift deiner Organisation.',
+      message: !withTse
+        ? 'Bevor du bezahlst, brauchen wir den offiziellen Namen und die Rechnungsanschrift deiner Organisation.'
+        : german
+          ? 'Bevor du bezahlst, brauchen wir den offiziellen Namen, die Rechnungsanschrift und – für die Cloud-TSE und die Mitteilung ans Finanzamt – die Steuernummer deiner Organisation.'
+          : 'Bevor du bezahlst, brauchen wir den offiziellen Namen, die Rechnungsanschrift und – für die Cloud-TSE – Steuernummer oder USt-IdNr. deiner Organisation.',
       params: { missing: missing.join(','), withTse },
     });
   }
@@ -374,6 +435,7 @@ export class EventBillingService {
     organizationId: string,
     dto: PurchaseMasterDataDto,
     user: User,
+    client?: MandateClient,
   ): Promise<PurchaseMasterDataStatus> {
     await this.organizationsService.checkRole(
       organizationId,
@@ -390,10 +452,70 @@ export class EventBillingService {
       throw new BadRequestException({
         code: ErrorCodes.TAX_ID_INVALID,
         message:
-          'Die Steuernummer hat nicht das richtige Format (10 bis 13 Ziffern, z. B. 12/345/67890)',
+          'Die Steuernummer hat nicht das richtige Format (10 oder 11 Ziffern wie auf dem Bescheid, z. B. 12/345/67890, oder 13 Ziffern im ELSTER-Format)',
         params: { field: 'taxNumber' },
       });
     }
+    const rawState =
+      dto.taxState === undefined
+        ? undefined
+        : (dto.taxState ?? '').trim().toUpperCase();
+    if (rawState && !isGermanState(rawState)) {
+      throw new BadRequestException({
+        code: ErrorCodes.TAX_ID_INVALID,
+        message: 'Bitte wähle ein Bundesland aus der Liste',
+        params: { field: 'taxState' },
+      });
+    }
+    // Bundesland: beim 13-stelligen Format aus der Nummer, sonst Eingabe.
+    const storedState = (organization.settings as { taxState?: string } | null)
+      ?.taxState;
+    const effectiveNumber =
+      taxNumber ??
+      (organization.settings as { taxNumber?: string } | null)?.taxNumber ??
+      '';
+    const parsed = parseGermanTaxNumber(
+      effectiveNumber,
+      rawState === undefined ? storedState : rawState,
+    );
+    let taxState: string | null | undefined =
+      rawState === undefined ? undefined : rawState || null;
+    if (german && parsed.format === 'federal' && parsed.state) {
+      taxState = parsed.state;
+    } else if (
+      german &&
+      effectiveNumber &&
+      parsed.problem === 'state_mismatch'
+    ) {
+      throw new BadRequestException({
+        code: ErrorCodes.TAX_ID_INVALID,
+        message:
+          'Die Steuernummer passt nicht zum gewählten Bundesland – bitte prüf beides',
+        params: { field: 'taxState' },
+      });
+    }
+    const wIdNr =
+      dto.wIdNr === undefined ? undefined : normalizeWIdNr(dto.wIdNr);
+    if (wIdNr && !isValidWIdNr(wIdNr)) {
+      throw new BadRequestException({
+        code: ErrorCodes.TAX_ID_INVALID,
+        message:
+          'Die W-IdNr. hat nicht das richtige Format (z. B. DE123456789-00001)',
+        params: { field: 'wIdNr' },
+      });
+    }
+    const venue = normalizeEventVenue(dto.venue);
+    if (venue && (!venue.name || !venue.street || !venue.zip || !venue.city)) {
+      throw new BadRequestException({
+        code: ErrorCodes.EVENT_VENUE_INVALID,
+        message: 'Bitte gib Name, Straße, PLZ und Ort des Festorts an',
+        params: { field: 'venue' },
+      });
+    }
+    const event =
+      dto.eventId !== undefined
+        ? await this.getEventInOrg(organizationId, dto.eventId)
+        : null;
     if (vatId && !isValidVatId(vatId)) {
       throw new BadRequestException({
         code: ErrorCodes.TAX_ID_INVALID,
@@ -414,7 +536,9 @@ export class EventBillingService {
     };
     settings.legalName = legalName;
     if (taxNumber !== undefined) settings.taxNumber = taxNumber;
+    if (taxState !== undefined) settings.taxState = taxState;
     if (vatId !== undefined) settings.vatId = vatId;
+    if (wIdNr !== undefined) settings.wIdNr = wIdNr;
     const contact = settings.contact ?? {};
     if (
       !contact.address?.trim() ||
@@ -434,10 +558,30 @@ export class EventBillingService {
         organization.billingAddress?.country || organization.country || 'DE',
     };
     await this.organizationRepository.save(organization);
+    if (event && venue !== undefined) {
+      await this.eventRepository.update(event.id, { venue });
+    }
+    if (dto.transmissionMandate === true && this.mandates) {
+      await this.mandates.record(
+        organizationId,
+        user,
+        {
+          grant: true,
+          version: dto.transmissionMandateVersion,
+          context: 'purchase',
+          eventId: event?.id ?? null,
+          client,
+        },
+        { checkRole: false },
+      );
+    }
     this.logger.log(
       `Purchase master data saved for org ${organizationId} by ${user.id}`,
     );
-    return this.masterDataStatus(organization);
+    return this.masterDataStatus(
+      organization,
+      await this.mandateStatus(organizationId),
+    );
   }
 
   private async getOrganization(organizationId: string): Promise<Organization> {
@@ -684,7 +828,11 @@ export class EventBillingService {
     return {
       ...price,
       tse: this.tseTerms(organization, event),
-      masterData: this.masterDataStatus(organization),
+      masterData: this.masterDataStatus(
+        organization,
+        await this.mandateStatus(organizationId),
+      ),
+      venue: eventVenueOf(event),
       onlinePaymentAvailable: this.stripeService.isConfigured,
       eventOver: this.isOver(event, organization),
       billingMode: organization.billingMode,
@@ -761,6 +909,7 @@ export class EventBillingService {
     this.assertPurchaseMasterData(
       { ...organization, billingAddress } as Organization,
       tse.included === true,
+      await this.mandateStatus(organizationId),
     );
 
     organization.billingEmail = dto.billingEmail;
@@ -959,7 +1108,11 @@ export class EventBillingService {
     const price = await this.resolvePrice(organization, event);
     const currency = organization.settings?.currency || 'EUR';
     const tse = this.tseChoice(organization, options.withTse);
-    this.assertPurchaseMasterData(organization, tse.included === true);
+    this.assertPurchaseMasterData(
+      organization,
+      tse.included === true,
+      await this.mandateStatus(organizationId),
+    );
 
     const master = purchaseMasterDataOf(organization);
     const address = organization.billingAddress;
@@ -1254,10 +1407,14 @@ export class EventBillingService {
     if (!organization) return;
     const answer = options.withTse ?? event.tseIncluded ?? null;
     const withTse = this.tseChoice(organization, answer).included === true;
-    const missing = missingPurchaseMasterData(organization, { withTse });
+    const mandate = await this.mandateStatus(organization.id);
+    const missing = missingPurchaseMasterData(organization, {
+      withTse,
+      mandate,
+    });
     if (missing.length === 0) return;
     if (!options.overrideMasterData) {
-      this.assertPurchaseMasterData(organization, withTse);
+      this.assertPurchaseMasterData(organization, withTse, mandate);
       return;
     }
     const reason = (options.overrideReason ?? '').trim();

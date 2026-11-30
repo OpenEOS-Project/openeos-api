@@ -7,6 +7,7 @@ export const EVENT_EXAMPLE = {
   copiedFromEventId: null,
   name: 'Sommerfest 2026',
   description: 'Festwochenende am Sportplatz',
+  venue: null,
   startDate: '2026-07-10T16:00:00.000Z',
   endDate: '2026-07-12T22:00:00.000Z',
   status: 'active',

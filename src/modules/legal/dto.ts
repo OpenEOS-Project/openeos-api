@@ -1,10 +1,13 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsOptional,
+  IsString,
   IsUUID,
+  MaxLength,
 } from 'class-validator';
 
 import {
@@ -42,4 +45,22 @@ export class AcceptLegalDto {
   @IsOptional()
   @IsUUID()
   organizationId?: string;
+}
+
+/** `PUT /organizations/:id/legal/tax-notification-mandate`. */
+export class TaxNotificationMandateDto {
+  @ApiProperty({
+    description: '`true` = Auftrag erteilen, `false` = widerrufen',
+  })
+  @IsBoolean()
+  grant: boolean;
+
+  @ApiPropertyOptional({
+    example: '2026-11-30',
+    description: 'Beim Erteilen Pflicht: Fassung des bestätigten Textes',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  version?: string;
 }

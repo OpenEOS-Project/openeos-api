@@ -36,7 +36,7 @@ export class TseAdminController {
   @ApiOperation({
     summary: 'All Cloud-TSE units (super admin)',
     description:
-      'Alle TSEs aller Organisationen mit Zustand, Auslöser (`manual`, `auto`, `super_admin`), auslösender Veranstaltung, Anlage-/Aktiv-/Deaktivierungszeit und aktiven Monaten. Lebenszyklus `monthly`: `lifecycleOutlook` (voraussichtliche Abmeldung, Monate, in denen die TSE wegen einer gebuchten Veranstaltung im Folgemonat oder einer über das Monatsende laufenden Veranstaltung aktiv bleibt) und `keeps` (Entscheidungen „bleibt im Folgemonat“).',
+      'Alle TSEs aller Organisationen mit Zustand, Auslöser (`manual`, `auto`, `super_admin`), auslösender Veranstaltung, Anlage-/Aktiv-/Deaktivierungszeit und aktiven Monaten. Lebenszyklus `monthly`: `lifecycleOutlook` (voraussichtliche Abmeldung, Monate, in denen die TSE wegen einer gebuchten Veranstaltung im Folgemonat (`paid_event_next_month`), einer Veranstaltung innerhalb von `TSE_KEEP_WINDOW_MONTHS` Monaten (`paid_event_within_window`, mit `monthsAhead`/`eventMonth`; Leerlaufmonat, OpenEOS-Kosten) oder einer über das Monatsende laufenden Veranstaltung (`paid_event_running`) aktiv bleibt) und `keeps` (Behalten-Entscheidungen).',
   })
   async units() {
     const units = await this.unitRepository.find({
@@ -84,7 +84,7 @@ export class TseAdminController {
   @ApiOperation({
     summary: 'Cloud-TSE alerts for the super-admin list (super admin)',
     description:
-      'Lebenszyklus `monthly`: ueberfaellige Abmeldungen zum Monatsende (nach 22:00 noch aktiv) und Ergebnisse der Gesundheitspruefung (aktive TSE in einem Monat ohne bezahlte Veranstaltung, fehlender Abmeldetermin). Eine TSE, die wegen einer gebuchten Veranstaltung im Folgemonat aktiv bleibt, hat einen neuen Termin (Ende des Folgemonats) und erscheint deshalb nicht als überfällig. Leere Liste bei `persistent`.',
+      'Lebenszyklus `monthly`: ueberfaellige Abmeldungen zum Monatsende (nach 22:00 noch aktiv) und Ergebnisse der Gesundheitspruefung (aktive TSE in einem Monat ohne bezahlte Veranstaltung, fehlender Abmeldetermin; ein Leerlaufmonat zählt nicht, wenn die TSE für eine bezahlte Veranstaltung innerhalb von `TSE_KEEP_WINDOW_MONTHS` Monaten behalten wurde und die noch gebucht ist). Eine TSE, die wegen einer gebuchten Veranstaltung im Folgemonat aktiv bleibt, hat einen neuen Termin (Ende des Folgemonats) und erscheint deshalb nicht als überfällig. Leere Liste bei `persistent`.',
   })
   async alerts() {
     const issues = await this.monthly.healthCheck(new Date());

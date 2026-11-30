@@ -230,6 +230,11 @@ export const validationSchema = Joi.object({
   TSE_LIFECYCLE: Joi.string()
     .valid('monthly', 'persistent', 'per_event', '')
     .default('monthly'),
+  // `monthly`: TSE zum Monatsende behalten, wenn die naechste bezahlte
+  // Veranstaltung in einem der naechsten N Kalendermonate beginnt
+  // (Standard 3 = Breakeven 10 € Aktivierung vs. 3,90 €/Monat; 1 = nur
+  // Folgemonat, 0 = nie).
+  TSE_KEEP_WINDOW_MONTHS: Joi.number().integer().min(0).max(12).empty(''),
   SWISSBIT_BASE_URL: Joi.string()
     .uri({ scheme: ['http', 'https'] })
     .allow(''),

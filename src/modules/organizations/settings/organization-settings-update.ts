@@ -4,6 +4,10 @@ import {
   ErrorCodes,
   ErrorReasons,
 } from '../../../common/constants/error-codes';
+import {
+  isGermanState,
+  isValidWIdNr,
+} from '../../../common/utils/german-tax-number';
 
 /**
  * Welche Abschnitte von `organizations.settings` sich ueber
@@ -59,6 +63,20 @@ const locale: Check = (value) =>
     ? null
     : 'locale';
 
+/** Bundesland der Steuernummer (`BY`, `NW`, …), leer oder null. */
+const taxState: Check = (value) =>
+  value === null || value === '' || isGermanState(value)
+    ? null
+    : 'German state code (BW, BY, BE, BB, HB, HH, HE, MV, NI, NW, RP, SL, SN, ST, SH, TH)';
+
+/** W-IdNr. (§ 139c AO): DE + 9 Ziffern + „-“ + 5 Ziffern, leer oder null. */
+const wIdNr: Check = (value) =>
+  value === null ||
+  value === '' ||
+  (typeof value === 'string' && isValidWIdNr(value))
+    ? null
+    : 'W-IdNr. (DE123456789-00001)';
+
 /** Aenderbar ueber PATCH /organizations/:id, mit grober Formpruefung. */
 export const UPDATABLE_ORGANIZATION_SETTINGS: Readonly<Record<string, Check>> =
   {
@@ -69,6 +87,8 @@ export const UPDATABLE_ORGANIZATION_SETTINGS: Readonly<Record<string, Check>> =
     taxId: string(100),
     legalName: string(200),
     taxNumber: string(100),
+    taxState,
+    wIdNr,
     vatId: string(100),
     vatExempt: boolean,
     address: section,
