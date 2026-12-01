@@ -163,6 +163,22 @@ describe('buildChecklist', () => {
     });
     it('nicht eingerichtet', () =>
       expect(full({ availability: 'not_configured' }).status).toBe('info'));
+    it('eigene Installation mit ALLOW_CASH_WITHOUT_TSE: kein TSE-Punkt', () => {
+      const saved = {
+        mode: process.env.DEPLOYMENT_MODE,
+        flag: process.env.ALLOW_CASH_WITHOUT_TSE,
+      };
+      process.env.DEPLOYMENT_MODE = 'selfhosted';
+      process.env.ALLOW_CASH_WITHOUT_TSE = 'true';
+      try {
+        expect(full({ availability: 'not_configured' })).toBeUndefined();
+      } finally {
+        if (saved.mode === undefined) delete process.env.DEPLOYMENT_MODE;
+        else process.env.DEPLOYMENT_MODE = saved.mode;
+        if (saved.flag === undefined) delete process.env.ALLOW_CASH_WITHOUT_TSE;
+        else process.env.ALLOW_CASH_WITHOUT_TSE = saved.flag;
+      }
+    });
     it('Integration aus', () =>
       expect(full({}).title).toContain('einschalten'));
     it('Stammdaten fehlen', () => {

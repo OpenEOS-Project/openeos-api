@@ -25,6 +25,12 @@ export class DeploymentService {
   readonly multiTenant: boolean;
 
   /**
+   * `ALLOW_CASH_WITHOUT_TSE=true` auf einer eigenen Installation: Bargeld
+   * in Deutschland auch ohne TSE (§ 146a AO, Verantwortung beim Betreiber).
+   */
+  readonly allowCashWithoutTse: boolean;
+
+  /**
    * Impressum und Datenschutz des Plattformbetreibers fuer oeffentliche
    * Seiten. `null`: nicht anzeigen (eigenstaendig ohne gesetzte Variable).
    */
@@ -44,6 +50,10 @@ export class DeploymentService {
       this.configService.get<boolean>('deployment.billingEnabled') ?? true;
     this.multiTenant =
       this.configService.get<boolean>('deployment.multiTenant') ?? true;
+    this.allowCashWithoutTse =
+      this.isSelfHosted &&
+      this.configService.get<boolean>('deployment.allowCashWithoutTse') ===
+        true;
     this.platformLegal = {
       imprintUrl: this.configService.get<string>('platform.imprintUrl') || null,
       privacyUrl: this.configService.get<string>('platform.privacyUrl') || null,
@@ -55,6 +65,11 @@ export class DeploymentService {
     if (this.isSelfHosted) {
       this.logger.log(
         'Betriebsart: selfhosted — Abrechnung deaktiviert, genau eine Organisation.',
+      );
+    }
+    if (this.allowCashWithoutTse) {
+      this.logger.warn(
+        'ALLOW_CASH_WITHOUT_TSE=true — Bargeld ist auch in Deutschland ohne TSE möglich. Das verstößt gegen § 146a AO; die Verantwortung liegt beim Betreiber.',
       );
     }
   }

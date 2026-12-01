@@ -167,7 +167,7 @@ export class OrganizationsController {
   @ApiOperation({
     summary: 'Operating mode with options and change log',
     description:
-      'Betriebsart (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“), Bestand (`operatingModeLegacy`), Land, TSE, abgeleitete Werte (`cashAllowed`, `pricesVisible`), wählbare Betriebsarten (`options`, Grund `unavailableReason`: `country_required`; `full` ist auch in Deutschland ohne TSE wählbar, Bargeld dann gesperrt, bis eine TSE aktiv ist — siehe `cashAllowed`), Herstellerbescheinigung (`certificateAvailable`: DE, solange kein Bargeld möglich ist) und Verlauf.',
+      'Betriebsart (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“), Bestand (`operatingModeLegacy`), Land, TSE, abgeleitete Werte (`cashAllowed`, `cashWithoutTseByOperator` = Bargeld nur wegen ALLOW_CASH_WITHOUT_TSE der eigenen Installation, `pricesVisible`), wählbare Betriebsarten (`options`, Grund `unavailableReason`: `country_required`; `full` ist auch in Deutschland ohne TSE wählbar, Bargeld dann gesperrt, bis eine TSE aktiv ist — siehe `cashAllowed`), Herstellerbescheinigung (`certificateAvailable`: DE, solange kein Bargeld möglich ist) und Verlauf.',
   })
   async getOperatingMode(
     @Param('id', ParseUUIDPipe) id: string,

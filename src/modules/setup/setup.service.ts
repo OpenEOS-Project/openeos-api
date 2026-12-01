@@ -42,6 +42,8 @@ export interface SetupStatus {
     mode: DeploymentMode;
     billingEnabled: boolean;
     multiTenant: boolean;
+    /** `ALLOW_CASH_WITHOUT_TSE` wirksam (eigene Installation). */
+    allowCashWithoutTse: boolean;
     /** Standard-Schranken dieser Installation (0 = unbegrenzt). */
     limits: {
       organizationsPerUser: number;
@@ -201,6 +203,9 @@ export class SetupService implements OnApplicationBootstrap {
       mode: this.deployment.mode,
       billingEnabled: this.deployment.billingEnabled,
       multiTenant: this.deployment.multiTenant,
+      // Bargeld ohne TSE vom Betreiber freigegeben (nur eigene Installation)
+      // — die Oberflaeche warnt dann dauerhaft.
+      allowCashWithoutTse: this.deployment.allowCashWithoutTse,
       // Damit die Oberflaeche "leer = Standard (5/10)" mit den echten
       // Werten dieser Installation beschriften kann.
       limits: {
@@ -308,9 +313,9 @@ export class SetupService implements OnApplicationBootstrap {
         slug,
         supportPin,
         settings: {},
-        // Eigene Installation: `full` mit Bestand (der Verein betreibt den
-        // Server selbst). Im gehosteten Betrieb fragt die Oberflaeche das
-        // Land danach einmal ab.
+        // `full` ohne Bestand, auch auf einer eigenen Installation: in
+        // Deutschland Bargeld nur mit TSE (oder ALLOW_CASH_WITHOUT_TSE).
+        // Die Oberflaeche fragt das Land danach einmal ab.
         ...initialOperatingMode(null, this.deployment.isSelfHosted),
       });
       await queryRunner.manager.save(organization);
