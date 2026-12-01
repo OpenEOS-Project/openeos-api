@@ -46,7 +46,7 @@ export function tseRequiredForTokensError(): ForbiddenException {
   return new ForbiddenException({
     code: ErrorCodes.TSE_REQUIRED_FOR_TOKENS,
     message:
-      'Wertmarken gehen in Deutschland nur mit einer aktiven Cloud-TSE: Wer Marken an Geldes statt annimmt, hat eine Kassenfunktion (wie bei Bargeld).',
+      'Wertmarken gehen in Deutschland nur mit einer aktiven zertifizierten TSE: Wer Marken an Geldes statt annimmt, hat eine Kassenfunktion (wie bei Bargeld).',
   });
 }
 

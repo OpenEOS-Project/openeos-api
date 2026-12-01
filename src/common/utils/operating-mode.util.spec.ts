@@ -344,7 +344,7 @@ describe('operating mode helper', () => {
       message: string;
     };
     expect(response.code).toBe('TSE_REQUIRED_FOR_CASH');
-    expect(response.message).toContain('Cloud-TSE');
+    expect(response.message).toContain('zertifizierten TSE');
   });
 
   it('PayPal, SumUp Online, Google Pay and Apple Pay count as online prepayment', () => {
