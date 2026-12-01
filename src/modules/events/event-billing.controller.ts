@@ -143,7 +143,7 @@ export class EventBillingController {
       'Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. ' +
       'Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` ' +
       '(`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). ' +
-      'Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt – außer er wurde widerrufen.',
+      'Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut).',
   })
   @ApiBody({ type: CreateEventCheckoutDto, required: false })
   async createCheckout(

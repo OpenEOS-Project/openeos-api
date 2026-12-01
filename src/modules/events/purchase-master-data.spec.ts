@@ -149,7 +149,7 @@ describe('purchase master data rules', () => {
     });
   });
 
-  it('transmission mandate: required with Cloud-TSE in Germany unless granted or explicitly revoked', () => {
+  it('transmission mandate: required with Cloud-TSE in Germany unless currently granted (never granted or revoked)', () => {
     const org = freshOrg(complete);
     expect(
       missingPurchaseMasterData(org, { withTse: true, mandate: 'none' }),
@@ -159,7 +159,12 @@ describe('purchase master data rules', () => {
     ).toEqual([]);
     expect(
       missingPurchaseMasterData(org, { withTse: true, mandate: 'revoked' }),
+    ).toEqual(['transmissionMandate']);
+    expect(
+      missingPurchaseMasterData(org, { withTse: false, mandate: 'revoked' }),
     ).toEqual([]);
+    // Ohne Mandats-Dienst (aeltere Aufrufer) wird nicht geprueft.
+    expect(missingPurchaseMasterData(org, { withTse: true })).toEqual([]);
     expect(
       missingPurchaseMasterData(org, { withTse: false, mandate: 'none' }),
     ).toEqual([]);
@@ -593,8 +598,31 @@ describe('EventBillingService — required data at purchase', () => {
       ).resolves.toBeDefined();
     });
 
-    it('a revoked mandate does not block the purchase (the club reports itself)', async () => {
+    it('a revoked mandate blocks the purchase with Cloud-TSE until it is granted again', async () => {
       const f = setup(freshOrg(complete), { mandate: 'revoked' });
+      const response = await errorOf(
+        f.billing.createStripeCheckout(ORG, EVENT_ID, admin, { withTse: true }),
+      );
+      expect(response).toMatchObject({
+        code: ErrorCodes.PURCHASE_MASTER_DATA_REQUIRED,
+        params: { missing: 'transmissionMandate' },
+      });
+      expect(f.stripe.createCheckoutSession).not.toHaveBeenCalled();
+      const before = await f.billing.savePurchaseMasterData(ORG, base, admin);
+      expect(before.mandate.status).toBe('revoked');
+      expect(before.missingWithTse).toEqual(['transmissionMandate']);
+
+      const status = await f.billing.savePurchaseMasterData(
+        ORG,
+        {
+          ...base,
+          transmissionMandate: true,
+          transmissionMandateVersion: '2026-11-30',
+          eventId: EVENT_ID,
+        },
+        admin,
+      );
+      expect(status.mandate.status).toBe('granted');
       await expect(
         f.billing.createStripeCheckout(ORG, EVENT_ID, admin, { withTse: true }),
       ).resolves.toBeDefined();

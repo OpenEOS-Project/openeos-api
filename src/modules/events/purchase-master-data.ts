@@ -20,8 +20,11 @@ import { missingMasterData } from '../dsfinvk/dsfinvk-master';
  * Kauf mit Cloud-TSE in Deutschland ist die **Steuernummer** Pflicht (die
  * USt-IdNr. ersetzt sie nicht, AEAO zu § 146a Nr. 1.16.2), im
  * Laenderformat mit **Bundesland** (beim 13-stelligen Format ergibt es sich
- * selbst), und der **Auftrag zur Uebermittlung** muss erteilt sein — ausser
- * der Verein hat ihn ausdruecklich widerrufen (dann meldet er selbst).
+ * selbst), und der **Auftrag zur Uebermittlung** muss erteilt sein.
+ * Seit 2026-12-01 gilt das auch nach einem Widerruf: Ist der Auftrag nicht
+ * (mehr) erteilt — nie erteilt oder widerrufen —, fragt der naechste Kauf
+ * mit Cloud-TSE erneut. Widerrufen bleibt in den Einstellungen moeglich;
+ * bis zur erneuten Erteilung meldet der Verein selbst.
  */
 export type PurchaseMasterDataField =
   | 'legalName'
@@ -159,7 +162,10 @@ export function missingPurchaseMasterData(
       const parsed = parseGermanTaxNumber(taxNumber, taxStateOf(s));
       if (!taxNumber || parsed.problem === 'format') missing.add('taxNumber');
       else if (parsed.problem) missing.add('taxState');
-      if (options.mandate === 'none') missing.add('transmissionMandate');
+      // Nie erteilt oder widerrufen: der Kauf fragt erneut (seit 2026-12-01).
+      if (options.mandate !== undefined && options.mandate !== 'granted') {
+        missing.add('transmissionMandate');
+      }
     } else if (!taxNumber && !vatOk) {
       missing.add('taxNumber');
     }
