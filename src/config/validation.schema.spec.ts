@@ -159,3 +159,36 @@ describe('validationSchema: abuse limits', () => {
     ).toBeDefined();
   });
 });
+
+describe('validationSchema: ALLOW_CASH_WITHOUT_TSE', () => {
+  const base = { JWT_SECRET: 'test-secret' };
+
+  it('defaults to false', () => {
+    const { error, value } = validate(base);
+    expect(error).toBeUndefined();
+    expect(value.ALLOW_CASH_WITHOUT_TSE).toBe(false);
+  });
+
+  it('is allowed on self-hosted installations', () => {
+    const { error } = validate({
+      ...base,
+      DEPLOYMENT_MODE: 'selfhosted',
+      ALLOW_CASH_WITHOUT_TSE: 'true',
+    });
+    expect(error).toBeUndefined();
+  });
+
+  it('refuses true on the hosted installation', () => {
+    for (const mode of [undefined, 'saas']) {
+      const { error } = validate({
+        ...base,
+        ...(mode ? { DEPLOYMENT_MODE: mode } : {}),
+        ALLOW_CASH_WITHOUT_TSE: 'true',
+      });
+      expect(error?.message).toContain('DEPLOYMENT_MODE=selfhosted');
+    }
+    expect(
+      validate({ ...base, ALLOW_CASH_WITHOUT_TSE: 'false' }).error,
+    ).toBeUndefined();
+  });
+});

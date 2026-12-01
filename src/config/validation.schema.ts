@@ -98,6 +98,19 @@ export const validationSchema = Joi.object({
   // 'selfhosted' (eigenstaendig, eine Organisation, kostenlos).
   DEPLOYMENT_MODE: Joi.string().valid('saas', 'selfhosted').default('saas'),
 
+  // Nur eigene Installation: Bargeld in Deutschland ohne TSE bewusst
+  // freigeben (verstoesst gegen § 146a AO, Verantwortung beim Betreiber).
+  // Im gehosteten Betrieb verweigert der Start den Wert `true`.
+  ALLOW_CASH_WITHOUT_TSE: Joi.boolean()
+    .default(false)
+    .when('DEPLOYMENT_MODE', {
+      not: 'selfhosted',
+      then: Joi.boolean().invalid(true).messages({
+        'any.invalid':
+          'ALLOW_CASH_WITHOUT_TSE=true ist nur mit DEPLOYMENT_MODE=selfhosted erlaubt',
+      }),
+    }),
+
   // Impressum/Datenschutz des Plattformbetreibers auf Shop und Helferseiten.
   // Ohne Standardwert: nicht gesetzt heisst "Vorgabe der Betriebsart", leer
   // heisst "keinen Link anzeigen" (siehe configuration.ts).

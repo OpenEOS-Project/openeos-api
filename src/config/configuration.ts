@@ -91,6 +91,12 @@ export default () => ({
     mode: DEPLOYMENT_MODE,
     billingEnabled: !IS_SELF_HOSTED,
     multiTenant: !IS_SELF_HOSTED,
+    // Bargeld ohne TSE in Deutschland, bewusst vom Betreiber freigegeben
+    // (nur eigene Installation, siehe isCashWithoutTseAllowedByOperator).
+    allowCashWithoutTse:
+      IS_SELF_HOSTED &&
+      (process.env.ALLOW_CASH_WITHOUT_TSE ?? '').trim().toLowerCase() ===
+        'true',
   },
 
   platform: {

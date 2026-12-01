@@ -8,6 +8,7 @@
  * - `info`: Hinweis oder Tipp ohne Pflicht (–), etwa „kein Drucker“ oder
  *   „Cloud-TSE bald verfügbar“.
  */
+import { isCashWithoutTseAllowedByOperator } from '../../common/utils/operating-mode.util';
 import type { TseAvailability } from '../tse/tse.config';
 
 export type ChecklistStatus = 'ok' | 'todo' | 'info';
@@ -113,7 +114,10 @@ export function needsCloudTse(
   return (
     (org.country ?? '').toUpperCase() === 'DE' &&
     org.operatingMode === 'full' &&
-    !org.operatingModeLegacy
+    !org.operatingModeLegacy &&
+    // Eigene Installation mit ALLOW_CASH_WITHOUT_TSE: Bargeld laeuft ohne
+    // TSE (die Oberflaeche warnt), keine TSE-Erinnerung.
+    !isCashWithoutTseAllowedByOperator()
   );
 }
 

@@ -75,6 +75,13 @@ services:
       PIN_PEPPER: ${PIN_PEPPER:-}
       WAITERS_PER_ORGANIZATION_LIMIT: ${WAITERS_PER_ORGANIZATION_LIMIT:-200}
 
+      # Betriebsart: saas (gehostet) oder selfhosted (eigene Installation).
+      DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-saas}
+      # Nur selfhosted: Bargeld in Deutschland ohne TSE bewusst freigeben.
+      # Verstoesst gegen § 146a AO, Verantwortung beim Betreiber — siehe
+      # README „Eigene Installation: Bargeld und TSE“. Standard: false.
+      ALLOW_CASH_WITHOUT_TSE: ${ALLOW_CASH_WITHOUT_TSE:-false}
+
       # Optional: Stripe
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}

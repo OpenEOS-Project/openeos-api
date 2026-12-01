@@ -12,7 +12,10 @@ import {
   handOverOnCompletion,
   initialOperatingMode,
   isCashAllowed,
+  isCashWithoutTseAllowedByOperator,
+  isCashWithoutTseByOperator,
   isCashlessPaymentMethod,
+  isTokensAllowed,
   isCertificateAvailable,
   isOnlinePrepaymentMethod,
   itemsStillInProduction,
@@ -186,7 +189,7 @@ describe('operating mode helper', () => {
     expect(hasActiveTse({ id: 'org-1' })).toBe(true);
   });
 
-  it('new organizations: full everywhere (also DE), self-hosted full with legacy', () => {
+  it('new organizations: full without legacy everywhere, also self-hosted', () => {
     expect(initialOperatingMode('DE', false)).toMatchObject({
       operatingMode: 'full',
       operatingModeLegacy: false,
@@ -198,9 +201,130 @@ describe('operating mode helper', () => {
         operatingModeLegacy: false,
       });
     }
-    expect(initialOperatingMode('DE', true)).toMatchObject({
+    // Eigene Installation: wie gehostet, kein Bestand mehr (2026-12-01).
+    for (const country of ['DE', 'AT', 'CH', null]) {
+      expect(initialOperatingMode(country, true)).toMatchObject({
+        operatingMode: 'full',
+        operatingModeLegacy: false,
+      });
+    }
+  });
+
+  it('new self-hosted organizations: no cash in DE without TSE, cash elsewhere', () => {
+    const de = { country: 'DE', ...initialOperatingMode('DE', true) };
+    expect(isCashAllowed(de)).toBe(false);
+    expect(() => assertCashAllowed(de, PaymentMethod.CASH)).toThrow(
+      ForbiddenException,
+    );
+    // Karte, Online und Testzahlungen wie gehostet.
+    expect(() => assertCashAllowed(de, PaymentMethod.CARD)).not.toThrow();
+    expect(() =>
+      assertCashAllowed(de, PaymentMethod.SUMUP_ONLINE),
+    ).not.toThrow();
+    expect(() => assertCashAllowed(de, 'test_cash')).not.toThrow();
+    const at = { country: 'AT', ...initialOperatingMode('AT', true) };
+    expect(isCashAllowed(at)).toBe(true);
+  });
+
+  describe('ALLOW_CASH_WITHOUT_TSE', () => {
+    const saved = {
+      mode: process.env.DEPLOYMENT_MODE,
+      flag: process.env.ALLOW_CASH_WITHOUT_TSE,
+    };
+    const set = (mode: string | undefined, flag: string | undefined) => {
+      if (mode === undefined) delete process.env.DEPLOYMENT_MODE;
+      else process.env.DEPLOYMENT_MODE = mode;
+      if (flag === undefined) delete process.env.ALLOW_CASH_WITHOUT_TSE;
+      else process.env.ALLOW_CASH_WITHOUT_TSE = flag;
+    };
+    afterEach(() => set(saved.mode, saved.flag));
+
+    const de = {
+      country: 'DE',
       operatingMode: 'full',
-      operatingModeLegacy: true,
+      operatingModeLegacy: false,
+    };
+
+    it('only takes effect on self-hosted installations with the flag', () => {
+      expect(
+        isCashWithoutTseAllowedByOperator({
+          DEPLOYMENT_MODE: 'selfhosted',
+          ALLOW_CASH_WITHOUT_TSE: 'true',
+        }),
+      ).toBe(true);
+      expect(
+        isCashWithoutTseAllowedByOperator({
+          DEPLOYMENT_MODE: 'selfhosted',
+          ALLOW_CASH_WITHOUT_TSE: ' TRUE ',
+        }),
+      ).toBe(true);
+      for (const env of [
+        { DEPLOYMENT_MODE: 'selfhosted' },
+        { DEPLOYMENT_MODE: 'selfhosted', ALLOW_CASH_WITHOUT_TSE: 'false' },
+        { DEPLOYMENT_MODE: 'selfhosted', ALLOW_CASH_WITHOUT_TSE: '1' },
+        { DEPLOYMENT_MODE: 'saas', ALLOW_CASH_WITHOUT_TSE: 'true' },
+        { ALLOW_CASH_WITHOUT_TSE: 'true' },
+      ]) {
+        expect(isCashWithoutTseAllowedByOperator(env)).toBe(false);
+      }
+    });
+
+    it('self-hosted with flag: cash in DE without TSE, with warning flag', () => {
+      set('selfhosted', 'true');
+      expect(isCashAllowed(de)).toBe(true);
+      expect(() => assertCashAllowed(de, PaymentMethod.CASH)).not.toThrow();
+      expect(() => assertCashAllowed(de)).not.toThrow();
+      expect(isCashWithoutTseByOperator(de)).toBe(true);
+      expect(operatingModeView(de)).toMatchObject({
+        cashAllowed: true,
+        cashWithoutTseByOperator: true,
+        // Wertmarken bleiben in Deutschland an die TSE gebunden.
+        tokensAllowed: false,
+      });
+      expect(isTokensAllowed(de)).toBe(false);
+      // Keine Herstellerbescheinigung, Bargeld ist ja moeglich.
+      expect(isCertificateAvailable(de)).toBe(false);
+    });
+
+    it('self-hosted with flag: other modes and countries unchanged', () => {
+      set('selfhosted', 'true');
+      const cashless = { ...de, operatingMode: 'cashless' };
+      expect(isCashAllowed(cashless)).toBe(false);
+      expect(() => assertCashAllowed(cashless, PaymentMethod.CASH)).toThrow(
+        ForbiddenException,
+      );
+      expect(isCashAllowed({ ...de, operatingMode: 'orders_only' })).toBe(
+        false,
+      );
+      // Keine Warnung, wo Bargeld ohnehin erlaubt ist.
+      expect(isCashWithoutTseByOperator({ ...de, country: 'AT' })).toBe(false);
+      expect(
+        isCashWithoutTseByOperator({ ...de, operatingModeLegacy: true }),
+      ).toBe(false);
+      tseStatus.isActive = () => true;
+      expect(isCashWithoutTseByOperator(de)).toBe(false);
+      tseStatus.isActive = () => false;
+      expect(isCashWithoutTseByOperator(cashless)).toBe(false);
+    });
+
+    it('self-hosted without flag: cash in DE blocked', () => {
+      set('selfhosted', undefined);
+      expect(isCashAllowed(de)).toBe(false);
+      expect(() => assertCashAllowed(de, PaymentMethod.CASH)).toThrow(
+        ForbiddenException,
+      );
+      expect(operatingModeView(de).cashWithoutTseByOperator).toBe(false);
+    });
+
+    it('hosted (saas): flag ignored', () => {
+      set('saas', 'true');
+      expect(isCashAllowed(de)).toBe(false);
+      expect(() => assertCashAllowed(de, PaymentMethod.CASH)).toThrow(
+        ForbiddenException,
+      );
+      expect(isCashWithoutTseByOperator(de)).toBe(false);
+      set(undefined, 'true');
+      expect(isCashAllowed(de)).toBe(false);
     });
   });
 

@@ -89,19 +89,62 @@ function countryOf(org: OperatingModeOrg | null | undefined): string {
   return (org?.country ?? '').toUpperCase();
 }
 
+/**
+ * `ALLOW_CASH_WITHOUT_TSE=true` auf einer eigenen Installation
+ * (`DEPLOYMENT_MODE=selfhosted`): der Betreiber gibt Bargeld ohne TSE
+ * bewusst frei — auch in Deutschland, fuer jede Organisation dieser
+ * Installation in „Alle Funktionen“. Das verstoesst in Deutschland gegen
+ * § 146a AO; die Verantwortung liegt beim Betreiber bzw. Verein, die
+ * Oberflaeche warnt dauerhaft. Im gehosteten Betrieb (`saas`) wirkungslos
+ * (die Umgebungspruefung lehnt den Start dort ab, siehe validation.schema).
+ *
+ * Wird bei jedem Aufruf aus der Umgebung gelesen, weil die Pruefungen hier
+ * reine Funktionen ohne Dependency Injection sind.
+ */
+export function isCashWithoutTseAllowedByOperator(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return (
+    env.DEPLOYMENT_MODE === 'selfhosted' &&
+    (env.ALLOW_CASH_WITHOUT_TSE ?? '').trim().toLowerCase() === 'true'
+  );
+}
+
 /** Bargeld in OpenEOS moeglich? (abgeleitet, nie gespeichert) */
 export function isCashAllowed(
   org: OperatingModeOrg | null | undefined,
 ): boolean {
   if (getOperatingMode(org) !== 'full') return false;
   if (countryOf(org) !== 'DE') return true;
-  return org?.operatingModeLegacy === true || hasActiveTse(org);
+  return (
+    org?.operatingModeLegacy === true ||
+    hasActiveTse(org) ||
+    isCashWithoutTseAllowedByOperator()
+  );
+}
+
+/**
+ * Bargeld laeuft gerade nur wegen `ALLOW_CASH_WITHOUT_TSE` (Deutschland,
+ * „Alle Funktionen“, keine aktive TSE, kein Bestand) — dann zeigt die
+ * Oberflaeche den Admins eine dauerhafte Warnung.
+ */
+export function isCashWithoutTseByOperator(
+  org: OperatingModeOrg | null | undefined,
+): boolean {
+  return (
+    getOperatingMode(org) === 'full' &&
+    countryOf(org) === 'DE' &&
+    org?.operatingModeLegacy !== true &&
+    !hasActiveTse(org) &&
+    isCashWithoutTseAllowedByOperator()
+  );
 }
 
 /**
  * Wertmarken (Verkauf, Annahme, Ruecktausch) moeglich? Wie Bargeld, aber
  * ohne Bestandsschutz: in Deutschland immer nur mit aktiver Cloud-TSE
- * (Steuerberater 2026-11-10, Frage 13; AEAO zu § 146a Nr. 1.2).
+ * (Steuerberater 2026-11-10, Frage 13; AEAO zu § 146a Nr. 1.2) — auch
+ * `ALLOW_CASH_WITHOUT_TSE` gibt sie nicht frei.
  */
 export function isTokensAllowed(
   org: OperatingModeOrg | null | undefined,
@@ -147,6 +190,11 @@ export interface OperatingModeView {
   operatingModeSince: string | null;
   tseActive: boolean;
   cashAllowed: boolean;
+  /**
+   * Bargeld nur wegen `ALLOW_CASH_WITHOUT_TSE` erlaubt (eigene
+   * Installation, DE ohne TSE): Oberflaeche warnt (§ 146a AO).
+   */
+  cashWithoutTseByOperator: boolean;
   /** Wertmarken verkaufen/annehmen (nur „Alle Funktionen“, DE mit TSE). */
   tokensAllowed: boolean;
   pricesVisible: boolean;
@@ -168,6 +216,7 @@ export function operatingModeView(
           : null,
     tseActive: hasActiveTse(org),
     cashAllowed: isCashAllowed(org),
+    cashWithoutTseByOperator: isCashWithoutTseByOperator(org),
     tokensAllowed: isTokensAllowed(org),
     pricesVisible: arePricesVisible(org),
   };
@@ -178,26 +227,23 @@ export function operatingModeView(
  * (Entscheidung 2026-11-19, ersetzt „DE startet in `cashless`“). Ohne
  * aktive TSE bleibt Bargeld dort gesperrt (`isCashAllowed`), die Kasse
  * kassiert mit Karte und online; im Testmodus gibt es die simulierten
- * Testzahlungen (`TEST_PAYMENT_METHODS`). Eigene Installation
- * (Selbstbetrieb): `full` mit Bestand — der Verein betreibt den Server
- * selbst, eine Sperre durch den Hersteller gibt es dort nicht.
+ * Testzahlungen (`TEST_PAYMENT_METHODS`).
+ *
+ * Eigene Installation (Selbstbetrieb): genauso (Entscheidung 2026-12-01,
+ * ersetzt „`full` mit Bestand“) — in Deutschland also kein Bargeld ohne
+ * TSE. Der Betreiber kann Bargeld ohne TSE nur bewusst ueber
+ * `ALLOW_CASH_WITHOUT_TSE=true` freigeben (`isCashAllowed`). Bestehende
+ * Organisationen mit Bestand bleiben unveraendert.
  */
 export function initialOperatingMode(
   _country: string | null | undefined,
-  selfHosted: boolean,
+  _selfHosted: boolean,
 ): {
   operatingMode: OperatingMode;
   operatingModeLegacy: boolean;
   operatingModeSince: Date;
 } {
   const operatingModeSince = new Date();
-  if (selfHosted) {
-    return {
-      operatingMode: 'full',
-      operatingModeLegacy: true,
-      operatingModeSince,
-    };
-  }
   return {
     operatingMode: 'full',
     operatingModeLegacy: false,
@@ -299,7 +345,8 @@ export function paymentMethodNotAllowedCashlessError(
  * Weist Bargeld ab, wo es nicht erlaubt ist:
  * - `orders_only`: 403 ORDER_ONLY_MODE (gar keine Zahlung),
  * - `cashless`: 403 CASH_PAYMENTS_DISABLED,
- * - `full` in Deutschland ohne aktive TSE (ausser Bestand): 403
+ * - `full` in Deutschland ohne aktive TSE (ausser Bestand oder
+ *   `ALLOW_CASH_WITHOUT_TSE` auf einer eigenen Installation): 403
  *   TSE_REQUIRED_FOR_CASH.
  *
  * Mit Zahlart: Karte, SumUp und Online (`CASHLESS_PAYMENT_METHODS`) laufen

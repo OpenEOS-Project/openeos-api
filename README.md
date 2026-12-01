@@ -436,6 +436,8 @@ Die vollständige, kommentierte Liste steht in `.env.example` (Entwicklung) und 
 | `REPORT_TIMEZONE` | Zeitzone stundenbasierter Auswertungen | Europe/Berlin |
 | `PLATFORM_IMPRINT_URL` / `PLATFORM_PRIVACY_URL` | Plattform-Links unter Shop und Helferseiten (siehe `.env.example`) | saas: openeos.de, selfhosted: keine |
 | `PLATFORM_CONTACT_EMAIL` / `PLATFORM_REPORT_URL` | Kontaktstelle (Art. 11/12 DSA) und Formular „Inhalt melden“ (Art. 16 DSA) unter Shop und Helferseiten | saas: hello@openeos.de, `<APP_URL>/report`; selfhosted: keine Adresse, `<APP_URL>/report` |
+| `DEPLOYMENT_MODE` | `saas` (gehostet, mehrere Organisationen, Abrechnung) oder `selfhosted` (eigene Installation, eine Organisation, kostenlos) | saas |
+| `ALLOW_CASH_WITHOUT_TSE` | Nur `selfhosted`: Bargeld in Deutschland ohne TSE bewusst freigeben — verstößt gegen § 146a AO, siehe „Eigene Installation: Bargeld und TSE“. Gehostet startet die API mit `true` nicht | false |
 | `FRONTEND_URL` | Rückfall für die Rückleitung nach einer Online-Zahlung, wenn der Client keine `returnUrl` schickt | – |
 | `SENTRY_DSN` | Fehlerberichte an Sentry (leer: aus) | – |
 | `EVENT_PRICE_EUR` | Preis pro abgerechnetem Veranstaltungstag | 25 |
@@ -699,6 +701,49 @@ Test gegen die Swissbit-Entwicklungsumgebung (nie in CI; nutzt den
 Zustand in `~/.config/openeos/swissbit-dev-state.json` und legt höchstens
 dann eine TSE an, wenn keine mehr existiert):
 `SWISSBIT_INTEGRATION=1 pnpm test -- swissbit.integration`.
+
+## Eigene Installation: Bargeld und TSE
+
+Eine eigene Installation (`DEPLOYMENT_MODE=selfhosted`) hat alle Funktionen
+der Software – aber ohne Cloud-TSE und ohne automatische Kassenmeldung ans
+Finanzamt:
+
+- **Cloud-TSE**: Die Swissbit Cloud-TSE gibt es nur im gehosteten Angebot
+  (app.openeos.de) über den Vertrag von OpenEOS; an eigene Installationen
+  wird sie nicht weitergegeben. Wer selbst einen Vertrag mit Swissbit hat,
+  kann sie wie oben beschrieben einrichten (`TSE_PROVIDER=swissbit`).
+- **Kassenmeldung (ERiC/ELSTER)**: ERiC darf nicht weitergegeben werden
+  (Lizenz). Die automatische Meldung braucht eine eigene Registrierung als
+  Softwarehersteller bei ELSTER mit eigener Hersteller-ID; sonst meldest du
+  die Kasse von Hand in Mein ELSTER mit der Seite „Angaben für die
+  Finanzamt-Meldung (ELSTER)“.
+- **Assistent, SumUp, E-Mail**: mit eigenen Zugangsdaten (KI-Schlüssel,
+  SumUp-Konto, SMTP).
+
+**Bargeld.** Neue Organisationen starten wie im gehosteten Betrieb in
+„Alle Funktionen“ ohne Bestand: in Deutschland ist Bargeld ohne aktive TSE
+gesperrt (`assertCashAllowed`, 403 `TSE_REQUIRED_FOR_CASH`); Karte,
+Online-Zahlung und Testzahlungen gehen. Ohne TSE passen „Bargeldlos“ oder
+„Nur Bons“.
+
+`ALLOW_CASH_WITHOUT_TSE=true` (nur mit `DEPLOYMENT_MODE=selfhosted`; im
+gehosteten Betrieb lehnt die Umgebungsprüfung den Start ab) gibt Bargeld ohne
+TSE bewusst frei: `cashAllowed` ist dann für deutsche Organisationen in „Alle
+Funktionen“ auch ohne TSE `true`. Wertmarken bleiben in Deutschland an eine
+aktive TSE gebunden. Die API meldet das als `cashWithoutTseByOperator` in der
+Organisation und `deployment.allowCashWithoutTse` in `GET /setup/status`; die
+Oberfläche zeigt den Admins eine dauerhafte Warnung. **Bargeld ohne
+zertifizierte TSE verstößt in Deutschland gegen § 146a AO; die Verantwortung
+liegt beim Betreiber bzw. Verein.** Das ist keine Steuerberatung.
+
+Organisationen, die vor dieser Änderung auf einer eigenen Installation
+angelegt wurden, laufen als „Alle Funktionen (Bestand)“ unverändert weiter
+(Bargeld geht); die Oberfläche weist sie jetzt aber auf die fehlende TSE hin.
+
+Eine Herstellerbescheinigung („OpenEOS erfasst kein Bargeld“) gibt es auf
+eigenen Installationen weiterhin nicht: Der Betreiber kontrolliert Server,
+Umgebung (`ALLOW_CASH_WITHOUT_TSE`) und Code, OpenEOS kann das dort nicht
+zusichern.
 
 ## Aufbewahrung und Löschung
 
