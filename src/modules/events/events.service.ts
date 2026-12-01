@@ -1043,6 +1043,11 @@ export class EventsService {
    * weiterverwendet, schon vorhandene Produkte uebersprungen (ausser
    * `includeDuplicates`). Die Zielveranstaltung ist waehrenddessen gesperrt
    * — ein Doppelklick uebernimmt nichts doppelt.
+   *
+   * Recht: **Produkte** (Entscheidung 2026-12-01) — es entsteht nur
+   * Katalog in einer bestehenden Veranstaltung. Beide Veranstaltungen
+   * muessen zur Organisation gehoeren, in der der Benutzer Mitglied ist.
+   * Duplizieren und Anlegen mit Vorlage brauchen weiter „Veranstaltungen“.
    */
   async copyFromEvent(
     organizationId: string,
@@ -1051,7 +1056,7 @@ export class EventsService {
     copyDto: CopyProductsDto,
     user: User,
   ): Promise<CatalogCopyResult> {
-    await this.checkPermission(organizationId, user.id, 'events');
+    await this.checkPermission(organizationId, user.id, 'products');
 
     const targetEvent = await this.findOne(organizationId, targetEventId, user);
 

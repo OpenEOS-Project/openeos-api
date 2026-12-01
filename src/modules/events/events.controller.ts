@@ -240,7 +240,7 @@ export class EventsController {
     operationId: 'copyEventCatalog',
     summary: 'Katalog aus anderer Veranstaltung kopieren',
     description:
-      'Übernimmt Kategorien und Produkte aus `sourceEventId` in diese Veranstaltung samt der Produktionsstationen, auf die sie zeigen; was übernommen wird, steuert der Body (ohne Auswahl alles). Gleichnamige Kategorien (gleiche Ebene) und Stationen werden weiterverwendet; Produkte, deren Name in der Zielkategorie schon vorkommt, übersprungen (`skippedProducts`), außer mit `includeDuplicates`. Steuersatz, Pfandart, Station, Optionen, Symbol, Bild, Favorit und Druckeinstellungen kommen mit; bei steuerbefreiten Organisationen Steuersatz 0. Alles oder nichts. Scope `events:write`.',
+      'Übernimmt Kategorien und Produkte aus `sourceEventId` in diese Veranstaltung samt der Produktionsstationen, auf die sie zeigen; was übernommen wird, steuert der Body (ohne Auswahl alles). Gleichnamige Kategorien (gleiche Ebene) und Stationen werden weiterverwendet; Produkte, deren Name in der Zielkategorie schon vorkommt, übersprungen (`skippedProducts`), außer mit `includeDuplicates`. Steuersatz, Pfandart, Station, Optionen, Symbol, Bild, Favorit und Druckeinstellungen kommen mit; bei steuerbefreiten Organisationen Steuersatz 0. Alles oder nichts. Recht: **Produkte** in der Organisation (nicht Veranstaltungen); beide Veranstaltungen müssen zur Organisation gehören. Scope `events:write`.',
   })
   @ApiParam({
     name: 'eventId',

@@ -1045,7 +1045,7 @@ paths:
       summary: Mandate to submit the tax office notification (§ 146a Abs. 4 AO, admins)
       tags: *a12
     put:
-      description: "Erteilen (`grant: true` mit der aktuellen `version`, sonst 400 `TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED`) oder widerrufen (`grant: false`). Jede Änderung wird mit Benutzer, Zeitpunkt, IP-Adresse, Browser und Fassung gespeichert. Nach dem Widerruf übermittelt OpenEOS nichts – der Verein meldet selbst."
+      description: "Erteilen (`grant: true` mit der aktuellen `version`, sonst 400 `TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED`) oder widerrufen (`grant: false`). Jede Änderung wird mit Benutzer, Zeitpunkt, IP-Adresse, Browser und Fassung gespeichert. Nach dem Widerruf übermittelt OpenEOS nichts, bis der Auftrag erneut erteilt wird – bis dahin meldet der Verein selbst. Der nächste Kauf mit Cloud-TSE fragt den Auftrag erneut ab."
       operationId: legalElster_setMandate
       parameters:
         - name: id
@@ -5486,7 +5486,7 @@ paths:
       tags: *a53
   /api/organizations/{organizationId}/events/{eventId}/copy-from/{sourceEventId}:
     post:
-      description: Übernimmt Kategorien und Produkte aus `sourceEventId` in diese Veranstaltung samt der Produktionsstationen, auf die sie zeigen; was übernommen wird, steuert der Body (ohne Auswahl alles). Gleichnamige Kategorien (gleiche Ebene) und Stationen werden weiterverwendet; Produkte, deren Name in der Zielkategorie schon vorkommt, übersprungen (`skippedProducts`), außer mit `includeDuplicates`. Steuersatz, Pfandart, Station, Optionen, Symbol, Bild, Favorit und Druckeinstellungen kommen mit; bei steuerbefreiten Organisationen Steuersatz 0. Alles oder nichts. Scope `events:write`.
+      description: "Übernimmt Kategorien und Produkte aus `sourceEventId` in diese Veranstaltung samt der Produktionsstationen, auf die sie zeigen; was übernommen wird, steuert der Body (ohne Auswahl alles). Gleichnamige Kategorien (gleiche Ebene) und Stationen werden weiterverwendet; Produkte, deren Name in der Zielkategorie schon vorkommt, übersprungen (`skippedProducts`), außer mit `includeDuplicates`. Steuersatz, Pfandart, Station, Optionen, Symbol, Bild, Favorit und Druckeinstellungen kommen mit; bei steuerbefreiten Organisationen Steuersatz 0. Alles oder nichts. Recht: **Produkte** in der Organisation (nicht Veranstaltungen); beide Veranstaltungen müssen zur Organisation gehören. Scope `events:write`."
       operationId: copyEventCatalog
       parameters:
         - name: organizationId
@@ -5778,7 +5778,7 @@ paths:
       tags: *a59
   /api/organizations/{organizationId}/events/{eventId}/checkout:
     post:
-      description: "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt – außer er wurde widerrufen."
+      description: "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut)."
       operationId: eventBilling_createCheckout
       parameters:
         - name: organizationId
