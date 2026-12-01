@@ -250,11 +250,11 @@ export const ErrorMessages: Record<ErrorCode, string> = {
   [ErrorCodes.CASH_PAYMENTS_DISABLED]:
     'Bargeld ist in der Betriebsart „Bargeldlos“ gesperrt',
   [ErrorCodes.TSE_REQUIRED_FOR_CASH]:
-    'Bargeld geht in Deutschland nur mit einer aktiven Cloud-TSE',
+    'Bargeld geht in Deutschland nur mit einer aktiven zertifizierten TSE',
   [ErrorCodes.ORDER_ONLY_MODE]:
     'In der Betriebsart „Nur Bons“ gibt es keine Zahlungen in OpenEOS',
   [ErrorCodes.TSE_REQUIRED_FOR_TOKENS]:
-    'Wertmarken gehen in Deutschland nur mit einer aktiven Cloud-TSE',
+    'Wertmarken gehen in Deutschland nur mit einer aktiven zertifizierten TSE',
 
   [ErrorCodes.STRIPE_NOT_CONFIGURED]:
     'Online-Zahlung ist derzeit nicht verfügbar',

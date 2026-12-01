@@ -284,7 +284,7 @@ export function tseRequiredError(reason?: string): ForbiddenException {
     code: ErrorCodes.TSE_REQUIRED_FOR_CASH,
     ...(reason ? { reason } : {}),
     message:
-      'Bargeld geht in Deutschland nur mit einer aktiven Cloud-TSE. Deine Organisation hat keine aktive TSE – Karte und Online-Zahlung gehen weiter.',
+      'Bargeld geht in Deutschland nur mit einer aktiven zertifizierten TSE. Deine Organisation hat keine aktive TSE – Karte und Online-Zahlung gehen weiter.',
   });
 }
 
