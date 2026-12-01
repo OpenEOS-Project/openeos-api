@@ -1253,4 +1253,56 @@ describe('EventsService.copyFromEvent', () => {
         .copiedFromEventId,
     ).toBe(s.source.id);
   });
+
+  it('needs the products permission, not the events permission', async () => {
+    const db = new FakeDb();
+    const s = seedSource(db);
+    const productsOnly = buildEventsService(db, {
+      role: OrganizationRole.MEMBER,
+      permissions: { products: true } as never,
+    });
+    await expect(
+      productsOnly.service.copyFromEvent(
+        ORG,
+        s.target.id,
+        s.source.id,
+        { productIds: [s.cola.id] },
+        USER,
+      ),
+    ).resolves.toMatchObject({ productsCopied: 1 });
+
+    const otherDb = new FakeDb();
+    const t = seedSource(otherDb);
+    const eventsOnly = buildEventsService(otherDb, {
+      role: OrganizationRole.MEMBER,
+      permissions: { events: true } as never,
+    });
+    await expect(
+      eventsOnly.service.copyFromEvent(
+        ORG,
+        t.target.id,
+        t.source.id,
+        { productIds: [t.cola.id] },
+        USER,
+      ),
+    ).rejects.toMatchObject({
+      response: { reason: 'INSUFFICIENT_PERMISSIONS' },
+    });
+  });
+
+  it('only copies from events of the same organization', async () => {
+    const db = new FakeDb();
+    const s = seedSource(db);
+    const foreign = db.insert(Event, {
+      organizationId: randomUUID(),
+      name: 'Fremd',
+    });
+    const { service } = buildEventsService(db, {
+      role: OrganizationRole.MEMBER,
+      permissions: { products: true } as never,
+    });
+    await expect(
+      service.copyFromEvent(ORG, s.target.id, foreign.id, {}, USER),
+    ).rejects.toMatchObject({ response: { reason: 'SOURCE_EVENT_NOT_FOUND' } });
+  });
 });

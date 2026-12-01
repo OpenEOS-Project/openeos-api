@@ -61,7 +61,7 @@ export class LegalElsterController {
   @ApiOperation({
     summary: 'Grant or revoke the notification mandate (admins)',
     description:
-      'Erteilen (`grant: true` mit der aktuellen `version`, sonst 400 `TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED`) oder widerrufen (`grant: false`). Jede Änderung wird mit Benutzer, Zeitpunkt, IP-Adresse, Browser und Fassung gespeichert. Nach dem Widerruf übermittelt OpenEOS nichts – der Verein meldet selbst.',
+      'Erteilen (`grant: true` mit der aktuellen `version`, sonst 400 `TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED`) oder widerrufen (`grant: false`). Jede Änderung wird mit Benutzer, Zeitpunkt, IP-Adresse, Browser und Fassung gespeichert. Nach dem Widerruf übermittelt OpenEOS nichts, bis der Auftrag erneut erteilt wird – bis dahin meldet der Verein selbst. Der nächste Kauf mit Cloud-TSE fragt den Auftrag erneut ab.',
   })
   @ApiParam({ name: 'id', description: 'ID der Organisation', format: 'uuid' })
   async setMandate(
