@@ -135,7 +135,9 @@ describe('DemoEventService', () => {
     expect(result.waiters).toEqual([]);
     expect(result.started).toBe(true);
     // Die Organisation wird gesperrt, bevor nach der Demo gesucht wird.
-    expect(manager.query.mock.calls[0][0]).toContain('FOR UPDATE');
+    expect((manager.query.mock.calls[0] as [string])[0]).toContain(
+      'FOR UPDATE',
+    );
   });
 
   it('checks the events permission before reading the demo', async () => {
@@ -172,7 +174,7 @@ describe('DemoEventService', () => {
     await service.removeEvent(demo());
 
     expect(cleanup.purge).toHaveBeenCalled();
-    const sql = manager.query.mock.calls.map((c) => c[0] as string);
+    const sql = (manager.query.mock.calls as [string][]).map((c) => c[0]);
     expect(sql.some((s) => s.includes('DELETE FROM events'))).toBe(true);
     expect(sql.find((s) => s.includes('DELETE FROM events'))).toContain(
       'is_demo',
@@ -227,9 +229,7 @@ describe('DemoEventService', () => {
     await expect(
       service.assertNoRealSalesRunning(ORG, 'demo'),
     ).rejects.toMatchObject({
-      response: expect.objectContaining({
-        reason: 'DEMO_EVENT_REAL_SALES_RUNNING',
-      }),
+      response: { reason: 'DEMO_EVENT_REAL_SALES_RUNNING' },
     });
 
     const planned = build({ active: [real], phase: 'planned' });

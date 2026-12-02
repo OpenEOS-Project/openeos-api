@@ -10140,6 +10140,98 @@
         ]
       }
     },
+    "/api/organizations/{organizationId}/demo-event": {
+      "get": {
+        "description": "Die Demo-Veranstaltung der Organisation (`isDemo: true`) oder `data: null`. Modulrecht Veranstaltungen.",
+        "operationId": "getDemoEvent",
+        "parameters": [
+          {
+            "name": "organizationId",
+            "required": true,
+            "in": "path",
+            "description": "ID der Organisation",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Demo-Veranstaltung abrufen",
+        "tags": [
+          "Events"
+        ]
+      },
+      "post": {
+        "description": "Legt „Sommerfest Musterverein“ mit Karte, Küche, Tischplan, zwei Bedienungen, Helferplan und rund 30 Testbestellungen an — kostenlos, immer im Testmodus, ohne TSE. Läuft gerade eine andere Veranstaltung, bleibt die Demo inaktiv (`started: false`). Höchstens eine je Organisation: gibt es schon eine, kommt sie unverändert zurück (`created: false`, ohne PINs). Die PINs der Bedienungen stehen nur in dieser Antwort. Modulrecht Veranstaltungen.",
+        "operationId": "createDemoEvent",
+        "parameters": [
+          {
+            "name": "organizationId",
+            "required": true,
+            "in": "path",
+            "description": "ID der Organisation",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Demo-Veranstaltung mit Beispieldaten anlegen",
+        "tags": [
+          "Events"
+        ]
+      },
+      "delete": {
+        "description": "Löscht die Demo-Veranstaltung endgültig, samt Testbestellungen, Bedienungen, Helferplan und — wenn sonst nicht genutzt — Tischbereich und Pfandart der Demo. Modulrecht Veranstaltungen.",
+        "operationId": "deleteDemoEvent",
+        "parameters": [
+          {
+            "name": "organizationId",
+            "required": true,
+            "in": "path",
+            "description": "ID der Organisation",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Demo-Veranstaltung löschen",
+        "tags": [
+          "Events"
+        ]
+      }
+    },
     "/api/events/{eventId}/categories": {
       "post": {
         "description": "Legt eine Kategorie in der Veranstaltung an. Scope `catalog:write` und Modulrecht Produkte.",

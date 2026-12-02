@@ -35,10 +35,11 @@ function eventsService(event: Event, billingEnabled: boolean) {
     removeEvent: jest.Mock;
     assertNoRealSalesRunning: jest.Mock;
   };
+  const transaction = jest.fn();
   const eventRepository = {
     find: jest.fn().mockResolvedValue([]),
     save: jest.fn((e: Event) => Promise.resolve(e)),
-    manager: { transaction: jest.fn() },
+    manager: { transaction },
   } as unknown as Repository<Event>;
   const unused = {} as never;
   const service = new EventsService(
@@ -66,23 +67,21 @@ function eventsService(event: Event, billingEnabled: boolean) {
   jest.spyOn(internals, 'getEventAndCheckPermission').mockResolvedValue(event);
   jest.spyOn(internals, 'checkAdmin').mockResolvedValue(undefined);
   jest.spyOn(internals, 'findOne').mockResolvedValue(event);
-  return { service, demo, eventRepository };
+  return { service, demo, transaction };
 }
 
 describe('demo events stay free and in test mode', () => {
   it.each([true, false])(
     'cannot be activated (billing enabled: %s)',
     async (billingEnabled) => {
-      const { service, eventRepository } = eventsService(
+      const { service, transaction } = eventsService(
         demoEvent({ status: EventStatus.INACTIVE }),
         billingEnabled,
       );
       await expect(service.activate(ORG, 'd', user)).rejects.toMatchObject({
-        response: expect.objectContaining({
-          reason: 'DEMO_EVENT_NOT_BILLABLE',
-        }),
+        response: { reason: 'DEMO_EVENT_NOT_BILLABLE' },
       });
-      expect(eventRepository.manager.transaction).not.toHaveBeenCalled();
+      expect(transaction).not.toHaveBeenCalled();
     },
   );
 
@@ -108,12 +107,12 @@ describe('demo events stay free and in test mode', () => {
     } as unknown as Repository<Event> & { save: jest.Mock };
     const admin = new AdminEventsService(repo);
     await expect(admin.waive('d')).rejects.toMatchObject({
-      response: expect.objectContaining({ reason: 'DEMO_EVENT_NOT_BILLABLE' }),
+      response: { reason: 'DEMO_EVENT_NOT_BILLABLE' },
     });
     await expect(
       admin.markInvoiced('d', 'admin-1', { note: 'x' } as never),
     ).rejects.toMatchObject({
-      response: expect.objectContaining({ reason: 'DEMO_EVENT_NOT_BILLABLE' }),
+      response: { reason: 'DEMO_EVENT_NOT_BILLABLE' },
     });
     expect(repo.save).not.toHaveBeenCalled();
   });
