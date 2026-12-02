@@ -19,8 +19,8 @@ import { taxRatesFor } from '../../../common/constants/tax-rates';
 import { CronLockService } from '../../../common/redis/cron-lock.service';
 import {
   dayBoundsInZone,
+  listEventDayKeys,
   shiftCalendarDaysInZone,
-  toDateKey,
 } from '../../../common/utils/event-schedule.util';
 import { getOperatingMode } from '../../../common/utils/operating-mode.util';
 import {
@@ -82,7 +82,11 @@ import {
   demoContent,
   demoLocaleFor,
 } from './demo-event-content';
-import { DEMO_KITCHEN_PRODUCTS, planDemoOrders } from './demo-order-plan';
+import {
+  DEMO_KITCHEN_PRODUCTS,
+  demoOrderWindow,
+  planDemoOrders,
+} from './demo-order-plan';
 
 /** Was die Demo ausserhalb der Veranstaltung angelegt hat (settings.demo). */
 export interface DemoEventMeta {
@@ -434,11 +438,16 @@ export class DemoEventService {
     const status = running > 0 ? EventStatus.INACTIVE : EventStatus.TEST;
 
     const today = dayBoundsInZone(now, timeZone);
-    const startDate = today.start;
-    const endDate = shiftCalendarDaysInZone(today.start, 2, timeZone);
-    const dayKeys = [0, 1, 2].map((d) =>
-      toDateKey(shiftCalendarDaysInZone(today.start, d, timeZone), timeZone),
+    // Beginn: der Tag der ersten Beispielbestellung (kurz nach Mitternacht
+    // reichen sie in den Vortag), Ende: zwei Tage nach heute. So liegen alle
+    // Beispiele im Zeitraum der Veranstaltung (Dashboard „Veranstaltung“).
+    const firstOrderDay = dayBoundsInZone(
+      demoOrderWindow(now, today.start).from,
+      timeZone,
     );
+    const startDate = firstOrderDay.start;
+    const endDate = shiftCalendarDaysInZone(today.start, 2, timeZone);
+    const dayKeys = listEventDayKeys(startDate, endDate, timeZone);
 
     // Organisationsweit: Tischbereich und Pfandart.
     const area = await this.createTables(manager, organizationId, content);

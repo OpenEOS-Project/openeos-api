@@ -205,6 +205,15 @@ describeWithDb('DemoEventService against Postgres', () => {
         [eventId],
       ),
     ).toBeGreaterThan(0);
+    // Alle Beispiele liegen im Zeitraum der Veranstaltung (auch kurz nach
+    // Mitternacht, wenn sie in den Vortag reichen).
+    expect(
+      await count(
+        `SELECT count(*) AS n FROM orders o JOIN events e ON e.id = o.event_id
+          WHERE o.event_id = $1 AND o.created_at < e.start_date`,
+        [eventId],
+      ),
+    ).toBe(0);
     // Bestellnummern eindeutig.
     expect(
       await count(
