@@ -21,6 +21,8 @@ function setup(
     exportDone?: boolean;
     lifecycle?: 'monthly' | 'persistent';
     unit?: Partial<TseUnit>;
+    /** UnitService.qualifyingEvents (bezahlt, endet heute oder spaeter). */
+    qualifying?: PaidEventSpan[] | Error;
   } = {},
 ) {
   const unit = {
@@ -55,6 +57,11 @@ function setup(
       for (const m of ['addSelect', 'where', 'andWhere', 'orderBy'])
         qb[m] = jest.fn(() => qb);
       qb.getMany = jest.fn(() => Promise.resolve([unit]));
+      qb.getOne = jest.fn(() =>
+        Promise.resolve(
+          ['creating', 'active'].includes(unit.state) ? unit : null,
+        ),
+      );
       return qb;
     }),
   };
@@ -67,6 +74,16 @@ function setup(
     paidEventsAround: jest.fn(() => Promise.resolve(events)),
     deactivate: jest.fn(() => Promise.resolve(unit)),
     audit: jest.fn(() => Promise.resolve()),
+    qualifyingEvents: jest.fn(() =>
+      options.qualifying instanceof Error
+        ? Promise.reject(options.qualifying)
+        : Promise.resolve(options.qualifying ?? []),
+    ),
+    findLive: jest.fn(() =>
+      Promise.resolve(
+        ['creating', 'active'].includes(unit.state) ? unit : null,
+      ),
+    ),
   };
   const exports = { collect: jest.fn(() => Promise.resolve([])) };
   const notify = { notifyPlatformAdmins: jest.fn(() => Promise.resolve(true)) };
@@ -469,5 +486,222 @@ describe('TseMonthlyCycleService', () => {
         } as TseUnit),
       ).toBeNull();
     });
+  });
+});
+
+describe('TseMonthlyCycleService — Storno einer Freischaltung', () => {
+  // Mittwoch, 2.12.2026 mittags; die TSE laeuft bis Monatsende.
+  const NOW = berlinTime(2026, 12, 2, 12);
+  const DEC_END = berlinTime(2026, 12, 31, 20);
+  const cancelled = {
+    organizationId: 'org-1',
+    eventId: 'fest',
+    eventName: 'Sommerfest',
+    cancellationId: 'cancel-1',
+  };
+  const activeUnit = { plannedDeactivationAt: DEC_END };
+
+  /** Wartet auf den im Hintergrund angestossenen Lauf. */
+  async function until(done: () => boolean) {
+    for (let i = 0; i < 200 && !done(); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  it('no other event needs the TSE: deactivates it right away (export first, system actor)', async () => {
+    const f = setup({ unit: activeUnit });
+    await expect(
+      f.service.onEventUnlockCancelled(cancelled, NOW),
+    ).resolves.toBe('deactivating');
+    await until(() =>
+      f.queries.some((q) =>
+        q.params?.[1]?.toString().includes('"outcome":"deactivated"'),
+      ),
+    );
+
+    const marked = f.queries.find((q) =>
+      q.text.includes('{cancellationDeactivation}'),
+    );
+    expect(JSON.parse(marked?.params[1] as string)).toMatchObject({
+      requestedAt: NOW.toISOString(),
+      eventId: 'fest',
+      cancellationId: 'cancel-1',
+      previousPlannedDeactivationAt: DEC_END.toISOString(),
+      resolvedAt: null,
+    });
+    expect(f.exports.collect).toHaveBeenCalled();
+    expect(f.units.deactivate).toHaveBeenCalledWith(
+      f.unit,
+      expect.objectContaining({
+        reason: 'event_unlock_cancelled',
+        userId: null,
+        disableIntegration: false,
+        details: expect.objectContaining({
+          eventId: 'fest',
+          eventName: 'Sommerfest',
+          cancellationId: 'cancel-1',
+        }) as unknown,
+      }),
+    );
+    // Danach als erledigt vermerkt.
+    const resolved = f.queries
+      .filter((q) => q.text.includes('{cancellationDeactivation}'))
+      .map((q) => JSON.parse(q.params[1] as string) as { outcome?: string })
+      .at(-1);
+    expect(resolved?.outcome).toBe('deactivated');
+  });
+
+  it('keeps the TSE when another paid event runs later this month', async () => {
+    const f = setup({
+      unit: activeUnit,
+      qualifying: [
+        ev('markt', berlinTime(2026, 12, 19, 14), berlinTime(2026, 12, 19, 22)),
+      ],
+    });
+    await expect(
+      f.service.onEventUnlockCancelled(cancelled, NOW),
+    ).resolves.toBe('kept');
+    expect(
+      f.queries.some((q) => q.text.includes('{cancellationDeactivation}')),
+    ).toBe(false);
+    expect(f.units.deactivate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the TSE when the next paid event is within TSE_KEEP_WINDOW_MONTHS', async () => {
+    const f = setup({
+      unit: activeUnit,
+      qualifying: [
+        ev('fasching', berlinTime(2027, 2, 13, 18), berlinTime(2027, 2, 14, 2)),
+      ],
+    });
+    await expect(
+      f.service.onEventUnlockCancelled(cancelled, NOW),
+    ).resolves.toBe('kept');
+    expect(f.units.deactivate).not.toHaveBeenCalled();
+  });
+
+  it('ignores the cancelled event itself and events beyond the window', async () => {
+    const f = setup({
+      unit: activeUnit,
+      qualifying: [
+        ev('fest', berlinTime(2026, 12, 20, 18), berlinTime(2026, 12, 21, 2)),
+        ev('maifest', berlinTime(2027, 5, 1, 10), berlinTime(2027, 5, 1, 22)),
+      ],
+    });
+    await expect(
+      f.service.onEventUnlockCancelled(cancelled, NOW),
+    ).resolves.toBe('deactivating');
+    await until(() => f.units.deactivate.mock.calls.length > 0);
+    expect(f.units.deactivate).toHaveBeenCalled();
+  });
+
+  it('a TSE still being created is marked and deactivated by the cycle once active', async () => {
+    const f = setup({
+      unit: { state: 'creating', plannedDeactivationAt: null },
+    });
+    await expect(
+      f.service.onEventUnlockCancelled(cancelled, NOW),
+    ).resolves.toBe('after_creation');
+    expect(
+      f.queries.some((q) => q.text.includes('{cancellationDeactivation}')),
+    ).toBe(true);
+    expect(f.units.deactivate).not.toHaveBeenCalled();
+
+    // Der Monatslauf zieht den Termin vorgezogener Abmeldungen vor.
+    await f.service.run(NOW);
+    const advance = f.queries.find((q) =>
+      q.text.includes("'cancellationDeactivation' ->> 'requestedAt'"),
+    );
+    expect(advance?.text).toContain("state = 'active'");
+    expect(advance?.text).toContain('activated_at');
+  });
+
+  it('nothing to do without a running TSE or with TSE_LIFECYCLE=persistent', async () => {
+    const none = setup({ unit: { state: 'deactivated' } });
+    await expect(
+      none.service.onEventUnlockCancelled(cancelled, NOW),
+    ).resolves.toBe('no_tse');
+    const persistent = setup({ lifecycle: 'persistent', unit: activeUnit });
+    await expect(
+      persistent.service.onEventUnlockCancelled(cancelled, NOW),
+    ).resolves.toBe('not_applicable');
+    expect(persistent.units.deactivate).not.toHaveBeenCalled();
+  });
+
+  it('never throws: errors are logged and the operator is alerted', async () => {
+    const f = setup({ unit: activeUnit, qualifying: new Error('db gone') });
+    await expect(
+      f.service.onEventUnlockCancelled(cancelled, NOW),
+    ).resolves.toBe('failed');
+    expect(f.notify.notifyPlatformAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: 'Cloud-TSE: Abmeldung nach Storno nicht vorgemerkt',
+      }),
+    );
+  });
+
+  it('a Swissbit failure during the deactivation leaves the retry to the cycle', async () => {
+    const f = setup({ unit: activeUnit });
+    f.units.deactivate.mockRejectedValue(new Error('swissbit down'));
+    await expect(
+      f.service.onEventUnlockCancelled(cancelled, NOW),
+    ).resolves.toBe('deactivating');
+    await until(() => f.updates.length > 0);
+    expect(f.units.deactivate).toHaveBeenCalledTimes(3);
+    expect(f.updates.at(-1)).toMatchObject({
+      deactivationAttempts: 1,
+    });
+  });
+
+  it('the cycle keeps the TSE after all if a paid event was booked meanwhile', async () => {
+    const f = setup({
+      unit: {
+        plannedDeactivationAt: NOW,
+        metadata: {
+          cancellationDeactivation: {
+            requestedAt: NOW.toISOString(),
+            eventId: 'fest',
+            eventName: 'Sommerfest',
+            cancellationId: 'cancel-1',
+            previousPlannedDeactivationAt: DEC_END.toISOString(),
+            resolvedAt: null,
+          },
+        },
+      },
+      qualifying: [
+        ev('neu', berlinTime(2026, 12, 12, 14), berlinTime(2026, 12, 12, 23)),
+      ],
+    });
+    const later = new Date(NOW.getTime() + 15 * 60_000);
+    await expect(f.service.processUnit(f.unit, later)).resolves.toBe('kept');
+    expect(f.units.deactivate).not.toHaveBeenCalled();
+    expect(f.updates[0]).toMatchObject({ plannedDeactivationAt: DEC_END });
+    const resolved = f.queries.find((q) =>
+      q.text.includes('{cancellationDeactivation}'),
+    );
+    expect(JSON.parse(resolved?.params[1] as string)).toMatchObject({
+      outcome: 'kept',
+      resolvedAt: later.toISOString(),
+    });
+  });
+
+  it('tells the cancel dialog whether the TSE would be switched off', async () => {
+    const off = setup({ unit: activeUnit });
+    await expect(
+      off.service.wouldDeactivateOnCancellation('org-1', 'fest', NOW),
+    ).resolves.toBe(true);
+    const kept = setup({
+      unit: activeUnit,
+      qualifying: [
+        ev('markt', berlinTime(2026, 12, 19, 14), berlinTime(2026, 12, 19, 22)),
+      ],
+    });
+    await expect(
+      kept.service.wouldDeactivateOnCancellation('org-1', 'fest', NOW),
+    ).resolves.toBe(false);
+    const none = setup({ unit: { state: 'deactivated' } });
+    await expect(
+      none.service.wouldDeactivateOnCancellation('org-1', 'fest', NOW),
+    ).resolves.toBe(false);
   });
 });

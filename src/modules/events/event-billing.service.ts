@@ -315,6 +315,20 @@ export class EventBillingService {
   }
 
   /** Cloud-TSE-Angaben fuer Dialog und Vorschau. */
+  /** Storno-Angaben samt Hinweis, ob ein Storno die Cloud-TSE abmeldet. */
+  private async cancellationWithTse(
+    event: Event,
+    organization: Organization,
+  ): Promise<CancellationInfo> {
+    const info = await this.cancellationService.describe(event, organization);
+    if (!info.allowed) return info;
+    return {
+      ...info,
+      tseWillBeDeactivated:
+        await this.cancellationService.tseDeactivationOnCancel(event),
+    };
+  }
+
   private tseTerms(organization: Organization, event?: Event): EventTseTerms {
     if (!this.tseAuto) return NO_TSE;
     const terms = this.tseAuto.checkoutTerms(organization);
@@ -845,10 +859,7 @@ export class EventBillingService {
         event.priceCharged !== null && event.priceCharged !== undefined
           ? Number(event.priceCharged)
           : null,
-      cancellation: await this.cancellationService.describe(
-        event,
-        organization,
-      ),
+      cancellation: await this.cancellationWithTse(event, organization),
       lastCancellation: await this.cancellationService.lastCancellation(
         event.id,
       ),

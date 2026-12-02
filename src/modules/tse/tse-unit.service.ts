@@ -8,6 +8,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { Cron } from '@nestjs/schedule';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
@@ -54,10 +55,18 @@ import type { TseInfo } from './swissbit/swissbit.types';
 import { missingMasterData } from '../dsfinvk/dsfinvk-master';
 import { TseConfig, tseNotAvailableMessage } from './tse.config';
 import { TseCryptoService } from './tse-crypto.service';
-import { localDate, startOfLocalMonth } from './tse-dates';
+import { localDate, localParts, startOfLocalMonth } from './tse-dates';
 import { EventPhaseService } from '../events/event-phase.service';
 import { salesWindow } from '../../common/utils/event-phase.util';
-import { plannedDeactivationFor, type PaidEventSpan } from './tse-monthly';
+import {
+  EVENT_UNLOCK_CANCELLED_REASON,
+  plannedDeactivationFor,
+  type PaidEventSpan,
+} from './tse-monthly';
+import {
+  TSE_FREE_CANCELLATION_POLICY,
+  type FreeCancellationPolicy,
+} from './tse-free-cancellation';
 import { TseNotifyService } from './tse-notify.service';
 import { TseOutageService } from './tse-outage.service';
 import { clientIdForOrganization } from './tse-process-data';
@@ -83,10 +92,22 @@ export interface Eligibility {
   reason: string | null;
   /** Ab wann die Anlage moeglich ist (YYYY-MM-DD, Berlin). */
   availableFrom: string | null;
+  /** Bei `TSE_TOO_EARLY`: genauer Zeitpunkt (ISO), ab dem es geht. */
+  availableAt?: string | null;
+  /**
+   * Bei `TSE_TOO_EARLY`, warum noch nicht:
+   * - `month`: erst im Kalendermonat der Veranstaltung,
+   * - `cancellation_window`: die Freischaltung laesst sich noch kostenlos
+   *   stornieren (bis 7 Tage vor Beginn) — die TSE wuerde sonst bezahlt,
+   *   obwohl der Verein kostenlos zuruecktritt.
+   */
+  tooEarlyReason?: TooEarlyReason | null;
   event: { id: string; name: string; startDate: string } | null;
   /** Bei `TSE_MASTER_DATA_REQUIRED`: fehlende Angaben (`taxNumber`, `street`, `zip`, `city`). */
   missing?: string[];
 }
+
+export type TooEarlyReason = 'month' | 'cancellation_window';
 
 const CREATION_POLL_MS = 5_000;
 const CREATION_POLLS_PER_RUN = 24; // 2 Minuten je Lauf
@@ -153,7 +174,27 @@ export class TseUnitService {
     // Optional mit Rueckfall fuer von Hand gebaute Tests (Standardwerte).
     @Optional()
     private readonly eventPhaseService?: EventPhaseService,
+    // Optional: von Hand gebaute Tests ohne Storno-Regel (wie Selbsthosting).
+    @Optional()
+    private readonly moduleRef?: ModuleRef,
   ) {}
+
+  /**
+   * Storno-Regel des Veranstaltungsmoduls (zur Laufzeit geholt, siehe
+   * tse-free-cancellation.ts). null in Tests ohne Modul.
+   */
+  private freeCancellationPolicy(): FreeCancellationPolicy | null {
+    try {
+      return (
+        this.moduleRef?.get<FreeCancellationPolicy>(
+          TSE_FREE_CANCELLATION_POLICY,
+          { strict: false },
+        ) ?? null
+      );
+    } catch {
+      return null;
+    }
+  }
 
   private get eventPhase(): EventPhaseService {
     return (
@@ -327,21 +368,73 @@ export class TseUnitService {
     }
     const events = await this.qualifyingEvents(organization.id, now);
     if (events.length === 0) return result(ErrorCodes.TSE_REQUIRES_PAID_EVENT);
-    const first = events[0];
+    /* Je Veranstaltung der frueheste Zeitpunkt: der Kalendermonat ihres
+       Beginns (kein Leermonat), und solange die Freischaltung noch
+       kostenlos storniert werden kann, erst das Ende dieser Frist (7
+       Kalendertage vor Beginn) — sonst zahlt der Betreiber die TSE fuer
+       eine Veranstaltung, die kostenlos zurueckgegeben wird. */
+    const deadlines = await this.freeCancellationDeadlines(
+      organization.id,
+      events,
+      now,
+    );
+    const options = events.map((event) => {
+      const monthStart = startOfLocalMonth(event.startDate);
+      const deadline = deadlines.get(event.id) ?? null;
+      const cancellable =
+        !!deadline && deadline.getTime() > monthStart.getTime();
+      return {
+        event,
+        from: cancellable && deadline ? deadline : monthStart,
+        reason: (cancellable
+          ? 'cancellation_window'
+          : 'month') as TooEarlyReason,
+      };
+    });
+    const ready = options.find((o) => now.getTime() >= o.from.getTime());
+    const chosen =
+      ready ??
+      options.reduce((best, o) =>
+        o.from.getTime() < best.from.getTime() ? o : best,
+      );
     const eventView = {
-      id: first.id,
-      name: first.name,
-      startDate: first.startDate.toISOString(),
+      id: chosen.event.id,
+      name: chosen.event.name,
+      startDate: chosen.event.startDate.toISOString(),
     };
-    const allowedFrom = startOfLocalMonth(first.startDate);
-    if (now.getTime() < allowedFrom.getTime()) {
+    if (!ready) {
       return result(
         ErrorCodes.TSE_TOO_EARLY,
-        { availableFrom: localDate(allowedFrom), event: eventView },
-        first,
+        {
+          availableFrom: localDate(chosen.from),
+          availableAt: chosen.from.toISOString(),
+          tooEarlyReason: chosen.reason,
+          event: eventView,
+        },
+        chosen.event,
       );
     }
-    return result(null, { event: eventView }, first);
+    return result(null, { event: eventView }, chosen.event);
+  }
+
+  /**
+   * Fristende je Veranstaltung, deren Freischaltung jetzt noch kostenlos
+   * storniert werden kann (EventUnlockCancellationService.describe). Eigene
+   * Installation: keine Abrechnung, kein Storno.
+   */
+  private async freeCancellationDeadlines(
+    organizationId: string,
+    events: readonly QualifyingEvent[],
+    now: Date,
+  ): Promise<Map<string, Date>> {
+    if (this.deployment.isSelfHosted || events.length === 0) return new Map();
+    const policy = this.freeCancellationPolicy();
+    if (!policy) return new Map();
+    return policy.freeCancellationDeadlines(
+      organizationId,
+      events.map((e) => e.id),
+      now,
+    );
   }
 
   // ---------------------------------------------------------- Anlegen
@@ -390,11 +483,18 @@ export class TseUnitService {
     const eligibility = await this.eligibility(organization);
     if (!eligibility.ok && !override) {
       if (eligibility.reason === ErrorCodes.TSE_TOO_EARLY) {
+        const eventName = eligibility.event?.name ?? '';
+        const cancellationWindow =
+          eligibility.tooEarlyReason === 'cancellation_window';
         throw new ConflictException({
           code: ErrorCodes.TSE_TOO_EARLY,
-          message: `Die Cloud-TSE kann erst ab dem ${formatGermanDate(eligibility.availableFrom)} angelegt werden – im Monat deiner Veranstaltung „${eligibility.event?.name ?? ''}“. So zahlst du keinen Monat ohne Veranstaltung.`,
+          message: cancellationWindow
+            ? `Die Cloud-TSE kannst du ab dem ${formatGermanDateTime(eligibility.availableAt ?? null)} anlegen. Bis dahin kannst du die Veranstaltung „${eventName}“ noch kostenlos stornieren.`
+            : `Die Cloud-TSE kann erst ab dem ${formatGermanDate(eligibility.availableFrom)} angelegt werden – im Monat deiner Veranstaltung „${eventName}“. So zahlst du keinen Monat ohne Veranstaltung.`,
           params: {
             availableFrom: eligibility.availableFrom,
+            availableAt: eligibility.availableAt ?? null,
+            reason: eligibility.tooEarlyReason ?? 'month',
             eventId: eligibility.event?.id ?? null,
             eventName: eligibility.event?.name ?? null,
           },
@@ -934,6 +1034,8 @@ export class TseUnitService {
       userId: string | null;
       disableIntegration: boolean;
       meta?: RequestMeta;
+      /** Zusaetzliche Angaben fuers Protokoll (z. B. stornierte Veranstaltung). */
+      details?: Record<string, unknown>;
     },
   ): Promise<TseUnit> {
     if (unit.serialNumber && unit.accessTokenEnc) {
@@ -1002,6 +1104,7 @@ export class TseUnitService {
           serialNumber: unit.serialNumber,
           clientId: unit.clientId,
           reason: options.reason,
+          ...(options.details ?? {}),
           // Eintrag fuer die Verfahrensdokumentation (TSE-Wechsel).
           period: {
             activatedAt: unit.activatedAt?.toISOString() ?? null,
@@ -1020,14 +1123,27 @@ export class TseUnitService {
     });
     this.notify.settingsChanged(unit.organizationId);
     const monthly = isMonthlyCycleReason(options.reason);
+    const cancelled = options.reason === EVENT_UNLOCK_CANCELLED_REASON;
+    const eventName =
+      typeof options.details?.eventName === 'string'
+        ? options.details.eventName
+        : null;
     void this.notify.notifyAdmins(
       unit.organizationId,
-      monthly ? 'monthly_deactivated' : 'deactivated',
+      monthly
+        ? 'monthly_deactivated'
+        : cancelled
+          ? 'cancellation_deactivated'
+          : 'deactivated',
       [
         ['TSE-Seriennummer', unit.serialNumber ?? ''],
         [
           'Grund',
-          monthly ? 'Monatsende – automatisch abgemeldet' : options.reason,
+          monthly
+            ? 'Monatsende – automatisch abgemeldet'
+            : cancelled
+              ? `Freischaltung storniert${eventName ? ` („${eventName}“)` : ''} – automatisch abgemeldet`
+              : options.reason,
         ],
       ],
     );
@@ -1203,6 +1319,15 @@ function infoColumns(
 /** Abmeldung durch den Monatslauf (auch der fruehere Name `per_event_cycle`). */
 export function isMonthlyCycleReason(reason: string | null | undefined) {
   return reason === 'monthly_cycle' || reason === 'per_event_cycle';
+}
+
+/** `TT.MM.JJJJ um HH:MM Uhr` in deutscher Zeit (TSE nur in Deutschland). */
+function formatGermanDateTime(iso: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  const p = localParts(date);
+  const time = `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+  return `${formatGermanDate(localDate(date))} um ${time} Uhr`;
 }
 
 function formatGermanDate(isoDate: string | null): string {

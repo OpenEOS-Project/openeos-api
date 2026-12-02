@@ -32,6 +32,13 @@ interface Fixture {
   mode?: string;
   /** false = ohne Steuernummer/Anschrift (DSFinV-K-Stammdaten). */
   masterData?: boolean;
+  /** Eigene Installation (keine Abrechnung). */
+  selfHosted?: boolean;
+  /**
+   * Storno-Regel des Veranstaltungsmoduls: Fristende je Veranstaltung, die
+   * sich noch kostenlos stornieren laesst (fehlt = kein Modul).
+   */
+  freeCancellation?: jest.Mock;
 }
 
 function chain(result: () => unknown) {
@@ -242,7 +249,15 @@ function setup(fixture: Fixture = {}) {
     notify as never,
     {} as never,
     { runExclusive: jest.fn() } as never,
-    { isSelfHosted: false } as never,
+    { isSelfHosted: fixture.selfHosted ?? false } as never,
+    undefined,
+    (fixture.freeCancellation
+      ? {
+          get: jest.fn(() => ({
+            freeCancellationDeadlines: fixture.freeCancellation,
+          })),
+        }
+      : undefined) as never,
   );
   service.pollDelays = { firstMs: 0, nextMs: 0 };
   // Anlage im Hintergrund in Tests ausdruecklich anstossen.
@@ -507,6 +522,213 @@ describe('TseUnitService — Kostenregeln vor der Anlage', () => {
   });
 });
 
+describe('TseUnitService — nicht in der kostenlosen Stornofrist', () => {
+  // Fest am Sonntag, 20.12.2026, 18:00 Berlin; kostenlos stornierbar bis
+  // Sonntag, 13.12.2026, 18:00 (= 17:00 UTC).
+  const start = berlinTime(2026, 12, 20, 18);
+  const deadline = berlinTime(2026, 12, 13, 18);
+  const tenDaysBefore = new Date(start.getTime() - 10 * 24 * 3600_000);
+  /** Wie EventUnlockCancellationService: Frist nur, solange sie laeuft. */
+  const policy = (cancellableIds: string[] = ['event-1']) =>
+    jest.fn((_org: string, ids: string[], now: Date) =>
+      Promise.resolve(
+        new Map(
+          ids
+            .filter((id) => cancellableIds.includes(id))
+            .filter(() => now.getTime() < deadline.getTime())
+            .map((id) => [id, deadline] as [string, Date]),
+        ),
+      ),
+    );
+
+  it('bought 10 days before: blocked until the free-cancellation deadline', async () => {
+    const freeCancellation = policy();
+    const f = setup({ events: [paidEvent(start)], freeCancellation });
+    const result = await f.service.eligibility(f.organization, tenDaysBefore);
+    expect(result).toMatchObject({
+      ok: false,
+      reason: 'TSE_TOO_EARLY',
+      availableFrom: '2026-12-13',
+      availableAt: deadline.toISOString(),
+      tooEarlyReason: 'cancellation_window',
+      event: { id: 'event-1', name: 'Sommerfest' },
+    });
+    expect(freeCancellation).toHaveBeenCalledWith(
+      ORG,
+      ['event-1'],
+      tenDaysBefore,
+    );
+    // Eine Minute vor Fristende noch gesperrt, mit Fristende frei.
+    await expect(
+      f.service.eligibility(
+        f.organization,
+        new Date(deadline.getTime() - 60_000),
+      ),
+    ).resolves.toMatchObject({ ok: false, reason: 'TSE_TOO_EARLY' });
+    await expect(
+      f.service.eligibility(f.organization, deadline),
+    ).resolves.toMatchObject({ ok: true, event: { id: 'event-1' } });
+  });
+
+  it('the 409 says when and why (cancellation still free)', async () => {
+    jest.useFakeTimers({
+      now: tenDaysBefore,
+      doNotFake: [
+        'setTimeout',
+        'clearTimeout',
+        'setImmediate',
+        'clearImmediate',
+        'setInterval',
+        'clearInterval',
+        'nextTick',
+        'queueMicrotask',
+      ],
+    });
+    try {
+      const f = setup({
+        events: [paidEvent(start)],
+        freeCancellation: policy(),
+      });
+      const error = await f.service
+        .requestCreation(ORG, admin, {}, {})
+        .catch((e: unknown) => e);
+      expect(error).toMatchObject({
+        status: 409,
+        response: {
+          code: 'TSE_TOO_EARLY',
+          message:
+            'Die Cloud-TSE kannst du ab dem 13.12.2026 um 18:00 Uhr anlegen. Bis dahin kannst du die Veranstaltung „Sommerfest“ noch kostenlos stornieren.',
+          params: {
+            availableFrom: '2026-12-13',
+            availableAt: deadline.toISOString(),
+            reason: 'cancellation_window',
+            eventId: 'event-1',
+          },
+        },
+      });
+      expect(f.units.size).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('bought within 7 days (no free cancellation): allowed right away', async () => {
+    const f = setup({
+      events: [paidEvent(start)],
+      freeCancellation: policy([]),
+    });
+    await expect(
+      f.service.eligibility(
+        f.organization,
+        new Date(start.getTime() - 5 * 24 * 3600_000),
+      ),
+    ).resolves.toMatchObject({ ok: true, reason: null });
+  });
+
+  it('waived unlock (not cancellable): the month rule as before', async () => {
+    const f = setup({
+      events: [paidEvent(start)],
+      freeCancellation: policy([]),
+    });
+    await expect(
+      f.service.eligibility(f.organization, berlinTime(2026, 11, 25, 12)),
+    ).resolves.toMatchObject({
+      ok: false,
+      availableFrom: '2026-12-01',
+      tooEarlyReason: 'month',
+    });
+    await expect(
+      f.service.eligibility(f.organization, tenDaysBefore),
+    ).resolves.toMatchObject({ ok: true });
+  });
+
+  it('deadline before the event month: the month still wins', async () => {
+    // Fest am 3.12.: Frist 26.11., Monatsbeginn 1.12.
+    const early = berlinTime(2026, 12, 3, 18);
+    const f = setup({
+      events: [paidEvent(early)],
+      freeCancellation: jest.fn(() =>
+        Promise.resolve(new Map([['event-1', berlinTime(2026, 11, 26, 18)]])),
+      ),
+    });
+    await expect(
+      f.service.eligibility(f.organization, berlinTime(2026, 11, 20, 12)),
+    ).resolves.toMatchObject({
+      ok: false,
+      availableFrom: '2026-12-01',
+      tooEarlyReason: 'month',
+    });
+  });
+
+  it('another, non-cancellable event in the same month allows it', async () => {
+    const f = setup({
+      events: [
+        paidEvent(start),
+        {
+          id: 'event-2',
+          name: 'Weihnachtsmarkt',
+          startDate: berlinTime(2026, 12, 27, 14),
+          endDate: berlinTime(2026, 12, 27, 22),
+        },
+      ],
+      freeCancellation: policy(['event-1']),
+    });
+    await expect(
+      f.service.eligibility(f.organization, tenDaysBefore),
+    ).resolves.toMatchObject({ ok: true, event: { id: 'event-2' } });
+  });
+
+  it('self-hosted (no billing): the old rule, the policy is not asked', async () => {
+    const freeCancellation = policy();
+    const f = setup({
+      events: [paidEvent(start)],
+      freeCancellation,
+      selfHosted: true,
+    });
+    await expect(
+      f.service.eligibility(f.organization, tenDaysBefore),
+    ).resolves.toMatchObject({ ok: true });
+    expect(freeCancellation).not.toHaveBeenCalled();
+  });
+
+  it('super admins can still override with a reason', async () => {
+    jest.useFakeTimers({
+      now: tenDaysBefore,
+      doNotFake: [
+        'setTimeout',
+        'clearTimeout',
+        'setImmediate',
+        'clearImmediate',
+        'setInterval',
+        'clearInterval',
+        'nextTick',
+        'queueMicrotask',
+      ],
+    });
+    try {
+      const f = setup({
+        events: [paidEvent(start)],
+        freeCancellation: policy(),
+      });
+      const unit = await f.service.requestCreation(
+        ORG,
+        superAdmin,
+        { override: true, reason: 'Verein will testen' },
+        {},
+      );
+      expect(unit).toMatchObject({
+        state: 'creating',
+        trigger: 'super_admin',
+        overrideReason: 'Verein will testen',
+        triggerEventId: 'event-1',
+      });
+      await flush();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
 describe('TseUnitService — Deaktivieren', () => {
   it('requires an explicit confirm', async () => {
     const f = setup({ events: [paidEvent(new Date())] });
@@ -538,5 +760,46 @@ describe('TseUnitService — Deaktivieren', () => {
     expect(f.sql.some((q) => q.includes('SET tse_active = false'))).toBe(true);
     expect(f.sql.some((q) => q.includes("'{integrations,tse}'"))).toBe(true);
     expect(f.audit.map((a) => a.action)).toContain(AdminAction.TSE_DEACTIVATED);
+  });
+
+  it('after a cancelled unlock: system actor, audit details, own notice, integration stays on', async () => {
+    const f = setup({ events: [paidEvent(new Date())] });
+    await f.service.requestCreation(ORG, admin, {}, {});
+    await flush();
+    const unit = [...f.units.values()][0];
+    await f.service.deactivate(unit, {
+      reason: 'event_unlock_cancelled',
+      userId: null,
+      disableIntegration: false,
+      details: { eventId: 'event-1', eventName: 'Sommerfest' },
+    });
+    expect([...f.units.values()][0]).toMatchObject({
+      state: 'deactivated',
+      deactivatedByUserId: null,
+      deactivationReason: 'event_unlock_cancelled',
+    });
+    expect(f.sql.some((q) => q.includes("'{integrations,tse}'"))).toBe(false);
+    const entry = f.audit.find(
+      (a) => a.action === (AdminAction.TSE_DEACTIVATED as string),
+    ) as unknown as {
+      adminUserId: string | null;
+      reason: string;
+      details: Record<string, unknown>;
+    };
+    expect(entry).toMatchObject({
+      adminUserId: null,
+      reason: 'event_unlock_cancelled',
+      details: { eventId: 'event-1', eventName: 'Sommerfest' },
+    });
+    expect(f.notify.notifyAdmins).toHaveBeenCalledWith(
+      ORG,
+      'cancellation_deactivated',
+      expect.arrayContaining([
+        [
+          'Grund',
+          'Freischaltung storniert („Sommerfest“) – automatisch abgemeldet',
+        ],
+      ]),
+    );
   });
 });

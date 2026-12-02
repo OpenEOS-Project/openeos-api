@@ -477,6 +477,113 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
     );
   });
 
+  it('cancelled unlock: deactivated right away (jsonb request), kept when another event needs it', async () => {
+    const now = berlinTime(2026, 12, 2, 12);
+    simulatedNow = now;
+    const lonely = await org();
+    const fest = await event(
+      lonely,
+      berlinTime(2026, 12, 20, 18),
+      berlinTime(2026, 12, 21, 2),
+      'none',
+      'Sommerfest',
+    );
+    const u1 = await activeUnit(lonely, berlinTime(2026, 12, 31, 20));
+    await expect(
+      cycle.onEventUnlockCancelled(
+        {
+          organizationId: lonely,
+          eventId: fest,
+          eventName: 'Sommerfest',
+          cancellationId: null,
+        },
+        now,
+      ),
+    ).resolves.toBe('deactivating');
+    // Ergebnis ueber den regulaeren Lauf abwarten (gleiche Sperre).
+    const outcomeOf = async () =>
+      (
+        (await unitRow(u1)).metadata as {
+          cancellationDeactivation?: { outcome?: string | null };
+        }
+      ).cancellationDeactivation?.outcome;
+    for (let i = 0; i < 100 && !(await outcomeOf()); i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const row = await unitRow(u1);
+    expect(row.state).toBe('deactivated');
+    expect(row.deactivation_reason).toBe('event_unlock_cancelled');
+    expect(
+      (row.metadata as { cancellationDeactivation?: { outcome?: string } })
+        .cancellationDeactivation?.outcome,
+    ).toBe('deactivated');
+    const log = await actions(lonely);
+    expect(log.map((a) => a.action)).toContain('tse_deactivated');
+    expect(
+      log.find((a) => a.action === 'tse_deactivated')?.details.eventId,
+    ).toBe(fest);
+
+    // Andere Organisation: Weihnachtsmarkt im selben Monat — TSE bleibt.
+    const busy = await org();
+    const cancelledEvent = await event(
+      busy,
+      berlinTime(2026, 12, 20, 18),
+      null,
+      'none',
+    );
+    await event(busy, berlinTime(2026, 12, 27, 14), null, 'paid', 'Markt');
+    const u2 = await activeUnit(busy, berlinTime(2026, 12, 31, 20));
+    await expect(
+      cycle.onEventUnlockCancelled(
+        {
+          organizationId: busy,
+          eventId: cancelledEvent,
+          eventName: 'Fest',
+          cancellationId: null,
+        },
+        now,
+      ),
+    ).resolves.toBe('kept');
+    expect((await unitRow(u2)).state).toBe('active');
+  });
+
+  it('cancelled unlock while the TSE is created: the cycle deactivates it once active', async () => {
+    const now = berlinTime(2026, 12, 2, 12);
+    const o = await org();
+    const fest = await event(o, berlinTime(2026, 12, 20, 18), null, 'none');
+    const id = randomUUID();
+    await ds.query(
+      `INSERT INTO tse_units (id, organization_id, state, product_type, client_id, trigger)
+       VALUES ($1, $2, 'creating', '850007', 'OEOS-TEST', 'manual')`,
+      [id, o],
+    );
+    await expect(
+      cycle.onEventUnlockCancelled(
+        {
+          organizationId: o,
+          eventId: fest,
+          eventName: 'Fest',
+          cancellationId: null,
+        },
+        now,
+      ),
+    ).resolves.toBe('after_creation');
+    // Aktivierung eine Stunde spaeter (Termin wie sonst: Monatsende).
+    const activatedAt = berlinTime(2026, 12, 2, 13);
+    await ds.query(
+      `UPDATE tse_units SET state = 'active', serial_number = 'ffcreating', access_token_enc = 'enc:t',
+              activated_at = $2, planned_deactivation_at = $3 WHERE id = $1`,
+      [id, activatedAt, berlinTime(2026, 12, 31, 20)],
+    );
+    const at = berlinTime(2026, 12, 2, 13, 15);
+    expect((await runAt(at))[id]).toBe('deactivated');
+    const row = await unitRow(id);
+    expect(row.deactivation_reason).toBe('event_unlock_cancelled');
+    expect(row.planned_deactivation_at?.toISOString()).toBe(
+      activatedAt.toISOString(),
+    );
+  });
+
   it('backfills a planned date for active TSEs from before this version', async () => {
     const o = await org();
     const u = await activeUnit(o, null);

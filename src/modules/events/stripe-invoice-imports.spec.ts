@@ -26,7 +26,7 @@ describe('StripeInvoiceService imports', () => {
         'design:paramtypes',
         StripeInvoiceService,
       ) as unknown[];
-      expect(params).toHaveLength(11);
+      expect(params).toHaveLength(12);
       /* Ein Importkreis macht den Typ beim Dekorieren zu undefined; der
          TypeScript-Emit ersetzt ihn dann durch Object — und Object kann
          Nest nicht injizieren. */

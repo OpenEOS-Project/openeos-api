@@ -19,12 +19,15 @@ import { TseConfig } from './tse.config';
 import { localDate, localParts } from './tse-dates';
 import { TseExportService } from './tse-export.service';
 import {
+  EVENT_UNLOCK_CANCELLED_REASON,
   EXPORT_GRACE_MS,
   PREPARE_BEFORE_MS,
   backoffMs,
   blockingEvents,
   currentKeep,
   eventsInMonth,
+  eventsNeedingTse,
+  pendingCancellationDeactivation,
   isDeactivationOverdue,
   keepsOf,
   localMonthRange,
@@ -37,6 +40,7 @@ import {
   upcomingEvents,
   DEFAULT_KEEP_WINDOW_MONTHS,
   type PaidEventSpan,
+  type TseCancellationDeactivation,
   type TseKeep,
   type UpcomingEvents,
 } from './tse-monthly';
@@ -193,6 +197,7 @@ export class TseMonthlyCycleService {
 
   async run(now = new Date()): Promise<Record<string, MonthlyOutcome>> {
     await this.backfillPlanned(now);
+    await this.advancePlannedForCancellations();
     const due = await this.unitRepository
       .createQueryBuilder('unit')
       .addSelect('unit.accessTokenEnc')
@@ -225,6 +230,32 @@ export class TseMonthlyCycleService {
       this.logger.log(`Monthly TSE cycle: ${JSON.stringify(countBy(counts))}`);
     }
     return outcomes;
+  }
+
+  /**
+   * Offene Abmeldung nach Storno (`metadata.cancellationDeactivation`):
+   * Termin auf den Storno vorziehen — bzw. auf die Aktivierung, wenn die
+   * TSE beim Storno noch angelegt wurde. Danach greift der normale Ablauf
+   * (Abschlussexport, Abmeldung, Wiederholung, Warnung nach 2 h).
+   */
+  async advancePlannedForCancellations(): Promise<void> {
+    await this.unitRepository.query(
+      `UPDATE tse_units
+          SET planned_deactivation_at = GREATEST(
+                (metadata -> 'cancellationDeactivation' ->> 'requestedAt')::timestamptz,
+                COALESCE(activated_at, '-infinity'::timestamptz)),
+              deactivation_attempts = 0,
+              deactivation_next_attempt_at = NULL,
+              deactivation_alerted_at = NULL,
+              updated_at = now()
+        WHERE state = 'active'
+          AND jsonb_typeof(metadata -> 'cancellationDeactivation') = 'object'
+          AND (metadata -> 'cancellationDeactivation' ->> 'resolvedAt') IS NULL
+          AND (planned_deactivation_at IS NULL
+               OR planned_deactivation_at > GREATEST(
+                    (metadata -> 'cancellationDeactivation' ->> 'requestedAt')::timestamptz,
+                    COALESCE(activated_at, '-infinity'::timestamptz)))`,
+    );
   }
 
   /** Aktive TSEs ohne Termin (vor dieser Version angelegt): Ende dieses Monats. */
@@ -301,6 +332,22 @@ export class TseMonthlyCycleService {
     const phase = monthlyPhase(planned, now);
     if (phase === 'idle') return 'idle';
 
+    // Abmeldung nach Storno: braucht inzwischen doch eine Veranstaltung
+    // die TSE (neu gebucht, Termin verschoben)? Dann bleibt sie, mit dem
+    // normalen Termin zum Monatsende.
+    const cancellation = pendingCancellationDeactivation(unit);
+    if (cancellation) {
+      const needed = await this.eventsNeedingTse(
+        unit.organizationId,
+        now,
+        cancellation.eventId,
+      );
+      if (needed.length > 0) {
+        await this.keepAfterCancellation(unit, cancellation, needed, now);
+        return 'kept';
+      }
+    }
+
     // Ausnahme: laufen zum Termin (oder jetzt, wenn er vorbei ist) die
     // Geschaeftstage einer bezahlten Veranstaltung, bleibt die TSE.
     const at = now.getTime() > planned.getTime() ? now : planned;
@@ -365,16 +412,36 @@ export class TseMonthlyCycleService {
     finalExport: boolean,
   ): Promise<MonthlyOutcome> {
     let lastError: unknown = null;
+    const cancellation = pendingCancellationDeactivation(unit);
     for (let attempt = 0; attempt <= this.retryDelaysMs.length; attempt++) {
       if (attempt > 0) await sleep(this.retryDelaysMs[attempt - 1]);
       try {
         await this.units.deactivate(unit, {
-          reason: 'monthly_cycle',
+          reason: cancellation
+            ? EVENT_UNLOCK_CANCELLED_REASON
+            : 'monthly_cycle',
           userId: null,
           disableIntegration: false,
+          details: cancellation
+            ? {
+                eventId: cancellation.eventId,
+                eventName: cancellation.eventName,
+                cancellationId: cancellation.cancellationId,
+                requestedAt: cancellation.requestedAt,
+                finalExport,
+              }
+            : undefined,
         });
+        if (cancellation) {
+          await this.resolveCancellation(
+            unit,
+            cancellation,
+            'deactivated',
+            now,
+          );
+        }
         this.logger.log(
-          `TSE ${unit.serialNumber ?? unit.id} of org ${unit.organizationId} deactivated at month end (final export ${finalExport ? 'downloaded' : 'missing'})`,
+          `TSE ${unit.serialNumber ?? unit.id} of org ${unit.organizationId} deactivated ${cancellation ? `after the unlock of event ${cancellation.eventId} was cancelled` : 'at month end'} (final export ${finalExport ? 'downloaded' : 'missing'})`,
         );
         // Den automatischen Abmelde-Export holt der taegliche Lauf bis zu
         // 35 Tage lang ab; hier nur ein erster Versuch.
@@ -598,6 +665,205 @@ export class TseMonthlyCycleService {
     );
   }
 
+  // ---------------------------------------- Storno einer Freischaltung
+
+  /**
+   * Bezahlte Veranstaltungen (ausser `excludeEventId`), die eine TSE der
+   * Organisation jetzt noch brauchen (`eventsNeedingTse`: laufender Monat
+   * oder Fenster TSE_KEEP_WINDOW_MONTHS).
+   */
+  async eventsNeedingTse(
+    organizationId: string,
+    now: Date,
+    excludeEventId: string | null = null,
+  ): Promise<PaidEventSpan[]> {
+    const events = (
+      await this.units.qualifyingEvents(organizationId, now)
+    ).filter((event) => event.id !== excludeEventId);
+    return eventsNeedingTse(
+      events,
+      now,
+      this.keepWindowMonths,
+      businessDayStartHour(),
+    );
+  }
+
+  /**
+   * Wuerde ein Storno der Freischaltung von `eventId` jetzt die Cloud-TSE
+   * abmelden? Fuer den Hinweis im Storno-Dialog. Nie ein Fehler.
+   */
+  async wouldDeactivateOnCancellation(
+    organizationId: string,
+    eventId: string,
+    now = new Date(),
+  ): Promise<boolean> {
+    if (!this.active) return false;
+    try {
+      const unit = await this.units.findLive(organizationId);
+      if (!unit) return false;
+      const needed = await this.eventsNeedingTse(organizationId, now, eventId);
+      return needed.length === 0;
+    } catch (error) {
+      this.logger.warn(
+        `TSE check for cancelling event ${eventId} failed: ${errorMessageOf(error)}`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Nach dem Storno einer Freischaltung (EventUnlockCancellationService,
+   * Stripe-Rechnung storniert): laeuft eine TSE, die keine andere bezahlte
+   * Veranstaltung mehr braucht, wird sie abgemeldet — ueber den Monatslauf
+   * (Termin vorgezogen, `metadata.cancellationDeactivation`): erst der
+   * Abschlussexport, dann die Abmeldung (Grund `event_unlock_cancelled`,
+   * ohne Benutzer = System), Wiederholung und Warnung an den Betreiber wie
+   * zum Monatsende. Eine TSE in Anlage wird nach der Aktivierung abgemeldet.
+   *
+   * Wirft nie: die Erstattung ist dann schon gebucht und darf an der TSE
+   * nicht scheitern. Fehler werden protokolliert und dem Betreiber gemeldet.
+   * Nur im Lebenszyklus `monthly` — `persistent` behaelt die TSE bewusst.
+   */
+  async onEventUnlockCancelled(
+    input: {
+      organizationId: string;
+      eventId: string;
+      eventName: string;
+      cancellationId: string | null;
+    },
+    now = new Date(),
+  ): Promise<
+    | 'not_applicable'
+    | 'no_tse'
+    | 'kept'
+    | 'deactivating'
+    | 'after_creation'
+    | 'failed'
+  > {
+    if (!this.active) return 'not_applicable';
+    try {
+      const unit = await this.unitRepository
+        .createQueryBuilder('unit')
+        .addSelect('unit.accessTokenEnc')
+        .where('unit.organizationId = :organizationId', {
+          organizationId: input.organizationId,
+        })
+        .andWhere(`unit.state IN ('creating', 'active')`)
+        .getOne();
+      if (!unit) return 'no_tse';
+      const needed = await this.eventsNeedingTse(
+        input.organizationId,
+        now,
+        input.eventId,
+      );
+      if (needed.length > 0) {
+        this.logger.log(
+          `Unlock of event ${input.eventId} cancelled – TSE ${unit.serialNumber ?? unit.id} of org ${input.organizationId} stays (needed by ${needed.map((e) => e.id).join(', ')})`,
+        );
+        return 'kept';
+      }
+      const request: TseCancellationDeactivation = {
+        requestedAt: now.toISOString(),
+        eventId: input.eventId,
+        eventName: input.eventName,
+        cancellationId: input.cancellationId,
+        previousPlannedDeactivationAt: unit.plannedDeactivationAt
+          ? new Date(unit.plannedDeactivationAt).toISOString()
+          : null,
+        resolvedAt: null,
+        outcome: null,
+      };
+      await this.writeCancellation(unit, request);
+      this.logger.warn(
+        `Unlock of event ${input.eventId} cancelled – TSE ${unit.serialNumber ?? unit.id} of org ${input.organizationId} (${unit.state}) will be deactivated`,
+      );
+      if (unit.state !== 'active') return 'after_creation';
+      await this.advancePlannedForCancellations();
+      unit.plannedDeactivationAt = now;
+      unit.deactivationAttempts = 0;
+      unit.deactivationNextAttemptAt = null;
+      // Gleich anstossen; scheitert es, uebernimmt der Lauf alle 15 Minuten.
+      void this.processUnitLocked(unit, now).catch(() => undefined);
+      return 'deactivating';
+    } catch (error) {
+      this.logger.error(
+        `TSE handling after cancelling the unlock of event ${input.eventId} (org ${input.organizationId}) failed: ${errorMessageOf(error)}`,
+      );
+      void this.notify.notifyPlatformAdmins({
+        subject: 'Cloud-TSE: Abmeldung nach Storno nicht vorgemerkt',
+        intro:
+          'Eine Freischaltung wurde storniert (die Erstattung ist gebucht), aber OpenEOS konnte die Abmeldung der Cloud-TSE nicht vormerken. Die TSE läuft bis zum Monatsende weiter.',
+        rows: [
+          ['Organisation', input.organizationId],
+          ['Veranstaltung', `${input.eventName} (${input.eventId})`],
+          ['Fehler', errorMessageOf(error, 200)],
+        ],
+        todo: {
+          title: 'Was du tun solltest',
+          text: 'Prüfen, ob eine andere bezahlte Veranstaltung die TSE braucht; sonst die TSE in der Organisation unter Integrationen → Cloud-TSE von Hand deaktivieren.',
+        },
+      });
+      return 'failed';
+    }
+  }
+
+  private async writeCancellation(
+    unit: TseUnit,
+    request: TseCancellationDeactivation,
+  ): Promise<void> {
+    await this.unitRepository.query(
+      `UPDATE tse_units
+          SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{cancellationDeactivation}', $2::jsonb, true),
+              updated_at = now()
+        WHERE id = $1`,
+      [unit.id, JSON.stringify(request)],
+    );
+    unit.metadata = {
+      ...(unit.metadata ?? {}),
+      cancellationDeactivation: request,
+    };
+  }
+
+  private async resolveCancellation(
+    unit: TseUnit,
+    request: TseCancellationDeactivation,
+    outcome: 'deactivated' | 'kept',
+    now: Date,
+  ): Promise<void> {
+    await this.writeCancellation(unit, {
+      ...request,
+      resolvedAt: now.toISOString(),
+      outcome,
+    });
+  }
+
+  /** Abmeldung nach Storno faellt weg: wieder der normale Termin. */
+  private async keepAfterCancellation(
+    unit: TseUnit,
+    request: TseCancellationDeactivation,
+    needed: PaidEventSpan[],
+    now: Date,
+  ): Promise<void> {
+    const previous = request.previousPlannedDeactivationAt
+      ? new Date(request.previousPlannedDeactivationAt)
+      : null;
+    const planned =
+      previous && previous.getTime() > now.getTime()
+        ? previous
+        : plannedDeactivationFor(now);
+    await this.unitRepository.update(unit.id, {
+      plannedDeactivationAt: planned,
+      deactivationAttempts: 0,
+      deactivationNextAttemptAt: null,
+      deactivationAlertedAt: null,
+    });
+    unit.plannedDeactivationAt = planned;
+    await this.resolveCancellation(unit, request, 'kept', now);
+    this.logger.log(
+      `TSE ${unit.serialNumber ?? unit.id} of org ${unit.organizationId}: deactivation after cancellation dropped – needed by ${needed.map((e) => e.id).join(', ')}; next deactivation ${planned.toISOString()}`,
+    );
+  }
+
   // -------------------------------------------------- Abschlussexport
 
   /** Abschlussexport dieses Monatslaufs abgeholt (gestartet ab 18:00)? */
@@ -691,8 +957,9 @@ export class TseMonthlyCycleService {
             attempts: unit.deactivationAttempts,
             lastError: unit.lastErrorCode,
           },
-          reason:
-            'Abmeldung zum Monatsende um 22:00 noch nicht gelungen – Betreiber gewarnt',
+          reason: pendingCancellationDeactivation(unit)
+            ? 'Abmeldung nach Storno der Freischaltung seit 2 Stunden nicht gelungen – Betreiber gewarnt'
+            : 'Abmeldung zum Monatsende um 22:00 noch nicht gelungen – Betreiber gewarnt',
         },
       );
     }
@@ -702,7 +969,7 @@ export class TseMonthlyCycleService {
         'Diese Cloud-TSEs sind um 22:00 Uhr noch nicht abgemeldet. Gelingt die Abmeldung nicht vor Mitternacht, berechnet Swissbit den nächsten Monat. OpenEOS versucht es weiter alle 15 Minuten.',
       rows: overdue.map((unit) => [
         unit.organization?.name ?? unit.organizationId,
-        `TSE ${shortSerial(unit.serialNumber)} · geplant ${formatBerlin(unit.plannedDeactivationAt)} · ${unit.deactivationAttempts} Fehlversuche${unit.lastErrorCode ? ` · ${unit.lastErrorCode}` : ''}`,
+        `TSE ${shortSerial(unit.serialNumber)} · geplant ${formatBerlin(unit.plannedDeactivationAt)}${pendingCancellationDeactivation(unit) ? ' (nach Storno)' : ''} · ${unit.deactivationAttempts} Fehlversuche${unit.lastErrorCode ? ` · ${unit.lastErrorCode}` : ''}`,
       ]),
       todo: {
         title: 'Was du tun solltest',

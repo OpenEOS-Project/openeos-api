@@ -4,9 +4,10 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import type Stripe from 'stripe';
 
 import {
@@ -33,6 +34,8 @@ import { StripeService } from '../stripe/stripe.service';
 import { EmailService } from '../email/email.service';
 import { PlatformSettingsService } from '../platform-settings/platform-settings.service';
 import { GatewayService } from '../gateway/gateway.service';
+import type { FreeCancellationPolicy } from '../tse/tse-free-cancellation';
+import { TseMonthlyCycleService } from '../tse/tse-monthly-cycle.service';
 import { AuditActor, BillingAuditService } from './billing-audit.service';
 import {
   EventInvoiceSummary,
@@ -56,6 +59,12 @@ export interface CancellationInfo {
   /** Zeitzone der Organisation — die Oberflaeche zeigt die Frist darin. */
   timezone: string;
   blockedReason: CancellationBlock | null;
+  /**
+   * Ein Storno jetzt meldet die Cloud-TSE ab (laeuft, und keine andere
+   * bezahlte Veranstaltung braucht sie). Nur in der Abrechnungsansicht
+   * gesetzt, sonst fehlt die Angabe.
+   */
+  tseWillBeDeactivated?: boolean;
 }
 
 /** Was Oberflaeche und Antworten von einer Stornierung zu sehen bekommen. */
@@ -108,6 +117,8 @@ export interface PlatformCancellationPreview {
   invoice: EventInvoiceSummary | null;
   /** Bisherige Stornierungen und Kulanzen, neueste zuerst — mit Gutschriften. */
   history: CancellationSummary[];
+  /** Ein Storno (nicht Kulanz) meldet jetzt die Cloud-TSE ab. */
+  tseWillBeDeactivated: boolean;
 }
 
 /** Ergebnis der Stripe-Seite eines Stornos. */
@@ -241,7 +252,7 @@ function refundStatusOf(status: string | null | undefined): EventRefundStatus {
  *   hasBilledEventBefore nur bezahlte/bestellte Veranstaltungen zaehlt.
  */
 @Injectable()
-export class EventUnlockCancellationService {
+export class EventUnlockCancellationService implements FreeCancellationPolicy {
   private readonly logger = new Logger(EventUnlockCancellationService.name);
 
   constructor(
@@ -257,6 +268,10 @@ export class EventUnlockCancellationService {
     private readonly platformSettingsService: PlatformSettingsService,
     private readonly gatewayService: GatewayService,
     private readonly billingAudit: BillingAuditService,
+    /* Optional: Cloud-TSE nach dem Storno abmelden, wenn keine andere
+       Veranstaltung sie braucht (Tests ohne TSE-Modul lassen es weg). */
+    @Optional()
+    private readonly tseCycle?: TseMonthlyCycleService,
   ) {}
 
   private timezoneOf(organization: Organization | null): string {
@@ -301,6 +316,49 @@ export class EventUnlockCancellationService {
       return info('online_refund_unavailable');
     }
     return info(null);
+  }
+
+  /**
+   * FreeCancellationPolicy (TseUnitService.eligibility): solange eine
+   * Freischaltung kostenlos storniert werden kann, legt OpenEOS keine
+   * Cloud-TSE von Hand an — dieselbe Pruefung wie `describe`.
+   */
+  async freeCancellationDeadlines(
+    organizationId: string,
+    eventIds: readonly string[],
+    now: Date = new Date(),
+  ): Promise<Map<string, Date>> {
+    const result = new Map<string, Date>();
+    if (eventIds.length === 0) return result;
+    const [events, organization] = await Promise.all([
+      this.eventRepository.find({
+        where: { id: In([...eventIds]), organizationId },
+      }),
+      this.eventRepository.manager
+        .getRepository(Organization)
+        .findOne({ where: { id: organizationId } }),
+    ]);
+    if (!organization) return result;
+    for (const event of events) {
+      const info = await this.describe(event, organization, now);
+      if (info.allowed && info.deadline) {
+        result.set(event.id, new Date(info.deadline));
+      }
+    }
+    return result;
+  }
+
+  /** Wuerde ein Storno jetzt die Cloud-TSE abmelden? (Hinweis im Dialog) */
+  async tseDeactivationOnCancel(
+    event: Pick<Event, 'id' | 'organizationId'>,
+    now: Date = new Date(),
+  ): Promise<boolean> {
+    if (!this.tseCycle) return false;
+    return this.tseCycle.wouldDeactivateOnCancellation(
+      event.organizationId,
+      event.id,
+      now,
+    );
   }
 
   async lastCancellation(eventId: string): Promise<CancellationSummary | null> {
@@ -454,6 +512,9 @@ export class EventUnlockCancellationService {
           : !event.stripeInvoiceId || this.stripeService.isConfigured,
       invoice: invoiceSummaryOf(event, now),
       history: rows.map(toCancellationSummary),
+      tseWillBeDeactivated: paid
+        ? await this.tseDeactivationOnCancel(event, now)
+        : false,
     };
   }
 
@@ -816,7 +877,38 @@ export class EventUnlockCancellationService {
       actor,
       invoiceNumber,
     );
+
+    /* Freischaltung aufgehoben: die Cloud-TSE abmelden, wenn keine andere
+       bezahlte Veranstaltung sie braucht. Kulanz laesst die Freischaltung
+       stehen — da bleibt auch die TSE. Ein Fehler hier darf den Storno
+       nie zuruecknehmen (die Erstattung ist schon gebucht). */
+    if (cancellation.kind === 'cancellation') {
+      await this.releaseTse(event, cancellation, now);
+    }
     return cancellation;
+  }
+
+  private async releaseTse(
+    event: Event,
+    cancellation: EventBillingCancellation,
+    now: Date,
+  ): Promise<void> {
+    if (!this.tseCycle) return;
+    try {
+      await this.tseCycle.onEventUnlockCancelled(
+        {
+          organizationId: event.organizationId,
+          eventId: event.id,
+          eventName: event.name,
+          cancellationId: cancellation.id ?? null,
+        },
+        now,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Cloud-TSE nach Storno von Event ${event.id} nicht behandelt: ${(error as Error).message}`,
+      );
+    }
   }
 
   /**
