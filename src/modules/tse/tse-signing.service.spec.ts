@@ -668,3 +668,25 @@ describe('TseSigningService — Trinkgeld', () => {
     );
   });
 });
+
+describe('TseSigningService — Demo-Veranstaltung', () => {
+  it('never signs anything for a demo event, not even as training', async () => {
+    const { service, client, rows, txRepository } = setup({
+      order: { isTest: true },
+    });
+    (txRepository.manager.query as jest.Mock).mockImplementation(
+      (sql: string) =>
+        Promise.resolve(sql.includes('is_demo') ? [{ is_demo: true }] : []),
+    );
+
+    await expect(service.signPayment('pay-1')).resolves.toBeNull();
+    expect(client.startTransaction).not.toHaveBeenCalled();
+    expect(rows.size).toBe(0);
+
+    // Gegenprobe: dieselbe Testbestellung ausserhalb einer Demo wird als
+    // Training signiert.
+    const control = setup({ order: { isTest: true } });
+    await control.service.signPayment('pay-1');
+    expect(control.client.startTransaction).toHaveBeenCalledTimes(1);
+  });
+});

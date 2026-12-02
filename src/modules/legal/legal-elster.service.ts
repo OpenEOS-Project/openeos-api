@@ -185,6 +185,8 @@ export class LegalElsterService {
       where: {
         organizationId,
         startDate: Not(IsNull()),
+        // Demo-Veranstaltungen sind keine Betriebsstaette (§ 146a Abs. 4 AO).
+        isDemo: false,
         ...(this.deployment.isSelfHosted
           ? {}
           : { billingStatus: In([...EVENT_UNLOCKED_BILLING_STATUSES]) }),

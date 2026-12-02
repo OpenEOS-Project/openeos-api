@@ -293,6 +293,17 @@ export const PAYMENT_MONEY_REFUNDS = `COALESCE((SELECT SUM(rf.amount) FROM refun
 /** Bei Storno/Erstattung zurueckgegebene Wertmarken einer Zahlung (negativ). */
 export const PAYMENT_TOKEN_REFUNDS = `COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.payment_id = payment.id AND rf.payment_method = 'tokens'), 0)`;
 
+/**
+ * Ohne Auswahl einer Veranstaltung („Alle Veranstaltungen“) bleiben die
+ * Beispielbestellungen der Demo-Veranstaltung draussen — sie sind
+ * Testbuchungen und gehoeren in keine Summe ueber die echten Feste. Mit
+ * ausgewaehlter Demo zeigt der Bericht sie wie jede Testveranstaltung.
+ */
+const NOT_DEMO_ORDER =
+  '(order.eventId IS NULL OR order.eventId NOT IN (SELECT demo_ev.id FROM events demo_ev WHERE demo_ev.is_demo))';
+const NOT_DEMO_RETURN =
+  '(ret.eventId IS NULL OR ret.eventId NOT IN (SELECT demo_ev.id FROM events demo_ev WHERE demo_ev.is_demo))';
+
 @Injectable()
 export class ReportsService {
   private readonly logger = new Logger(ReportsService.name);
@@ -357,6 +368,8 @@ export class ReportsService {
   ): SelectQueryBuilder<T> {
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
+    } else {
+      queryBuilder.andWhere(NOT_DEMO_ORDER);
     }
     if (startDate && endDate) {
       queryBuilder.andWhere('order.createdAt BETWEEN :startDate AND :endDate', {
@@ -407,6 +420,8 @@ export class ReportsService {
 
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
+    } else {
+      queryBuilder.andWhere(NOT_DEMO_ORDER);
     }
 
     if (startDate && endDate) {
@@ -449,6 +464,8 @@ export class ReportsService {
       .where('ret.organizationId = :organizationId', { organizationId });
     if (eventId) {
       returnsQb.andWhere('ret.eventId = :eventId', { eventId });
+    } else {
+      returnsQb.andWhere(NOT_DEMO_RETURN);
     }
     if (startDate && endDate) {
       returnsQb.andWhere('ret.createdAt BETWEEN :startDate AND :endDate', {
@@ -485,6 +502,8 @@ export class ReportsService {
 
     if (eventId) {
       cancelledQueryBuilder.andWhere('order.eventId = :eventId', { eventId });
+    } else {
+      cancelledQueryBuilder.andWhere(NOT_DEMO_ORDER);
     }
 
     if (startDate && endDate) {
@@ -963,6 +982,8 @@ export class ReportsService {
   ): void {
     if (eventId) {
       queryBuilder.andWhere('ret.eventId = :eventId', { eventId });
+    } else {
+      queryBuilder.andWhere(NOT_DEMO_RETURN);
     }
     if (startDate && endDate) {
       queryBuilder.andWhere('ret.createdAt BETWEEN :startDate AND :endDate', {
@@ -1004,6 +1025,8 @@ export class ReportsService {
 
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
+    } else {
+      queryBuilder.andWhere(NOT_DEMO_ORDER);
     }
 
     if (startDate && endDate) {
@@ -1084,6 +1107,8 @@ export class ReportsService {
 
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
+    } else {
+      queryBuilder.andWhere(NOT_DEMO_ORDER);
     }
 
     if (startDate && endDate) {
@@ -1165,6 +1190,8 @@ export class ReportsService {
 
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
+    } else {
+      queryBuilder.andWhere(NOT_DEMO_ORDER);
     }
 
     if (startDate && endDate) {
@@ -1260,6 +1287,8 @@ export class ReportsService {
 
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
+    } else {
+      queryBuilder.andWhere(NOT_DEMO_ORDER);
     }
 
     if (startDate && endDate) {

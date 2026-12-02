@@ -433,6 +433,7 @@ Die vollständige, kommentierte Liste steht in `.env.example` (Entwicklung) und 
 | `THROTTLE_TTL` / `THROTTLE_LIMIT` | Rate Limiting: Fenster (ms) und Anfragen je Fenster | 60000 / 300 |
 | `FIRST_EVENT_DISCOUNT_PERCENT` | Nachlass auf die erste abgerechnete Veranstaltung (gehostet) | 20 |
 | `TEST_EVENT_MAX_ORDERS` | Bestellungen im Testmodus vor der Freischaltung (gehostet) | 25 |
+| `DEMO_EVENT_RETENTION_DAYS` | Demo-Veranstaltungen mit Beispieldaten werden nach so vielen Tagen samt Testbestellungen gelöscht | 30 |
 | `REPORT_TIMEZONE` | Zeitzone stundenbasierter Auswertungen | Europe/Berlin |
 | `PLATFORM_IMPRINT_URL` / `PLATFORM_PRIVACY_URL` | Plattform-Links unter Shop und Helferseiten (siehe `.env.example`) | saas: openeos.de, selfhosted: keine |
 | `PLATFORM_CONTACT_EMAIL` / `PLATFORM_REPORT_URL` | Kontaktstelle (Art. 11/12 DSA) und Formular „Inhalt melden“ (Art. 16 DSA) unter Shop und Helferseiten | saas: hello@openeos.de, `<APP_URL>/report`; selfhosted: keine Adresse, `<APP_URL>/report` |

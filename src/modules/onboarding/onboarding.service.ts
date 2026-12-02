@@ -50,6 +50,8 @@ export interface OnboardingStatus {
    * andere Zahl als die, an der die Sperre greift.
    */
   testOrdersUsed: number | null;
+  /** Demo-Veranstaltung mit Beispieldaten, falls angelegt (sonst null). */
+  demoEventId: string | null;
 }
 
 /**
@@ -92,11 +94,21 @@ export class OnboardingService {
       'events',
     );
 
-    const events = await this.eventRepository.find({
-      where: { organizationId },
-      order: { createdAt: 'DESC' },
-      take: 50,
-    });
+    /* Die Demo-Veranstaltung (Beispieldaten) zaehlt nicht als eigene
+       Veranstaltung: sonst hakte ein Klick auf „Mit Beispieldaten
+       ausprobieren“ die ersten Schritte ab, ohne dass etwas eingerichtet
+       ist. Sie steht getrennt in `demoEventId`. */
+    const [events, demo] = await Promise.all([
+      this.eventRepository.find({
+        where: { organizationId, isDemo: false },
+        order: { createdAt: 'DESC' },
+        take: 50,
+      }),
+      this.eventRepository.findOne({
+        where: { organizationId, isDemo: true },
+        select: { id: true },
+      }),
+    ]);
 
     /* Freigeschaltet zaehlt jede Veranstaltung, die bezahlt, auf Rechnung
        bestellt oder erlassen wurde — dieselben drei Zustaende, die auch
@@ -159,6 +171,7 @@ export class OnboardingService {
         25,
       ),
       testOrdersUsed,
+      demoEventId: demo?.id ?? null,
     };
   }
 }

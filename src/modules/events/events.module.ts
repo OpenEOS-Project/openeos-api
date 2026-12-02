@@ -41,6 +41,8 @@ import {
 import { EventsShopWithdrawalController } from './events-shop-withdrawal.controller';
 import { ShopWithdrawalService } from './shop-withdrawal.service';
 import { EventCopyService } from './event-copy.service';
+import { DemoEventService } from './demo/demo-event.service';
+import { DemoEventController } from './demo/demo-event.controller';
 
 @Module({
   imports: [
@@ -76,6 +78,7 @@ import { EventCopyService } from './event-copy.service';
     EventsShopWithdrawalController,
     EventBillingController,
     StripeWebhookController,
+    DemoEventController,
   ],
   providers: [
     EventsService,
@@ -94,6 +97,7 @@ import { EventCopyService } from './event-copy.service';
     StripeInvoiceService,
     ShopWithdrawalService,
     EventCopyService,
+    DemoEventService,
   ],
   exports: [
     EventsService,

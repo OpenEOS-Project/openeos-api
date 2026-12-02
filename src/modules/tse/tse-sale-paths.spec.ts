@@ -527,7 +527,10 @@ describe('Schutz gegen neue unsignierte Zahlungswege', () => {
    * signiert, sobald die Organisation eine aktive Cloud-TSE hat
    * (Steuerberater 2026-11-10, Frage 20; dsfinvk/README.md).
    */
-  const PATHS: Record<string, 'signed' | 'read_only'> = {
+  const PATHS: Record<string, 'signed' | 'read_only' | 'demo_test_only'> = {
+    // Beispielbestellungen der Demo-Veranstaltung: ausschliesslich
+    // Testzahlungen an Testbestellungen — nie signiert, wie jede Testzahlung.
+    'modules/events/demo/demo-event.service.ts': 'demo_test_only',
     'modules/payments/payments-batch.service.ts': 'signed',
     'modules/payments/payments.service.ts': 'signed',
     'modules/devices/device-api.controller.ts': 'signed',

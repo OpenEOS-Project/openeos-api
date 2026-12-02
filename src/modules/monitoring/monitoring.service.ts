@@ -145,6 +145,8 @@ export class MonitoringService {
         'COALESCE(SUM(e.priceCharged) FILTER (WHERE e.billingStatus IN (:...s) AND e.paidAt >= :m), 0)',
         'revenue_month',
       )
+      // Demo-Veranstaltungen (Beispieldaten) zaehlen in keiner Statistik.
+      .where('e.isDemo = false')
       .setParameters({
         s: PAID_OR_INVOICED,
         t: dayStart,

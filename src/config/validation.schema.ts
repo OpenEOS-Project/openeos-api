@@ -182,6 +182,8 @@ export const validationSchema = Joi.object({
   // Cloud-TSE-Zuschlag je Veranstaltung (DE mit TSE); 0 = inklusive.
   TSE_EVENT_SURCHARGE_EUR: Joi.number().min(0).default(0),
   TEST_EVENT_MAX_ORDERS: Joi.number().default(25),
+  // Demo-Veranstaltungen nach so vielen Tagen loeschen.
+  DEMO_EVENT_RETENTION_DAYS: Joi.number().integer().min(1).default(30),
   // Phasen einer Veranstaltung (Geplant – Aktiv – Beendet). Die Kulanz
   // bleibt unter 14 Stunden: sie endet so vor der monatlichen Abmeldung der
   // Cloud-TSE (Monatsletzter 20 Uhr), auch nach einem Fest bis 6 Uhr.

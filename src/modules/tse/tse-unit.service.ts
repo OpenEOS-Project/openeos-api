@@ -309,6 +309,8 @@ export class TseUnitService {
       .select(['event.id', 'event.name', 'event.startDate', 'event.endDate'])
       .where('event.organizationId = :organizationId', { organizationId })
       .andWhere('event.startDate IS NOT NULL')
+      // Demo-Veranstaltungen loesen nie eine TSE aus (demo-event.service.ts).
+      .andWhere('event.isDemo = false')
       .andWhere(
         `COALESCE(event.endDate, event.startDate + interval '1 day') > :now`,
         { now },
@@ -905,6 +907,7 @@ export class TseUnitService {
           AND o.settings -> 'integrations' -> 'tse' -> 'enabled' = 'true'::jsonb
           AND o.operating_mode <> 'orders_only'
           AND e.start_date IS NOT NULL
+          AND NOT e.is_demo
           AND e.start_date < $1
           AND COALESCE(e.end_date, e.start_date) + interval '2 days' > $2
           AND ($3::boolean OR e.billing_status::text = ANY($4))
@@ -1166,6 +1169,7 @@ export class TseUnitService {
       .select(['event.id', 'event.name', 'event.startDate', 'event.endDate'])
       .where('event.organizationId = :organizationId', { organizationId })
       .andWhere('event.startDate IS NOT NULL')
+      .andWhere('event.isDemo = false')
       .andWhere(`COALESCE(event.endDate, event.startDate) > :from`, {
         from: new Date(from.getTime() - 2 * 24 * 3600_000),
       });

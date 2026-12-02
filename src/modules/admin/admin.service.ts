@@ -734,7 +734,11 @@ export class AdminService {
       this.organizationRepository.count(),
       this.userRepository.count(),
       this.eventRepository.count({
-        where: { status: In([EventStatus.ACTIVE, EventStatus.TEST]) },
+        // Demo-Veranstaltungen zaehlen nicht als laufende Veranstaltungen.
+        where: {
+          status: In([EventStatus.ACTIVE, EventStatus.TEST]),
+          isDemo: false,
+        },
       }),
       this.userRepository.count({
         where: { createdAt: MoreThanOrEqual(startOfMonth) },

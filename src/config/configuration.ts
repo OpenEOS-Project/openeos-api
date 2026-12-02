@@ -179,6 +179,12 @@ export default () => ({
     openRegisterApiKey: process.env.OPENREGISTER_API_KEY || '',
   },
 
+  // Demo-Veranstaltung mit Beispieldaten (demo-event.service.ts): wird nach
+  // DEMO_EVENT_RETENTION_DAYS Tagen samt Testbestellungen geloescht.
+  demoEvents: {
+    retentionDays: parseInt(process.env.DEMO_EVENT_RETENTION_DAYS || '30', 10),
+  },
+
   // Phasen einer Veranstaltung (Geplant – Aktiv – Beendet), siehe
   // event-phase.util.ts. Echte Verkaeufe beginnen EVENT_EARLY_START_HOURS
   // vor dem ersten Geschaeftstag (je Veranstaltung bis

@@ -8,6 +8,7 @@ import {
 } from '../../database/entities/event.entity';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import { QueryAdminEventsDto, MarkInvoicedDto } from './dto/admin-events.dto';
+import { assertNotDemoEvent } from '../events/demo-event.policy';
 
 export interface AdminEventListItem {
   id: string;
@@ -136,6 +137,9 @@ export class AdminEventsService {
       .addSelect('org.name', 'organizationName')
       .addSelect('COUNT(DISTINCT order.id)', 'orderCount')
       .addSelect('COALESCE(SUM(payment.amount), 0)', 'revenueTotal')
+      // Demo-Veranstaltungen sind nie abrechenbar und gehoeren nicht in
+      // die Abrechnungsliste (demo-event.service.ts).
+      .where('event.isDemo = false')
       .groupBy('event.id')
       .addGroupBy('org.name');
 
@@ -323,6 +327,7 @@ export class AdminEventsService {
       });
     }
 
+    assertNotDemoEvent(event);
     event.invoicedAt = new Date();
     event.invoicedBy = adminUserId;
     event.invoiceNote = dto.note ?? null;
@@ -344,6 +349,7 @@ export class AdminEventsService {
       });
     }
 
+    assertNotDemoEvent(event);
     event.billingStatus = 'waived';
     await this.eventRepository.save(event);
     return event;
