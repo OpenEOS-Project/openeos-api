@@ -172,6 +172,17 @@ export class TseSigningService {
 
   // ------------------------------------------------------------ Kern
 
+  private async isDemoEvent(eventId: string): Promise<boolean> {
+    try {
+      const rows = await this.txRepository.manager.query<
+        { is_demo: boolean }[]
+      >(`SELECT is_demo FROM events WHERE id = $1`, [eventId]);
+      return rows[0]?.is_demo === true;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Fuehrt einen Vorgang auf der TSE aus. `null`, wenn die Organisation
    * keine aktive TSE hat. Wirft nie.
@@ -187,6 +198,10 @@ export class TseSigningService {
       return null;
     }
     if (!signing) return null;
+    // Demo-Veranstaltung (Beispieldaten): nie auf der TSE, auch nicht als
+    // Training — sie ist kein Geschaeftsvorfall und soll die TSE nicht
+    // belasten (demo-event.service.ts).
+    if (input.eventId && (await this.isDemoEvent(input.eventId))) return null;
     const { unit, credentials } = signing;
 
     let tx: TseTransaction;

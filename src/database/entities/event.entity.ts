@@ -374,6 +374,17 @@ export class Event extends SoftDeleteEntity {
   })
   salesStartedAt: Date | null;
 
+  /**
+   * Demo-Veranstaltung mit Beispieldaten (DemoEventService): steht immer im
+   * Testmodus, kostet nichts und laesst sich weder freischalten noch
+   * aktivieren. Loest keine TSE, keine Mitteilung nach § 146a Abs. 4 AO und
+   * keine Erinnerungsmails aus und zaehlt in keiner Plattform-Statistik.
+   * Hoechstens eine je Organisation; wird nach DEMO_EVENT_RETENTION_DAYS
+   * samt Testbestellungen geloescht.
+   */
+  @Column({ name: 'is_demo', type: 'boolean', default: false })
+  isDemo: boolean;
+
   // Relations
   @ManyToOne(() => Organization, (org) => org.events, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'organization_id' })

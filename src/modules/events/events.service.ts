@@ -68,6 +68,8 @@ import {
   toPhaseFields,
 } from './event-phase.service';
 import { EventPhaseInfo } from '../../common/utils/event-phase.util';
+import { assertNotDemoEvent } from './demo-event.policy';
+import { DemoEventService } from './demo/demo-event.service';
 
 @Injectable()
 export class EventsService {
@@ -101,6 +103,9 @@ export class EventsService {
     // Optional wie oben: von Hand gebaute Tests kopieren nichts.
     @Optional()
     private readonly eventCopy?: EventCopyService,
+    // Demo-Veranstaltungen werden hart geloescht (demo-event.service.ts).
+    @Optional()
+    private readonly demoEvents?: DemoEventService,
   ) {}
 
   private get copier(): EventCopyService {
@@ -220,6 +225,8 @@ export class EventsService {
       {},
       (createDto.settings || {}) as EventSettings,
     );
+    // `demo` setzt nur der Server (Demo-Veranstaltung).
+    delete settings.demo;
 
     const event = this.eventRepository.create({
       organizationId,
@@ -647,6 +654,9 @@ export class EventsService {
       if (earlyStartChanged && before.datesLocked && !options.override) {
         throw this.datesLockedError(before);
       }
+      // `demo` (Ressourcen der Demo-Veranstaltung) setzt nur der Server.
+      delete next.demo;
+      if (event.settings?.demo !== undefined) next.demo = event.settings.demo;
       settingsChanged =
         JSON.stringify(next) !== JSON.stringify(event.settings ?? {});
       event.settings = next;
@@ -798,6 +808,12 @@ export class EventsService {
 
     const event = await this.findOne(organizationId, eventId, user);
 
+    // Demo: hart loeschen, samt Testbestellungen (auch im Testmodus).
+    if (event.isDemo && this.demoEvents) {
+      await this.demoEvents.removeEvent(event);
+      return;
+    }
+
     if (event.status === EventStatus.ACTIVE) {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
@@ -851,6 +867,11 @@ export class EventsService {
         message: 'Event ist bereits aktiv',
       });
     }
+
+    // Eine Demo bleibt im Testmodus — auch ohne Abrechnung (eigene
+    // Installation), sonst loeschte das Aktivieren ihre Beispiele und machte
+    // aus ihr ein echtes Fest.
+    assertNotDemoEvent(event);
 
     // Im Self-Hosted-Betrieb gibt es keine kostenpflichtige Freischaltung,
     // also auch nichts zu pruefen. Der Zustand `billingStatus` bleibt dort
@@ -963,6 +984,11 @@ export class EventsService {
 
     if (event.status === EventStatus.TEST) {
       return event;
+    }
+
+    // Die Demo verdraengt kein Fest, das gerade echt verkauft.
+    if (event.isDemo && this.demoEvents) {
+      await this.demoEvents.assertNoRealSalesRunning(organizationId, event.id);
     }
 
     const deactivatedSiblings = await this.deactivateActiveOrTestSiblings(

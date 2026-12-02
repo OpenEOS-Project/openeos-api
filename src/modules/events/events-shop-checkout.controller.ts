@@ -1,3 +1,4 @@
+import { testOrderLimitFor } from './demo-event.policy';
 import { priceSelectedOptions } from '../products/product-option-pricing';
 import {
   OPERATING_MODE_SELECT,
@@ -225,7 +226,10 @@ export class EventsShopCheckoutController {
       assertTestEventOrderLimitNotReached(
         event.status,
         existingOrderCount,
-        this.configService.get<number>('billing.testEventMaxOrders', 25),
+        testOrderLimitFor(
+          event,
+          this.configService.get<number>('billing.testEventMaxOrders', 25),
+        ),
       );
     }
 

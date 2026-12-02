@@ -435,6 +435,8 @@ export class EventNotificationsService {
          JOIN organizations o ON o.id = e.organization_id AND o.deleted_at IS NULL
         WHERE e.deleted_at IS NULL
           AND e.start_date IS NOT NULL
+          -- Demo-Veranstaltungen bekommen keine Erinnerungs- oder Abschlussmails.
+          AND NOT e.is_demo
           AND e.start_date <= $2
           AND COALESCE(e.end_date, e.start_date) >= $1
         ORDER BY e.start_date`,

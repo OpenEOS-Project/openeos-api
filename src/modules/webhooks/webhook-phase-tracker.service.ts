@@ -48,6 +48,8 @@ export class WebhookPhaseTrackerService {
           SELECT organization_id FROM webhook_endpoints
            WHERE active AND event_types @> '["event.phase_changed"]'::jsonb)`,
       )
+      // Demo-Veranstaltungen melden keine Phasenwechsel nach aussen.
+      .andWhere('e.isDemo = false')
       .andWhere('(e.endDate IS NULL OR e.endDate > :horizon)', {
         horizon: new Date(now.getTime() - 7 * 86_400_000),
       })

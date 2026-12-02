@@ -1,3 +1,4 @@
+import { testOrderLimitFor } from './demo-event.policy';
 import {
   BadRequestException,
   ForbiddenException,
@@ -290,7 +291,7 @@ export class EventPhaseService {
       assertTestEventOrderLimitNotReached(
         event.status,
         existing,
-        this.testEventMaxOrders,
+        testOrderLimitFor(event, this.testEventMaxOrders),
       );
     } else if (mode === 'test') {
       const existing = await this.orderRepository.count({

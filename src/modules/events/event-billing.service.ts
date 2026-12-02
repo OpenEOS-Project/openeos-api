@@ -1,3 +1,4 @@
+import { assertNotDemoEvent } from './demo-event.policy';
 import {
   Injectable,
   NotFoundException,
@@ -884,6 +885,8 @@ export class EventBillingService {
     );
 
     const event = await this.getEventInOrg(organizationId, eventId);
+    // Demo-Veranstaltungen sind kostenlos und werden nie freigeschaltet.
+    assertNotDemoEvent(event);
     const organization = await this.getOrganization(organizationId);
 
     if (isEventBillingUnlocked(event.billingStatus)) {
@@ -1104,6 +1107,8 @@ export class EventBillingService {
     );
 
     const event = await this.getEventInOrg(organizationId, eventId);
+    // Demo-Veranstaltungen sind kostenlos und werden nie freigeschaltet.
+    assertNotDemoEvent(event);
     const organization = await this.getOrganization(organizationId);
 
     if (isEventBillingUnlocked(event.billingStatus)) {
