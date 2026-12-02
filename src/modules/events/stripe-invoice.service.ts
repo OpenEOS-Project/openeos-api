@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   Logger,
+  Optional,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -30,6 +31,7 @@ import { EmailService } from '../email/email.service';
 import { PlatformSettingsService } from '../platform-settings/platform-settings.service';
 import { GatewayService } from '../gateway/gateway.service';
 import { AuditActor, BillingAuditService } from './billing-audit.service';
+import { TseMonthlyCycleService } from '../tse/tse-monthly-cycle.service';
 import type { EventPrice } from './event-billing.service';
 
 import {
@@ -174,6 +176,9 @@ export class StripeInvoiceService {
     private readonly platformSettingsService: PlatformSettingsService,
     private readonly gatewayService: GatewayService,
     private readonly billingAudit: BillingAuditService,
+    /* Optional: Cloud-TSE abmelden, wenn die Freischaltung wegfaellt. */
+    @Optional()
+    private readonly tseCycle?: TseMonthlyCycleService,
   ) {}
 
   /** Ob Stripe die Rechnungen stellt — ohne Schluessel bleibt es beim alten Weg. */
@@ -674,7 +679,9 @@ export class StripeInvoiceService {
           invoiceNote: fresh.invoiceNote,
           manualCreditNoteRequired: false,
         });
-        await manager.getRepository(EventBillingCancellation).save(record);
+        const saved = await manager
+          .getRepository(EventBillingCancellation)
+          .save(record);
 
         const statusBefore = fresh.status;
         this.clearUnlock(fresh);
@@ -684,6 +691,7 @@ export class StripeInvoiceService {
           released: true,
           realOrders,
           statusChanged: statusBefore !== fresh.status,
+          cancellationId: (saved as EventBillingCancellation | undefined)?.id,
         };
       },
     );
@@ -712,6 +720,22 @@ export class StripeInvoiceService {
         status: outcome.event.status,
         name: event.name,
       });
+    }
+    // Freischaltung weg: Cloud-TSE abmelden, wenn sie keiner mehr braucht
+    // (wirft nie, siehe TseMonthlyCycleService.onEventUnlockCancelled).
+    if (outcome.released && this.tseCycle) {
+      try {
+        await this.tseCycle.onEventUnlockCancelled({
+          organizationId: event.organizationId,
+          eventId: event.id,
+          eventName: event.name,
+          cancellationId: outcome.cancellationId ?? null,
+        });
+      } catch (error) {
+        this.logger.error(
+          `Cloud-TSE nach geschlossener Rechnung für Event ${event.id} nicht behandelt: ${(error as Error).message}`,
+        );
+      }
     }
 
     const organization = await this.organizationRepository.findOne({

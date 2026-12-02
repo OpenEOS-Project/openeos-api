@@ -18,6 +18,7 @@ export type TseNoticeKind =
   | 'activated'
   | 'deactivated'
   | 'monthly_deactivated'
+  | 'cancellation_deactivated'
   | 'export_failed';
 
 /**
@@ -189,6 +190,15 @@ const NOTICE_TEXT: Record<
     subject: 'Cloud-TSE zum Monatsende abgemeldet',
     intro: (org) =>
       `Die Cloud-TSE${org ? ` von ${org}` : ''} lief für den Monat deiner Veranstaltung und ist jetzt automatisch abgemeldet. So zahlst du keinen Monat ohne Veranstaltung. OpenEOS hat den Abschlussexport abgeholt und bewahrt alles auf.`,
+    todo: {
+      title: 'Gut zu wissen',
+      text: 'Bei deiner nächsten bezahlten Veranstaltung legt OpenEOS automatisch eine neue TSE an (mit neuer Seriennummer). Bis dahin ist Bargeld in Deutschland gesperrt. Die Exporte findest du unter Integrationen → Cloud-TSE.',
+    },
+  },
+  cancellation_deactivated: {
+    subject: 'Cloud-TSE nach Stornierung abgemeldet',
+    intro: (org) =>
+      `Die Freischaltung der Veranstaltung, für die die Cloud-TSE${org ? ` von ${org}` : ''} lief, wurde storniert. Keine andere bezahlte Veranstaltung braucht die TSE gerade, deshalb hat OpenEOS sie automatisch abgemeldet. Den Abschlussexport hat OpenEOS abgeholt und bewahrt alles auf.`,
     todo: {
       title: 'Gut zu wissen',
       text: 'Bei deiner nächsten bezahlten Veranstaltung legt OpenEOS automatisch eine neue TSE an (mit neuer Seriennummer). Bis dahin ist Bargeld in Deutschland gesperrt. Die Exporte findest du unter Integrationen → Cloud-TSE.',

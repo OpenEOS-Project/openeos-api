@@ -20,6 +20,7 @@ import { StripeModule } from '../stripe/stripe.module';
 import { PrintJobsModule } from '../print-jobs/print-jobs.module';
 import { OrganizationsModule } from '../organizations/organizations.module';
 import { TseModule } from '../tse/tse.module';
+import { TSE_FREE_CANCELLATION_POLICY } from '../tse/tse-free-cancellation';
 import { LegalModule } from '../legal/legal.module';
 import {
   Event,
@@ -80,6 +81,11 @@ import { EventCopyService } from './event-copy.service';
     EventsService,
     EventBillingService,
     EventUnlockCancellationService,
+    // Storno-Regel fuer die Cloud-TSE (TseUnitService holt sie zur Laufzeit).
+    {
+      provide: TSE_FREE_CANCELLATION_POLICY,
+      useExisting: EventUnlockCancellationService,
+    },
     TestOrderCleanupService,
     EventPhaseTransitionService,
     BillingAuditService,

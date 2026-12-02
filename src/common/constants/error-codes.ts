@@ -110,7 +110,8 @@ export const ErrorCodes = {
   TSE_COUNTRY_NOT_SUPPORTED: 'TSE_COUNTRY_NOT_SUPPORTED',
   // Anlage nur mit bezahlter, laufender oder kommender Veranstaltung — 409
   TSE_REQUIRES_PAID_EVENT: 'TSE_REQUIRES_PAID_EVENT',
-  // Anlage erst ab dem Monat der Veranstaltung (params.availableFrom) — 409
+  // Anlage erst ab dem Monat der Veranstaltung bzw. nach der kostenlosen
+  // Stornofrist (params.availableFrom/availableAt, params.reason) — 409
   TSE_TOO_EARLY: 'TSE_TOO_EARLY',
   // Super-Admin-Uebersteuerung ohne Begruendung — 400
   TSE_OVERRIDE_REASON_REQUIRED: 'TSE_OVERRIDE_REASON_REQUIRED',

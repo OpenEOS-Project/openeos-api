@@ -422,3 +422,58 @@ export function currentKeep(unit: {
     ? last
     : null;
 }
+
+// ------------------------------- Storno einer Freischaltung (2026-12-02)
+
+/** Grund der Abmeldung, wenn die Freischaltung storniert wurde. */
+export const EVENT_UNLOCK_CANCELLED_REASON = 'event_unlock_cancelled';
+
+/**
+ * Eintrag `tse_units.metadata.cancellationDeactivation`: die Freischaltung
+ * der Veranstaltung, fuer die die TSE lief, wurde storniert und keine
+ * andere bezahlte Veranstaltung braucht sie. Der Monatslauf meldet die TSE
+ * dann sofort ab (Termin auf den Zeitpunkt des Stornos vorgezogen) — mit
+ * Abschlussexport, Wiederholung und Warnung wie zum Monatsende. Eine TSE,
+ * die noch angelegt wird, bekommt den Termin bei der Aktivierung.
+ */
+export interface TseCancellationDeactivation {
+  requestedAt: string;
+  eventId: string;
+  eventName: string;
+  cancellationId: string | null;
+  /** Termin vor dem Vorziehen (zurueck, falls die TSE doch bleibt). */
+  previousPlannedDeactivationAt: string | null;
+  /** Erledigt: abgemeldet oder doch behalten (neue Veranstaltung gebucht). */
+  resolvedAt?: string | null;
+  outcome?: 'deactivated' | 'kept' | null;
+}
+
+/** Offene Abmeldung wegen Storno, sonst null. */
+export function pendingCancellationDeactivation(unit: {
+  metadata?: Record<string, unknown> | null;
+}): TseCancellationDeactivation | null {
+  const entry = unit.metadata?.cancellationDeactivation;
+  if (!entry || typeof entry !== 'object') return null;
+  const request = entry as TseCancellationDeactivation;
+  return request.resolvedAt ? null : request;
+}
+
+/**
+ * Bezahlte Veranstaltungen, die eine laufende TSE noch brauchen — dieselben
+ * Regeln wie der Monatslauf: Geschaeftstage im laufenden Kalendermonat, die
+ * noch nicht vorbei sind (auch eine gerade laufende Veranstaltung), sonst
+ * die naechste Veranstaltung in den naechsten `windowMonths` Monaten
+ * (`upcomingEvents`, TSE_KEEP_WINDOW_MONTHS). Leer: die TSE kann weg.
+ */
+export function eventsNeedingTse<T extends PaidEventSpan>(
+  events: readonly T[],
+  now: Date,
+  windowMonths: number = DEFAULT_KEEP_WINDOW_MONTHS,
+  startHour = 6,
+): T[] {
+  const thisMonth = eventsInMonth(events, now, startHour).filter(
+    (event) => businessSpan(event, startHour).to.getTime() > now.getTime(),
+  );
+  if (thisMonth.length > 0) return thisMonth;
+  return upcomingEvents(events, now, windowMonths, startHour)?.events ?? [];
+}

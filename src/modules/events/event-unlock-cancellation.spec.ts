@@ -20,6 +20,7 @@ import { GatewayService } from '../gateway/gateway.service';
 import { EventBillingService } from './event-billing.service';
 import { BillingAuditService } from './billing-audit.service';
 import { StripeInvoiceService } from './stripe-invoice.service';
+import type { TseMonthlyCycleService } from '../tse/tse-monthly-cycle.service';
 import {
   EventUnlockCancellationService,
   cancellationDeadline,
@@ -165,6 +166,13 @@ describe('EventUnlockCancellationService', () => {
       invoice?: Partial<Stripe.Invoice>;
       paidThroughStripe?: boolean;
       voidError?: Error;
+      /** Cloud-TSE-Monatslauf (Abmeldung nach Storno). */
+      tseCycle?: {
+        onEventUnlockCancelled: jest.Mock;
+        wouldDeactivateOnCancellation?: jest.Mock;
+      };
+      /** Veranstaltungen fuer freeCancellationDeadlines. */
+      events?: Event[];
     } = {},
   ) {
     const event = options.event ?? paidEvent();
@@ -230,6 +238,7 @@ describe('EventUnlockCancellationService', () => {
         ),
       },
       findOne: jest.fn().mockResolvedValue(event),
+      find: jest.fn().mockResolvedValue(options.events ?? [event]),
     } as unknown as Repository<Event>;
 
     const orderRepository = {
@@ -336,6 +345,7 @@ describe('EventUnlockCancellationService', () => {
       platformSettings as unknown as PlatformSettingsService,
       gateway as unknown as GatewayService,
       audit as unknown as BillingAuditService,
+      options.tseCycle as unknown as TseMonthlyCycleService,
     );
 
     return {
@@ -1302,6 +1312,7 @@ describe('EventUnlockCancellationService', () => {
         invoiced: false,
         onlineRefundAvailable: true,
         invoice: null,
+        tseWillBeDeactivated: false,
         // Gutschriften der bisherigen Kulanzen stehen in der Vorschau.
         history: [
           expect.objectContaining({
@@ -1358,6 +1369,144 @@ describe('EventUnlockCancellationService', () => {
         status: 'succeeded',
       } as Stripe.Refund);
       expect(cancellationRepository.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Cloud-TSE after a cancellation', () => {
+    const tseCycle = (impl?: () => Promise<unknown>) => ({
+      onEventUnlockCancelled: jest.fn(
+        impl ?? (() => Promise.resolve('deactivating')),
+      ),
+      wouldDeactivateOnCancellation: jest.fn().mockResolvedValue(true),
+    });
+
+    it('hands the cancelled unlock to the TSE cycle after the refund', async () => {
+      const cycle = tseCycle();
+      const { service, log } = setup({ tseCycle: cycle });
+      await service.cancelForOrganization(ORG, EVENT_ID, admin, IN_TIME);
+      expect(log).toContain('commit');
+      expect(cycle.onEventUnlockCancelled).toHaveBeenCalledWith(
+        {
+          organizationId: ORG,
+          eventId: EVENT_ID,
+          eventName: 'Sommerfest',
+          cancellationId: 'cancel-1',
+        },
+        IN_TIME,
+      );
+    });
+
+    it('also after a full platform cancellation (past the deadline)', async () => {
+      const cycle = tseCycle();
+      const { service } = setup({ tseCycle: cycle });
+      await service.cancelForPlatform(
+        EVENT_ID,
+        admin,
+        { reason: 'Fest abgesagt' },
+        new Date('2026-09-10T10:00:00.000Z'),
+      );
+      expect(cycle.onEventUnlockCancelled).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the TSE alone for goodwill refunds (the unlock stays)', async () => {
+      const cycle = tseCycle();
+      const { service } = setup({ tseCycle: cycle, realOrders: 3 });
+      const result = await service.cancelForPlatform(
+        EVENT_ID,
+        admin,
+        { reason: 'Kulanz' },
+        IN_TIME,
+      );
+      expect(result.kind).toBe('goodwill');
+      expect(cycle.onEventUnlockCancelled).not.toHaveBeenCalled();
+    });
+
+    it('a TSE failure never undoes the refund', async () => {
+      const cycle = tseCycle(() => Promise.reject(new Error('swissbit down')));
+      const { service, event, saved, stripe } = setup({ tseCycle: cycle });
+      const result = await service.cancelForOrganization(
+        ORG,
+        EVENT_ID,
+        admin,
+        IN_TIME,
+      );
+      expect(result.id).toBe('cancel-1');
+      expect(saved).toHaveLength(1);
+      expect(stripe.createCreditNoteWithRefund).toHaveBeenCalled();
+      expect(event.billingStatus).toBe('none');
+    });
+
+    it('a replayed cancellation does not trigger the TSE again', async () => {
+      const cycle = tseCycle();
+      const previous = {
+        id: 'cancel-0',
+        kind: 'cancellation',
+        amount: 40,
+        currency: 'EUR',
+        previousBillingStatus: 'paid',
+        createdAt: new Date('2026-09-01T09:00:00.000Z'),
+      } as unknown as EventBillingCancellation;
+      const { service } = setup({
+        tseCycle: cycle,
+        event: paidEvent({ billingStatus: 'none' }),
+        previousCancellation: previous,
+      });
+      await service.cancelForOrganization(ORG, EVENT_ID, admin, IN_TIME);
+      expect(cycle.onEventUnlockCancelled).not.toHaveBeenCalled();
+    });
+
+    it('tells the dialog whether a cancellation switches the TSE off', async () => {
+      const cycle = tseCycle();
+      const { service } = setup({ tseCycle: cycle });
+      await expect(
+        service.tseDeactivationOnCancel(paidEvent(), IN_TIME),
+      ).resolves.toBe(true);
+      expect(cycle.wouldDeactivateOnCancellation).toHaveBeenCalledWith(
+        ORG,
+        EVENT_ID,
+        IN_TIME,
+      );
+      const { service: withoutTse } = setup();
+      await expect(
+        withoutTse.tseDeactivationOnCancel(paidEvent(), IN_TIME),
+      ).resolves.toBe(false);
+    });
+  });
+
+  describe('freeCancellationDeadlines (manual TSE creation)', () => {
+    it('lists unlocks that can still be cancelled for free, with the deadline', async () => {
+      const { service } = setup();
+      const deadlines = await service.freeCancellationDeadlines(
+        ORG,
+        [EVENT_ID],
+        IN_TIME,
+      );
+      expect(deadlines.get(EVENT_ID)?.toISOString()).toBe(
+        '2026-09-04T15:00:00.000Z',
+      );
+    });
+
+    it('nothing once the deadline has passed', async () => {
+      const { service } = setup();
+      const deadlines = await service.freeCancellationDeadlines(
+        ORG,
+        [EVENT_ID],
+        new Date('2026-09-04T15:00:00.000Z'),
+      );
+      expect(deadlines.size).toBe(0);
+    });
+
+    it('nothing for waived unlocks or events with real orders', async () => {
+      const waived = setup({
+        event: paidEvent({ billingStatus: 'waived' as EventBillingStatus }),
+      });
+      await expect(
+        waived.service.freeCancellationDeadlines(ORG, [EVENT_ID], IN_TIME),
+      ).resolves.toEqual(new Map());
+      const used = setup({ realOrders: 2 });
+      await expect(
+        used.service.freeCancellationDeadlines(ORG, [EVENT_ID], IN_TIME),
+      ).resolves.toEqual(new Map());
     });
   });
 });
