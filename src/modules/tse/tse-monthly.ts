@@ -105,7 +105,16 @@ export interface PaidEventSpan {
   name: string;
   startDate: Date;
   endDate: Date | null;
+  /**
+   * Dauerbetrieb (eigene Installation): ohne `endDate` reichen die
+   * Geschaeftstage bis `OPEN_END` — die Veranstaltung laeuft an jedem
+   * Monatsende noch und haelt die TSE damit aktiv.
+   */
+  isPermanent?: boolean;
 }
+
+/** Ende eines Dauerbetriebs ohne Ende: weit hinter jedem Monatswechsel. */
+export const OPEN_END = new Date('9999-12-31T00:00:00.000Z');
 
 /**
  * Geschaeftstage einer Veranstaltung: vom Beginn des Geschaeftstags ihres
@@ -119,9 +128,21 @@ export interface PaidEventSpan {
  * zaehlte als laufend am Monatsletzten.
  */
 export function businessSpan(
-  event: Pick<PaidEventSpan, 'startDate' | 'endDate'>,
+  event: Pick<PaidEventSpan, 'startDate' | 'endDate' | 'isPermanent'>,
   startHour = 6,
 ): { from: Date; to: Date } {
+  if (event.isPermanent && !event.endDate) {
+    const first = eventBusinessSpan(
+      event.startDate,
+      event.startDate,
+      TSE_TIME_ZONE,
+      startHour,
+    );
+    return {
+      from: first?.from ?? businessDayStart(event.startDate, startHour),
+      to: OPEN_END,
+    };
+  }
   const span = eventBusinessSpan(
     event.startDate,
     event.endDate,

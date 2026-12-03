@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -118,6 +118,22 @@ export class TokenReportQueryDto {
   @IsString()
   @MaxLength(40)
   endDate?: string;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Reine Daten als Geschäftstage lesen (Tageswechsel `BUSINESS_DAY_START_HOUR`, Zeitzone der Organisation) – wie bei den übrigen Berichten, für Dauerbetrieb.',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    value === 'true' || value === '1'
+      ? true
+      : value === 'false' || value === '0'
+        ? false
+        : value,
+  )
+  @IsBoolean()
+  businessDays?: boolean;
 }
 
 export class TokenTransactionQueryDto extends TokenReportQueryDto {

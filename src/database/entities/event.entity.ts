@@ -385,6 +385,17 @@ export class Event extends SoftDeleteEntity {
   @Column({ name: 'is_demo', type: 'boolean', default: false })
   isDemo: boolean;
 
+  /**
+   * Dauerbetrieb (nur eigene Installation): Vereinsheim, Kiosk, Kantine —
+   * verkauft wird jeden Tag, ein Ende steht nicht fest. Solange `endDate`
+   * leer ist, laeuft die Veranstaltung offen weiter (keine Phase „Beendet“,
+   * keine Erinnerungs- oder Abschlussmails, die TSE bleibt zum Monatsende).
+   * „Dauerbetrieb beenden“ setzt `endDate`; das Kennzeichen bleibt.
+   * Geschaeftstage wechseln wie ueberall um `BUSINESS_DAY_START_HOUR`.
+   */
+  @Column({ name: 'is_permanent', type: 'boolean', default: false })
+  isPermanent: boolean;
+
   // Relations
   @ManyToOne(() => Organization, (org) => org.events, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'organization_id' })

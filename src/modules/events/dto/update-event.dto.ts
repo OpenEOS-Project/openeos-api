@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsObject,
   IsDateString,
+  IsBoolean,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { EventVenueDto } from './event-venue.dto';
@@ -40,12 +41,25 @@ export class UpdateEventDto {
   startDate?: string;
 
   @ApiPropertyOptional({
+    type: String,
     example: '2024-07-15T22:00:00.000Z',
-    description: 'Enddatum und -zeit des Events',
+    nullable: true,
+    description:
+      'Enddatum und -zeit des Events. Im Dauerbetrieb beendet ein Datum den Betrieb („Dauerbetrieb beenden“), `null` öffnet ihn wieder.',
   })
   @IsOptional()
+  @ValidateIf((_, value) => value !== null)
   @IsDateString({}, { message: 'Ungültiges Enddatum' })
-  endDate?: string;
+  endDate?: string | null;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Dauerbetrieb ein (ohne Ende; `endDate` wird geleert) oder aus (dann mit `endDate`). Nur eigene Installation, gehostet 403 `PERMANENT_EVENT_SELF_HOSTED_ONLY`.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  isPermanent?: boolean;
 
   @ApiPropertyOptional({
     example: { allowOnlineOrders: true, requireTableNumber: false },

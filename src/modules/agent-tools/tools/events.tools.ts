@@ -60,6 +60,8 @@ export function compactEvent(event: Event) {
     status: event.status,
     startDate: isoDate(event.startDate),
     endDate: isoDate(event.endDate),
+    // Dauerbetrieb (eigene Installation): ohne endDate offen.
+    isPermanent: event.isPermanent === true,
     billingStatus: event.billingStatus ?? 'none',
     orderingMode: s.orderingMode ?? null,
     tablesMode: s.tables?.mode ?? null,

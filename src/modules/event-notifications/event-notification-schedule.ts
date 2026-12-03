@@ -91,7 +91,7 @@ export function scheduleFor(
     | 'realSalesUntil'
   >,
   timeZone: string,
-): ReminderSchedule {
+): ReminderSchedule | null {
   const firstDay = window.businessDaysFrom;
   const firstDayKey = toDateKey(firstDay, timeZone);
 
@@ -132,6 +132,9 @@ export function scheduleFor(
 
     case 'after_event': {
       const until = window.realSalesUntil;
+      const lastDayEnd = window.businessDaysUntil;
+      // Dauerbetrieb ohne Ende: kein Rueckblick.
+      if (!until || !lastDayEnd) return null;
       const hour = localHour(until, timeZone);
       let dueAt = until;
       if (hour < REMINDER_HOUR) {
@@ -153,7 +156,7 @@ export function scheduleFor(
         ),
         // Letzter Festtag: der Geschaeftstag vor dem Ende des Fensters.
         scheduleKey: toDateKey(
-          shiftCalendarDaysInZone(window.businessDaysUntil, -1, timeZone),
+          shiftCalendarDaysInZone(lastDayEnd, -1, timeZone),
           timeZone,
         ),
       };

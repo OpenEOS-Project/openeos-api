@@ -518,3 +518,49 @@ export function startOfMonthInZone(date: Date, timeZone: string): Date {
     timeZone,
   );
 }
+
+/**
+ * Geschaeftstag eines Zeitpunkts (Tageswechsel `dayStartHour` Ortszeit):
+ * sein Datum ('YYYY-MM-DD') und seine Grenzen, Ende exklusiv. Samstag 3 Uhr
+ * gehoert zum Freitag; in der Nacht der Zeitumstellung hat der Tag 23 bzw.
+ * 25 Stunden. Fuer Dauerbetrieb („heute“, „gestern“) und die Berichte.
+ */
+export function businessDayAt(
+  date: Date | string,
+  timeZone: string,
+  dayStartHour: number = DEFAULT_BUSINESS_DAY_START_HOUR,
+): { date: string; from: Date; to: Date } {
+  const hour = normalizeBusinessDayStartHour(dayStartHour);
+  const day = businessDayNumber(toDate(date), timeZone, hour);
+  const wall = dayToWallClock(day, 0, 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    date: `${wall.year}-${pad(wall.month)}-${pad(wall.day)}`,
+    from: fromWallClock(dayToWallClock(day, hour, 0), timeZone),
+    to: fromWallClock(dayToWallClock(day + 1, hour, 0), timeZone),
+  };
+}
+
+/**
+ * Geschaeftstage `fromKey` bis einschliesslich `toKey` ('YYYY-MM-DD') als
+ * Zeitraum: vom Tageswechsel am ersten bis zum Tageswechsel nach dem
+ * letzten (exklusiv). `null` bei unlesbaren Daten; vertauschte Daten
+ * werden getauscht.
+ */
+export function businessDaysRange(
+  fromKey: string,
+  toKey: string,
+  timeZone: string,
+  dayStartHour: number = DEFAULT_BUSINESS_DAY_START_HOUR,
+): { from: Date; to: Date } | null {
+  const hour = normalizeBusinessDayStartHour(dayStartHour);
+  const a = dateKeyToDayNumber(fromKey);
+  const b = dateKeyToDayNumber(toKey);
+  if (a === null || b === null) return null;
+  const first = Math.min(a, b);
+  const last = Math.max(a, b);
+  return {
+    from: fromWallClock(dayToWallClock(first, hour, 0), timeZone),
+    to: fromWallClock(dayToWallClock(last + 1, hour, 0), timeZone),
+  };
+}

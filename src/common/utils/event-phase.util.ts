@@ -33,8 +33,15 @@
  *
  * Ohne Datum, im Bestand ohne Freischaltung (vor der Abrechnung aktiviert)
  * und mit `EVENT_DATE_PHASES=false` bleibt es beim Status: aktiv ist aktiv.
+ *
+ * Dauerbetrieb (`isPermanent`, nur eigene Installation, 2026-12-03): ohne
+ * Ende hat das Fenster keinen Schluss — `realSalesUntil` und
+ * `businessDaysUntil` sind `null`, die Phase wird nie `ended`. Vorlauf und
+ * „Geplant“ gelten wie sonst. Mit gesetztem Ende („Dauerbetrieb beenden“)
+ * rechnet alles wie bei einer Veranstaltung mit Zeitraum.
  */
 import {
+  businessDayAt,
   eventBusinessSpan,
   shiftWallClockHours,
   startOfMonthInZone,
@@ -82,6 +89,8 @@ export interface EventPhaseEvent {
   billingStatus?: string | null;
   startDate: Date | string | null;
   endDate: Date | string | null;
+  /** Dauerbetrieb: ohne `endDate` offen, statt am Starttag zu enden. */
+  isPermanent?: boolean | null;
   settings?: {
     sales?: { earlyStartHours?: unknown; presale?: unknown } | null;
     [key: string]: unknown;
@@ -104,11 +113,24 @@ export interface EventPhaseInfo {
   datePhases: boolean;
   /** Ab hier echte Verkaeufe (ISO), `null` ohne Datumsphasen. */
   realSalesFrom: string | null;
-  /** Ab hier keine neuen Bestellungen mehr (ISO), `null` ohne Datumsphasen. */
+  /**
+   * Ab hier keine neuen Bestellungen mehr (ISO), `null` ohne Datumsphasen
+   * und im offenen Dauerbetrieb.
+   */
   realSalesUntil: string | null;
-  /** Beginn des ersten / Ende des letzten Geschaeftstags (ISO). */
+  /** Beginn des ersten / Ende des letzten Geschaeftstags (ISO; Ende `null` im offenen Dauerbetrieb). */
   businessDaysFrom: string | null;
   businessDaysUntil: string | null;
+  /** Dauerbetrieb (`isPermanent`), auch nach dem Beenden. */
+  permanent: boolean;
+  /** Dauerbetrieb ohne gesetztes Ende: laeuft offen weiter. */
+  openEnded: boolean;
+  /** Tageswechsel in Stunden Ortszeit (`BUSINESS_DAY_START_HOUR`). */
+  dayStartHour: number;
+  /** Zeitzone der Organisation, in der die Geschaeftstage gelten. */
+  timeZone: string;
+  /** Der Geschaeftstag um „jetzt“: Datum und Grenzen (ISO, Ende exklusiv). */
+  currentBusinessDay: { date: string; from: string; to: string };
   /** Wirksamer Vorlauf in Stunden (Einstellung der Veranstaltung oder Standard). */
   earlyStartHours: number;
   /** Wirksame Kulanz in Stunden. */
@@ -167,11 +189,20 @@ export function usesDatePhases(
   return ['paid', 'invoice', 'waived'].includes(event.billingStatus ?? '');
 }
 
+/** Dauerbetrieb ohne Ende: laeuft offen weiter. */
+export function isOpenEnded(
+  event: Pick<EventPhaseEvent, 'isPermanent' | 'endDate'>,
+): boolean {
+  return event.isPermanent === true && !event.endDate;
+}
+
 export interface SalesWindow {
   businessDaysFrom: Date;
-  businessDaysUntil: Date;
+  /** `null`: Dauerbetrieb ohne Ende. */
+  businessDaysUntil: Date | null;
   realSalesFrom: Date;
-  realSalesUntil: Date;
+  /** `null`: Dauerbetrieb ohne Ende. */
+  realSalesUntil: Date | null;
   earlyStartHours: number;
   graceHours: number;
   earlyStartLimitedByMonth: boolean;
@@ -179,14 +210,18 @@ export interface SalesWindow {
 
 /** Das Fenster fuer echte Verkaeufe, unabhaengig vom Status. */
 export function salesWindow(
-  event: Pick<EventPhaseEvent, 'startDate' | 'endDate' | 'settings'>,
+  event: Pick<
+    EventPhaseEvent,
+    'startDate' | 'endDate' | 'settings' | 'isPermanent'
+  >,
   organization: EventPhaseOrganization,
   settings: EventPhaseSettings,
 ): SalesWindow | null {
   const timeZone = organization.timezone || DEFAULT_TIME_ZONE;
+  const openEnded = isOpenEnded(event);
   const span = eventBusinessSpan(
     event.startDate,
-    event.endDate,
+    openEnded ? event.startDate : event.endDate,
     timeZone,
     settings.dayStartHour,
   );
@@ -214,9 +249,11 @@ export function salesWindow(
 
   return {
     businessDaysFrom: span.from,
-    businessDaysUntil: span.to,
+    businessDaysUntil: openEnded ? null : span.to,
     realSalesFrom,
-    realSalesUntil: shiftWallClockHours(span.to, graceHours, timeZone),
+    realSalesUntil: openEnded
+      ? null
+      : shiftWallClockHours(span.to, graceHours, timeZone),
     earlyStartHours,
     graceHours,
     earlyStartLimitedByMonth,
@@ -234,12 +271,23 @@ export function resolveEventPhase(
   const datePhases = usesDatePhases(event, settings);
   const window = datePhases ? salesWindow(event, organization, settings) : null;
 
+  const timeZone = organization.timezone || DEFAULT_TIME_ZONE;
+  const today = businessDayAt(now, timeZone, settings.dayStartHour);
   const base = {
     datePhases: !!window,
     realSalesFrom: window?.realSalesFrom.toISOString() ?? null,
-    realSalesUntil: window?.realSalesUntil.toISOString() ?? null,
+    realSalesUntil: window?.realSalesUntil?.toISOString() ?? null,
     businessDaysFrom: window?.businessDaysFrom.toISOString() ?? null,
-    businessDaysUntil: window?.businessDaysUntil.toISOString() ?? null,
+    businessDaysUntil: window?.businessDaysUntil?.toISOString() ?? null,
+    permanent: event.isPermanent === true,
+    openEnded: isOpenEnded(event),
+    dayStartHour: settings.dayStartHour,
+    timeZone,
+    currentBusinessDay: {
+      date: today.date,
+      from: today.from.toISOString(),
+      to: today.to.toISOString(),
+    },
     earlyStartHours:
       window?.earlyStartHours ?? effectiveEarlyStartHours(event, settings),
     graceHours: window?.graceHours ?? settings.graceHours,
@@ -257,7 +305,11 @@ export function resolveEventPhase(
   else if (event.status === 'test') phase = 'test';
   else if (!window) phase = 'active';
   else if (now.getTime() < window.realSalesFrom.getTime()) phase = 'planned';
-  else if (now.getTime() >= window.realSalesUntil.getTime()) phase = 'ended';
+  else if (
+    window.realSalesUntil &&
+    now.getTime() >= window.realSalesUntil.getTime()
+  )
+    phase = 'ended';
   else phase = 'active';
 
   return {

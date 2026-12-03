@@ -11,8 +11,36 @@ import {
   deriveShopWindows,
   isWithinShopWindows,
   listEventDayKeys,
+  shiftCalendarDaysInZone,
+  toDateKey,
 } from '../../common/utils/event-schedule.util';
-import { EventPhaseInfo } from '../../common/utils/event-phase.util';
+import {
+  EventPhaseInfo,
+  isOpenEnded,
+} from '../../common/utils/event-phase.util';
+
+/** Dauerbetrieb: so viele Kalendertage im Voraus werden Fenster erzeugt. */
+const ROLLING_DAYS = 31;
+
+/**
+ * Kalendertage eines Dauerbetriebs ohne Ende, fuer die der Shop Fenster
+ * bekommt: ab gestern (eine Nacht ueber Mitternacht laeuft noch), aber nie
+ * vor dem Beginn, 31 Tage weit — die Fenster rollen jeden Tag mit.
+ */
+export function rollingDayKeys(
+  startDate: Date | string,
+  timeZone: string,
+  now: Date,
+): string[] {
+  const yesterday = shiftCalendarDaysInZone(now, -1, timeZone);
+  const start = new Date(startDate);
+  const from = start.getTime() > yesterday.getTime() ? start : yesterday;
+  return listEventDayKeys(
+    from,
+    shiftCalendarDaysInZone(from, ROLLING_DAYS - 1, timeZone),
+    timeZone,
+  ).filter((key) => key >= toDateKey(start, timeZone));
+}
 
 const WEEKDAY_KEYS: ShopWeekday[] = [
   'sun',
@@ -56,16 +84,38 @@ export function resolveShopHoursMode(
 export function resolveShopWindows(
   event: Event,
   timeZone: string,
+  now: Date = new Date(),
 ): ShopWindow[] {
   const shop = event.settings?.shop;
   const hours = shop?.openingHours ?? null;
+  const openEnded = isOpenEnded(event) && !!event.startDate;
   if (resolveShopHoursMode(shop?.hoursMode, hours) === 'event') {
     // Die eingetragenen Tagesfenster haben Vorrang. Nur wenn keine da sind
     // — Shops aus der ersten Fassung — wird ersatzweise abgeleitet.
     if (shop?.days && shop.days.length > 0) {
       return dayWindowsToAbsolute(shop.days, timeZone);
     }
+    // Dauerbetrieb ohne Tagesfenster: jeden Tag rund um die Uhr (wie eine
+    // eintaegige Veranstaltung ohne Uhrzeit), rollend.
+    if (openEnded) {
+      return dayWindowsToAbsolute(
+        rollingDayKeys(event.startDate as Date, timeZone, now).map((date) => ({
+          date,
+          start: '00:00',
+          end: '00:00',
+        })),
+        timeZone,
+      );
+    }
     return deriveShopWindows(event.startDate, event.endDate, timeZone);
+  }
+  // Dauerbetrieb: die Wochentags-Tabelle rollt mit (heute + 30 Tage).
+  if (openEnded) {
+    return weeklyHoursForDays(
+      hours,
+      rollingDayKeys(event.startDate as Date, timeZone, now),
+      timeZone,
+    );
   }
   return weeklyHoursToWindows(event, hours, timeZone);
 }
@@ -186,7 +236,7 @@ export function shopAvailability(
   info: EventPhaseInfo,
   now: Date = new Date(),
 ): ShopAvailability {
-  const allWindows = resolveShopWindows(event, timeZone);
+  const allWindows = resolveShopWindows(event, timeZone, now);
 
   if (event.status === EventStatus.TEST || info.phase === 'test') {
     return {

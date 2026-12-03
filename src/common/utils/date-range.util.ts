@@ -1,3 +1,5 @@
+import { businessDaysRange } from './event-schedule.util';
+
 /**
  * Datumsbereiche aus Abfrageparametern.
  *
@@ -60,4 +62,36 @@ export function startOfDay(value: string | Date): Date {
 export function localDateKey(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/**
+ * Berichtsbereich in Geschaeftstagen (Dauerbetrieb): reine Daten werden
+ * zum Tageswechsel `dayStartHour` in `timeZone` — „3.12.“ heisst 3.12.
+ * 6 Uhr bis 4.12. 6 Uhr. Die Obergrenze ist eine Millisekunde vor dem
+ * naechsten Tageswechsel, weil die Berichte mit BETWEEN (einschliesslich)
+ * filtern. Fehlt eine Seite, gilt der Tag der anderen; Werte mit Uhrzeit
+ * bleiben, wie sie sind.
+ */
+export function businessDayBounds<
+  T extends { startDate?: string; endDate?: string },
+>(query: T, timeZone: string, dayStartHour: number): T {
+  const start = query.startDate?.trim();
+  const end = query.endDate?.trim();
+  const startPlain = !!start && isPlainDate(start);
+  const endPlain = !!end && isPlainDate(end);
+  if (!startPlain && !endPlain) return query;
+  const range = businessDaysRange(
+    startPlain ? start : (end as string),
+    endPlain ? end : (start as string),
+    timeZone,
+    dayStartHour,
+  );
+  if (!range) return query;
+  return {
+    ...query,
+    ...(startPlain ? { startDate: range.from.toISOString() } : {}),
+    ...(endPlain
+      ? { endDate: new Date(range.to.getTime() - 1).toISOString() }
+      : {}),
+  };
 }

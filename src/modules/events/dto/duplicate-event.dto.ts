@@ -42,6 +42,15 @@ export class DuplicateEventDto {
 
   @ApiPropertyOptional({
     example: false,
+    description:
+      'Kopie im Dauerbetrieb (ohne Ende, nur eigene Installation; dann ohne `endDate`). Standard: false.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  isPermanent?: boolean;
+
+  @ApiPropertyOptional({
+    example: false,
     description: 'Bestand der Produkte mitnehmen. Standard: false (Bestand 0).',
   })
   @IsOptional()

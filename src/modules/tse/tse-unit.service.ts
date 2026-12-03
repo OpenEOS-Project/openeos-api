@@ -84,6 +84,8 @@ export interface QualifyingEvent {
   name: string;
   startDate: Date;
   endDate: Date | null;
+  /** Dauerbetrieb: ohne `endDate` laeuft die Veranstaltung offen weiter. */
+  isPermanent?: boolean;
 }
 
 export interface Eligibility {
@@ -306,13 +308,21 @@ export class TseUnitService {
     const selfHosted = this.deployment.isSelfHosted;
     const qb = this.eventRepository
       .createQueryBuilder('event')
-      .select(['event.id', 'event.name', 'event.startDate', 'event.endDate'])
+      .select([
+        'event.id',
+        'event.name',
+        'event.startDate',
+        'event.endDate',
+        'event.isPermanent',
+      ])
       .where('event.organizationId = :organizationId', { organizationId })
       .andWhere('event.startDate IS NOT NULL')
       // Demo-Veranstaltungen loesen nie eine TSE aus (demo-event.service.ts).
       .andWhere('event.isDemo = false')
+      // Dauerbetrieb ohne Ende laeuft immer.
       .andWhere(
-        `COALESCE(event.endDate, event.startDate + interval '1 day') > :now`,
+        `((event.isPermanent = true AND event.endDate IS NULL)
+          OR COALESCE(event.endDate, event.startDate + interval '1 day') > :now)`,
         { now },
       )
       .orderBy('event.startDate', 'ASC');
@@ -329,6 +339,7 @@ export class TseUnitService {
       name: e.name,
       startDate: e.startDate as Date,
       endDate: e.endDate,
+      isPermanent: e.isPermanent === true,
     }));
   }
 
@@ -909,7 +920,8 @@ export class TseUnitService {
           AND e.start_date IS NOT NULL
           AND NOT e.is_demo
           AND e.start_date < $1
-          AND COALESCE(e.end_date, e.start_date) + interval '2 days' > $2
+          AND ((e.is_permanent AND e.end_date IS NULL)
+               OR COALESCE(e.end_date, e.start_date) + interval '2 days' > $2)
           AND ($3::boolean OR e.billing_status::text = ANY($4))
           AND NOT EXISTS (
             SELECT 1 FROM tse_units u
@@ -1166,13 +1178,21 @@ export class TseUnitService {
   ): Promise<PaidEventSpan[]> {
     const qb = this.eventRepository
       .createQueryBuilder('event')
-      .select(['event.id', 'event.name', 'event.startDate', 'event.endDate'])
+      .select([
+        'event.id',
+        'event.name',
+        'event.startDate',
+        'event.endDate',
+        'event.isPermanent',
+      ])
       .where('event.organizationId = :organizationId', { organizationId })
       .andWhere('event.startDate IS NOT NULL')
       .andWhere('event.isDemo = false')
-      .andWhere(`COALESCE(event.endDate, event.startDate) > :from`, {
-        from: new Date(from.getTime() - 2 * 24 * 3600_000),
-      });
+      .andWhere(
+        `((event.isPermanent = true AND event.endDate IS NULL)
+          OR COALESCE(event.endDate, event.startDate) > :from)`,
+        { from: new Date(from.getTime() - 2 * 24 * 3600_000) },
+      );
     if (!this.deployment.isSelfHosted) {
       qb.andWhere('event.billingStatus IN (:...statuses)', {
         statuses: [...EVENT_UNLOCKED_BILLING_STATUSES],
@@ -1184,6 +1204,7 @@ export class TseUnitService {
       name: e.name,
       startDate: e.startDate as Date,
       endDate: e.endDate,
+      isPermanent: e.isPermanent === true,
     }));
   }
 
@@ -1349,7 +1370,7 @@ export const TSE_CREATE_LEAD_MS = 12 * 3600_000;
  * Kalendermonat (Berlin) des ersten Geschaeftstags.
  */
 export function isTseCreationDue(
-  event: Pick<Event, 'startDate' | 'endDate' | 'settings'>,
+  event: Pick<Event, 'startDate' | 'endDate' | 'settings' | 'isPermanent'>,
   organization: Pick<Organization, 'settings'> | null,
   phase: Pick<EventPhaseService, 'settings'>,
   now: Date,
@@ -1365,7 +1386,9 @@ export function isTseCreationDue(
     phase.settings,
   );
   if (!window) return false;
-  if (now.getTime() >= window.realSalesUntil.getTime()) return false;
+  // Dauerbetrieb ohne Ende: das Fenster schliesst nie.
+  if (window.realSalesUntil && now.getTime() >= window.realSalesUntil.getTime())
+    return false;
   if (now.getTime() < startOfLocalMonth(window.businessDaysFrom).getTime())
     return false;
   return now.getTime() >= window.realSalesFrom.getTime() - TSE_CREATE_LEAD_MS;

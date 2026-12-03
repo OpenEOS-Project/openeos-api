@@ -77,4 +77,13 @@ export class DeploymentService {
   get isSelfHosted(): boolean {
     return this.mode === 'selfhosted';
   }
+
+  /**
+   * Dauerbetrieb (Veranstaltung ohne Ende — Vereinsheim, Kiosk, Kantine)
+   * erlaubt? Nur auf einer eigenen Installation: gehostet wird je
+   * Veranstaltungstag abgerechnet, ein offenes Ende gibt es dort nicht.
+   */
+  get permanentEvents(): boolean {
+    return this.isSelfHosted;
+  }
 }

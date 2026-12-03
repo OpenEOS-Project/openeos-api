@@ -123,7 +123,7 @@ export class EventsController {
     operationId: 'getEvent',
     summary: 'Veranstaltung abrufen',
     description:
-      'Eine Veranstaltung mit Einstellungen und Abrechnungsstand. Dazu die abgeleitete Phase: `phase` (`inactive`, `test`, `planned` = freigeschaltet, vor dem Verkaufsfenster – Kasse bucht Testbestellungen –, `active`, `ended` = keine neuen Bestellungen), `realSalesFrom`/`realSalesUntil` (Verkaufsfenster samt Vorlauf und Kulanz), `presaleEnabled` und `phaseDetails`. Scope `read`.',
+      'Eine Veranstaltung mit Einstellungen und Abrechnungsstand. Dazu die abgeleitete Phase: `phase` (`inactive`, `test`, `planned` = freigeschaltet, vor dem Verkaufsfenster – Kasse bucht Testbestellungen –, `active`, `ended` = keine neuen Bestellungen), `realSalesFrom`/`realSalesUntil` (Verkaufsfenster samt Vorlauf und Kulanz), `presaleEnabled` und `phaseDetails` (u. a. `permanent`/`openEnded` für Dauerbetrieb, `currentBusinessDay` mit Tageswechsel `dayStartHour`). Im offenen Dauerbetrieb (`isPermanent`, `endDate` null) ist `realSalesUntil` null. Scope `read`.',
   })
   @ApiParam({
     name: 'eventId',

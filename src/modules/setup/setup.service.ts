@@ -15,6 +15,7 @@ import * as bcrypt from 'bcrypt';
 import { User, Organization, UserOrganization } from '../../database/entities';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import { SetupDto, SetupMode } from './dto';
+import { normalizeBusinessDayStartHour } from '../../common/utils/event-schedule.util';
 import { DeploymentService } from '../../common/services/deployment.service';
 import { OrganizationLimitsService } from '../../common/services/organization-limits.service';
 import type { DeploymentMode } from '../../config/configuration';
@@ -44,6 +45,10 @@ export interface SetupStatus {
     multiTenant: boolean;
     /** `ALLOW_CASH_WITHOUT_TSE` wirksam (eigene Installation). */
     allowCashWithoutTse: boolean;
+    /** Dauerbetrieb (Veranstaltung ohne Ende) moeglich — nur eigene Installation. */
+    permanentEvents: boolean;
+    /** Tageswechsel der Geschaeftstage (`BUSINESS_DAY_START_HOUR`, Standard 6). */
+    businessDayStartHour: number;
     /** Standard-Schranken dieser Installation (0 = unbegrenzt). */
     limits: {
       organizationsPerUser: number;
@@ -206,6 +211,12 @@ export class SetupService implements OnApplicationBootstrap {
       // Bargeld ohne TSE vom Betreiber freigegeben (nur eigene Installation)
       // — die Oberflaeche warnt dann dauerhaft.
       allowCashWithoutTse: this.deployment.allowCashWithoutTse,
+      // Dauerbetrieb: die Oberflaeche bietet „Zeitraum / Dauerbetrieb“ nur
+      // hier an; der Server prueft beim Anlegen selbst.
+      permanentEvents: this.deployment.permanentEvents,
+      businessDayStartHour: normalizeBusinessDayStartHour(
+        this.config?.get<number>('billing.businessDayStartHour'),
+      ),
       // Damit die Oberflaeche "leer = Standard (5/10)" mit den echten
       // Werten dieser Installation beschriften kann.
       limits: {

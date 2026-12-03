@@ -298,7 +298,11 @@ export class EventBillingService {
       EventPhaseService.organizationContext(organization),
       this.eventPhase.settings,
     );
-    return !!window && now.getTime() >= window.businessDaysUntil.getTime();
+    // Dauerbetrieb ohne Ende ist nie vorbei.
+    return (
+      !!window?.businessDaysUntil &&
+      now.getTime() >= window.businessDaysUntil.getTime()
+    );
   }
 
   /**

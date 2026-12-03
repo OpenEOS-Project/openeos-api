@@ -7,6 +7,7 @@ import {
   IsDateString,
   IsNotEmpty,
   IsUUID,
+  IsBoolean,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -42,6 +43,15 @@ export class CreateEventDto {
   @IsOptional()
   @IsDateString({}, { message: 'Ungültiges Enddatum' })
   endDate?: string;
+
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      'Dauerbetrieb (nur eigene Installation, `deployment.permanentEvents`): Vereinsheim, Kiosk, Kantine — ohne Ende, verkauft wird jeden Tag, Geschäftstage wechseln um `BUSINESS_DAY_START_HOUR`. Dann ohne `endDate`. Gehostet: 403 `PERMANENT_EVENT_SELF_HOSTED_ONLY`.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  isPermanent?: boolean;
 
   @ApiPropertyOptional({
     example: { allowOnlineOrders: true, requireTableNumber: false },
