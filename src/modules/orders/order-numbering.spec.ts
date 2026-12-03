@@ -387,4 +387,35 @@ describe('saveOrderWithNumbers', () => {
     expect(active.isTest).toBe(false);
     expect(withoutEvent.isTest).toBe(false);
   });
+  it('refuses a required test order once the event is no longer in test mode', async () => {
+    const db = new FakeDb();
+    db.eventStatuses.set(EVENT, 'active');
+    const now = new Date('2026-09-24T10:00:00Z');
+
+    await expect(
+      saveOrderWithNumbers(
+        db.repository(),
+        { organizationId: ORG, eventId: EVENT, now, requireTest: true },
+        { createdAt: now },
+      ),
+    ).rejects.toMatchObject({
+      response: { code: 'TEST_CHECKOUT_NOT_AVAILABLE' },
+    });
+    expect(db.rows).toHaveLength(0);
+  });
+
+  it('saves a required test order while the event is in test mode', async () => {
+    const db = new FakeDb();
+    db.eventStatuses.set(EVENT, 'test');
+    const now = new Date('2026-09-24T10:00:00Z');
+
+    const order = await saveOrderWithNumbers(
+      db.repository(),
+      { organizationId: ORG, eventId: EVENT, now, requireTest: true },
+      { createdAt: now },
+    );
+
+    expect(order.isTest).toBe(true);
+    expect(db.rows).toHaveLength(1);
+  });
 });

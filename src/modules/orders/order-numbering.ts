@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { DeepPartial, EntityManager, Repository } from 'typeorm';
 import { Order } from '../../database/entities/order.entity';
 import { Organization } from '../../database/entities/organization.entity';
@@ -201,6 +202,12 @@ export async function saveOrderWithNumbers(
   params: AllocateOrderNumbersParams & {
     /** Veranstaltung im Zustand „Geplant“: Testbestellung (siehe isTestOrder). */
     plannedTest?: boolean;
+    /**
+     * Nur als Testbestellung anlegen (Testzahlung im Shop): ist die
+     * Veranstaltung unter der Sperre nicht (mehr) im Testmodus, 403
+     * TEST_CHECKOUT_NOT_AVAILABLE und nichts wird gespeichert.
+     */
+    requireTest?: boolean;
   },
   data: NewOrderData,
 ): Promise<Order> {
@@ -215,6 +222,13 @@ export async function saveOrderWithNumbers(
       params.eventId,
       params.plannedTest === true,
     );
+    if (params.requireTest === true && !isTest) {
+      throw new ForbiddenException({
+        code: 'TEST_CHECKOUT_NOT_AVAILABLE',
+        message:
+          'Testzahlungen gibt es nur, solange die Veranstaltung im Testmodus ist.',
+      });
+    }
     const order = manager.create(Order, {
       ...data,
       organizationId: params.organizationId,
