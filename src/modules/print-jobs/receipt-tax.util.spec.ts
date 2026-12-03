@@ -6,6 +6,7 @@ import {
   VAT_EXEMPT_NOTICE,
   buildReceiptTax,
   vatExemptNotice,
+  VAT_EXEMPT_NOTICE_NEUTRAL,
 } from './receipt-tax.util';
 
 /**
@@ -85,6 +86,41 @@ describe('buildReceiptTax with tips', () => {
     });
     expect(vatExemptNotice(true).vat_exempt_notice).toContain('§ 19');
     expect(vatExemptNotice(false)).toEqual({});
+  });
+
+  it('outside Germany: neutral notice without German law', () => {
+    expect(vatExemptNotice(true, 'DE').vat_exempt_notice).toContain('§ 19');
+    expect(vatExemptNotice(true, null).vat_exempt_notice).toContain('§ 19');
+    expect(vatExemptNotice(true, 'NL')).toEqual({
+      vat_exempt_notice: VAT_EXEMPT_NOTICE_NEUTRAL,
+    });
+    expect(VAT_EXEMPT_NOTICE_NEUTRAL).not.toMatch(/§|UStG/);
+    expect(vatExemptNotice(false, 'NL')).toEqual({});
+  });
+
+  it('decimal rates (CH 8.1 %) get their own line', () => {
+    const result = buildReceiptTax(
+      [
+        {
+          totalPrice: 10.81,
+          taxRate: '8.10',
+          status: OrderItemStatus.PENDING,
+          quantity: 1,
+        },
+        {
+          totalPrice: 5.13,
+          taxRate: 2.6,
+          status: OrderItemStatus.PENDING,
+          quantity: 1,
+        },
+      ] as never,
+      0,
+      false,
+    );
+    expect(result.tax_lines).toEqual([
+      { rate: 8.1, net: 10, tax: 0.81, gross: 10.81 },
+      { rate: 2.6, net: 5, tax: 0.13, gross: 5.13 },
+    ]);
   });
 });
 

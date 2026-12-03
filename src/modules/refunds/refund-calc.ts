@@ -1,3 +1,4 @@
+import { standardTaxRateFor } from '../../common/constants/tax-rates';
 import {
   OrderItem,
   OrderItemStatus,
@@ -144,6 +145,18 @@ export function discountFactor(
  * (Kleinunternehmer) gilt wie fuer alles der § 19-Hinweis.
  */
 export const SERVICE_FEE_TAX_RATE = 19;
+
+/**
+ * Satz der Servicegebuehr fuer eine neue Shop-Bestellung: der Regelsatz
+ * des Landes der Organisation. Bestand ohne Land bleibt bei 19 % (bisher
+ * gab es nur Deutschland); ein Land ohne hinterlegte Saetze bekommt 0.
+ */
+export function serviceFeeTaxRateFor(
+  country: string | null | undefined,
+): number {
+  if (!country) return SERVICE_FEE_TAX_RATE;
+  return standardTaxRateFor(country) ?? 0;
+}
 
 /** Servicegebuehr einer Bestellung (brutto, Euro) mit ihrem Satz. */
 export interface ServiceFeeLine {

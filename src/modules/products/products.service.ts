@@ -19,7 +19,10 @@ import {
   PfandType,
 } from '../../database/entities';
 import { Organization } from '../../database/entities/organization.entity';
-import { taxRatesFor } from '../../common/constants/tax-rates';
+import {
+  defaultPfandVatRateFor,
+  taxRatesFor,
+} from '../../common/constants/tax-rates';
 import { StockMovementType } from '../../database/entities/stock-movement.entity';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
@@ -639,12 +642,26 @@ export class ProductsService {
       // 2. Create missing pfand types.
       let nextPfandSort =
         existingPfand.reduce((max, p) => Math.max(max, p.sortOrder), -1) + 1;
+      // Neue Pfandarten tragen den Regelsatz des Landes (nicht den
+      // Spalten-Standard 19 %, der nur in Deutschland stimmt).
+      const pfandVatRate =
+        newPfandAmounts.length > 0
+          ? defaultPfandVatRateFor(
+              (
+                await this.organizationRepository.findOne({
+                  where: { id: event.organizationId },
+                  select: ['id', 'country'],
+                })
+              )?.country,
+            )
+          : 0;
       for (const amount of newPfandAmounts) {
         const pf = await this.pfandTypeRepository.save(
           this.pfandTypeRepository.create({
             organizationId: event.organizationId,
             name: pfandName(amount),
             amount,
+            vatRate: pfandVatRate,
             sortOrder: nextPfandSort++,
           }),
         );

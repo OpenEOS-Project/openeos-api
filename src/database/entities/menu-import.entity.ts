@@ -40,7 +40,8 @@ export interface MenuSuggestionProduct {
   name: string;
   description?: string;
   price: number;
-  taxRate: 0 | 7 | 19;
+  /** Satz aus der Auswahl der Organisation (tax-rates.ts), Prozent. */
+  taxRate: number;
   pfand?: { suggested: boolean; amount?: number };
   variants?: MenuSuggestionVariant[];
   /** Produkt mit gleichem Namen gibt es in der Veranstaltung schon. */

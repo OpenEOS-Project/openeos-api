@@ -6,6 +6,10 @@ import {
 } from '../../../database/entities/menu-import.entity';
 import { normalize } from '../icons/icon-index';
 import { RawMenuExtraction } from './menu-extraction.schema';
+import {
+  mapGermanTaxRate,
+  type TaxRateOption,
+} from '../../../common/constants/tax-rates';
 
 export interface ExistingCategory {
   id: string;
@@ -23,6 +27,13 @@ export interface MapperInput {
   existingProducts: ExistingProduct[];
   /** Steuerbefreite Organisation: alle Saetze werden 0. */
   vatExempt: boolean;
+  /**
+   * Saetze, die die Organisation fuehren darf (`taxRatesFor`). Das Modell
+   * schlaegt deutsche Saetze vor (19 / 7 / 0); andere Laender bekommen
+   * ihren Regel- bzw. ermaessigten Satz. Fehlt die Liste, bleibt der
+   * Vorschlag, wie er ist.
+   */
+  taxRates?: TaxRateOption[];
 }
 
 export const FALLBACK_CATEGORY_NAME = 'Sonstiges';
@@ -106,6 +117,7 @@ export function mapExtraction(input: MapperInput): MenuSuggestion {
   const products: MenuSuggestionProduct[] = [];
   const seenNames = new Set<string>();
   let taxAdjusted = 0;
+  let countryAdjusted = 0;
   for (const raw of input.extraction.products) {
     if (!clean(raw.name, 255)) continue;
     const key = `p${products.length + 1}`;
@@ -114,10 +126,14 @@ export function mapExtraction(input: MapperInput): MenuSuggestion {
     const note = clean(raw.note, 500);
     if (note) notes.push(note);
 
-    let taxRate = raw.taxRate;
+    let taxRate: number = raw.taxRate;
     if (input.vatExempt && taxRate !== 0) {
       taxRate = 0;
       taxAdjusted += 1;
+    } else if (input.taxRates && !input.vatExempt) {
+      const mapped = mapGermanTaxRate(taxRate, input.taxRates);
+      if (mapped !== taxRate) countryAdjusted += 1;
+      taxRate = mapped;
     }
 
     let price = round2(raw.price);
@@ -185,6 +201,11 @@ export function mapExtraction(input: MapperInput): MenuSuggestion {
   if (taxAdjusted > 0) {
     warnings.push(
       'Deine Organisation weist keine Umsatzsteuer aus — alle Steuersätze wurden auf 0 % gesetzt',
+    );
+  }
+  if (countryAdjusted > 0) {
+    warnings.push(
+      'Die Steuersätze wurden an die Sätze deines Landes angepasst – prüfe sie bitte',
     );
   }
   const existingCount = products.filter(

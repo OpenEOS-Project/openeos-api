@@ -1,3 +1,4 @@
+import { taxRatesFor } from '../../../common/constants/tax-rates';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { privateStorageFromConfig } from '../../../common/storage/private-storage';
@@ -246,6 +247,10 @@ export class MenuImportWorkerService {
       existingCategories,
       existingProducts,
       vatExempt: organization?.settings?.vatExempt !== false,
+      taxRates: taxRatesFor(
+        organization?.country ?? undefined,
+        organization?.settings?.vatExempt,
+      ),
     });
     // Kein Produkt erkannt ist kein Fehler (der Aufruf ist abgerechnet):
     // der Vorschlag bleibt leer und traegt den Hinweis aus validateExtraction.

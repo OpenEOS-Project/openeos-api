@@ -25180,13 +25180,7 @@
           "vatRate": {
             "type": "number",
             "example": 19,
-            "enum": [
-              19,
-              7,
-              0
-            ],
-            "default": 19,
-            "description": "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist 19). Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen (Kleinunternehmer) weisen trotzdem keine MwSt aus."
+            "description": "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist der Regelsatz). Zulässig sind die Sätze des Landes der Organisation (Deutschland: 19, 7, 0; unbekanntes Land: nur 0), sonst 400 TAX_RATE_NOT_ALLOWED. Ohne Angabe beim Anlegen: Regelsatz des Landes. Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen weisen trotzdem keine MwSt aus."
           },
           "isActive": {
             "type": "boolean",
@@ -25220,13 +25214,7 @@
           "vatRate": {
             "type": "number",
             "example": 19,
-            "enum": [
-              19,
-              7,
-              0
-            ],
-            "default": 19,
-            "description": "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist 19). Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen (Kleinunternehmer) weisen trotzdem keine MwSt aus."
+            "description": "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist der Regelsatz). Zulässig sind die Sätze des Landes der Organisation (Deutschland: 19, 7, 0; unbekanntes Land: nur 0), sonst 400 TAX_RATE_NOT_ALLOWED. Ohne Angabe beim Anlegen: Regelsatz des Landes. Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen weisen trotzdem keine MwSt aus."
           },
           "isActive": {
             "type": "boolean",
@@ -28374,11 +28362,7 @@
           "taxRate": {
             "type": "number",
             "example": 19,
-            "enum": [
-              0,
-              7,
-              19
-            ]
+            "description": "Steuersatz in Prozent; nur Sätze, die die Organisation führen darf (sonst 400 TAX_RATE_NOT_ALLOWED)"
           },
           "icon": {
             "type": "string",
