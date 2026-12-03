@@ -10,6 +10,8 @@ export const EVENT_EXAMPLE = {
   venue: null,
   startDate: '2026-07-10T16:00:00.000Z',
   endDate: '2026-07-12T22:00:00.000Z',
+  // Dauerbetrieb (nur eigene Installation): true und endDate null = offen.
+  isPermanent: false,
   status: 'active',
   settings: {
     orderNumberPrefix: 'SF',
@@ -48,6 +50,15 @@ export const EVENT_EXAMPLE = {
     earlyStartLimitedByMonth: false,
     presaleActive: false,
     datesLocked: true,
+    permanent: false,
+    openEnded: false,
+    dayStartHour: 6,
+    timeZone: 'Europe/Berlin',
+    currentBusinessDay: {
+      date: '2026-07-10',
+      from: '2026-07-10T04:00:00.000Z',
+      to: '2026-07-11T04:00:00.000Z',
+    },
   },
 };
 

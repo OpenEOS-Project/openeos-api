@@ -664,6 +664,7 @@ describe('events', () => {
       status: 'inactive',
       startDate: '2026-07-10',
       endDate: '2026-07-11',
+      isPermanent: false,
       billingStatus: 'none',
       orderingMode: 'immediate',
       tablesMode: 'free',

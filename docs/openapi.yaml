@@ -5236,6 +5236,7 @@ paths:
                     venue: null
                     startDate: 2026-07-10T16:00:00.000Z
                     endDate: 2026-07-12T22:00:00.000Z
+                    isPermanent: false
                     status: active
                     settings:
                       orderNumberPrefix: SF
@@ -5272,6 +5273,14 @@ paths:
                       earlyStartLimitedByMonth: false
                       presaleActive: false
                       datesLocked: true
+                      permanent: false
+                      openEnded: false
+                      dayStartHour: 6
+                      timeZone: Europe/Berlin
+                      currentBusinessDay:
+                        date: 2026-07-10
+                        from: 2026-07-10T04:00:00.000Z
+                        to: 2026-07-11T04:00:00.000Z
                   - id: a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
                     organizationId: 8c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
                     copiedFromEventId: null
@@ -5280,6 +5289,7 @@ paths:
                     venue: null
                     startDate: 2025-12-06T14:00:00.000Z
                     endDate: 2025-12-07T20:00:00.000Z
+                    isPermanent: false
                     status: inactive
                     settings:
                       orderNumberPrefix: WM
@@ -5338,7 +5348,7 @@ paths:
       x-api-token-scope: read
   /api/organizations/{organizationId}/events/{eventId}:
     get:
-      description: "Eine Veranstaltung mit Einstellungen und Abrechnungsstand. Dazu die abgeleitete Phase: `phase` (`inactive`, `test`, `planned` = freigeschaltet, vor dem Verkaufsfenster – Kasse bucht Testbestellungen –, `active`, `ended` = keine neuen Bestellungen), `realSalesFrom`/`realSalesUntil` (Verkaufsfenster samt Vorlauf und Kulanz), `presaleEnabled` und `phaseDetails`. Scope `read`."
+      description: "Eine Veranstaltung mit Einstellungen und Abrechnungsstand. Dazu die abgeleitete Phase: `phase` (`inactive`, `test`, `planned` = freigeschaltet, vor dem Verkaufsfenster – Kasse bucht Testbestellungen –, `active`, `ended` = keine neuen Bestellungen), `realSalesFrom`/`realSalesUntil` (Verkaufsfenster samt Vorlauf und Kulanz), `presaleEnabled` und `phaseDetails` (u. a. `permanent`/`openEnded` für Dauerbetrieb, `currentBusinessDay` mit Tageswechsel `dayStartHour`). Im offenen Dauerbetrieb (`isPermanent`, `endDate` null) ist `realSalesUntil` null. Scope `read`."
       operationId: getEvent
       parameters:
         - name: organizationId
@@ -8256,6 +8266,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: organizationId
           required: true
           in: path
@@ -8313,6 +8330,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: organizationId
           required: true
           in: path
@@ -8388,6 +8412,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: organizationId
           required: true
           in: path
@@ -8443,6 +8474,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: organizationId
           required: true
           in: path
@@ -8498,6 +8536,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: organizationId
           required: true
           in: path
@@ -8553,6 +8598,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: organizationId
           required: true
           in: path
@@ -8608,6 +8660,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: organizationId
           required: true
           in: path
@@ -8663,6 +8722,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: organizationId
           required: true
           in: path
@@ -8718,6 +8784,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: organizationId
           required: true
           in: path
@@ -8773,6 +8846,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: organizationId
           required: true
           in: path
@@ -8846,6 +8926,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: organizationId
           required: true
           in: path
@@ -8901,6 +8988,13 @@ paths:
               - category
               - product
               - payment_method
+        - name: businessDays
+          required: false
+          in: query
+          description: "Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage."
+          schema:
+            example: true
+            type: boolean
         - name: format
           required: true
           in: query
@@ -15908,6 +16002,10 @@ components:
           type: string
           example: 2024-07-16T02:00:00.000Z
           description: Ende der Veranstaltung. Ohne Angabe endet sie am Starttag. Darf über Mitternacht hinausgehen.
+        isPermanent:
+          type: boolean
+          example: false
+          description: "Dauerbetrieb (nur eigene Installation, `deployment.permanentEvents`): Vereinsheim, Kiosk, Kantine — ohne Ende, verkauft wird jeden Tag, Geschäftstage wechseln um `BUSINESS_DAY_START_HOUR`. Dann ohne `endDate`. Gehostet: 403 `PERMANENT_EVENT_SELF_HOSTED_ONLY`."
         settings:
           type: object
           example:
@@ -15961,7 +16059,12 @@ components:
         endDate:
           type: string
           example: 2024-07-15T22:00:00.000Z
-          description: Enddatum und -zeit des Events
+          nullable: true
+          description: Enddatum und -zeit des Events. Im Dauerbetrieb beendet ein Datum den Betrieb („Dauerbetrieb beenden“), `null` öffnet ihn wieder.
+        isPermanent:
+          type: boolean
+          example: true
+          description: Dauerbetrieb ein (ohne Ende; `endDate` wird geleert) oder aus (dann mit `endDate`). Nur eigene Installation, gehostet 403 `PERMANENT_EVENT_SELF_HOSTED_ONLY`.
         settings:
           type: object
           example:
@@ -16017,6 +16120,10 @@ components:
           type: string
           example: 2027-07-16T00:00:00.000Z
           description: Ende der Kopie; ohne Angabe endet sie am Starttag.
+        isPermanent:
+          type: boolean
+          example: false
+          description: "Kopie im Dauerbetrieb (ohne Ende, nur eigene Installation; dann ohne `endDate`). Standard: false."
         copyStock:
           type: boolean
           example: false
