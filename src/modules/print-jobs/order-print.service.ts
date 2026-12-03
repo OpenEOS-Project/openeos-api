@@ -642,14 +642,18 @@ export class OrderPrintService {
   }
 
   /** `settings.vatExempt` der Organisation (fuer den § 19-Hinweis). */
-  private async orgVatExempt(
-    organizationId: string,
-  ): Promise<boolean | undefined> {
+  private async orgTaxStatus(organizationId: string): Promise<{
+    vatExempt: boolean | undefined;
+    country: string | null;
+  }> {
     const org = await this.organizationRepository.findOne({
       where: { id: organizationId },
-      select: ['id', 'settings'],
+      select: ['id', 'settings', 'country'],
     });
-    return org?.settings?.vatExempt;
+    return {
+      vatExempt: org?.settings?.vatExempt,
+      country: org?.country ?? null,
+    };
   }
 
   /** Gab es fuer diese Zahlung schon einen Kassenbon (Druckauftrag)? */
@@ -685,7 +689,7 @@ export class OrderPrintService {
     // Receipt template needs organization + monetary detail. Load org once.
     const org = await this.organizationRepository.findOne({
       where: { id: organizationId },
-      select: ['id', 'name', 'settings'],
+      select: ['id', 'name', 'settings', 'country'],
     });
     const orgPayload = org ? organizationPrintBlock(org) : undefined;
     // The receipt's items_list iterates a top-level `items` array
@@ -737,7 +741,7 @@ export class OrderPrintService {
       // MwSt je Satz aus den Positionen; fehlt bei steuerbefreiten
       // Organisationen ganz, damit der Bon keine MwSt-Zeile druckt.
       ...tax,
-      ...vatExemptNotice(org?.settings?.vatExempt),
+      ...vatExemptNotice(org?.settings?.vatExempt, org?.country),
       ...receiptTokenBlock(tokens, org?.settings?.vatExempt),
       // Trinkgeld steckt in GESAMT; eigene Zeile auf dem Bon — nur auf dem
       // Beleg der Zahlung, die es getragen hat.
@@ -875,7 +879,9 @@ export class OrderPrintService {
           pfand_amount: Number(refund.pfandAmount) || 0,
           tip_amount: Number(refund.tipAmount) || 0,
           tax_lines: taxLines,
-          ...vatExemptNotice(await this.orgVatExempt(organizationId)),
+          ...(await this.orgTaxStatus(organizationId).then((o) =>
+            vatExemptNotice(o.vatExempt, o.country),
+          )),
           tax_amount: Number(refund.taxTotal) || 0,
           total: Number(refund.amount),
           payment_method: refund.paymentMethod,
@@ -954,7 +960,9 @@ export class OrderPrintService {
         {
           organization: await this.buildOrgPayload(organizationId),
           ...pfandReturnPrintData(pfandReturn),
-          ...vatExemptNotice(await this.orgVatExempt(organizationId)),
+          ...(await this.orgTaxStatus(organizationId).then((o) =>
+            vatExemptNotice(o.vatExempt, o.country),
+          )),
           event_name: event?.name ?? null,
           device_name: data.deviceName ?? null,
           actor_name: data.actorName ?? null,
@@ -1011,10 +1019,9 @@ export class OrderPrintService {
         1,
         {
           organization: await this.buildOrgPayload(organizationId),
-          ...tokenTransactionPrintData(
-            tx,
-            await this.orgVatExempt(organizationId),
-          ),
+          ...(await this.orgTaxStatus(organizationId).then((o) =>
+            tokenTransactionPrintData(tx, o.vatExempt, o.country),
+          )),
           event_name: event?.name ?? null,
           device_name: data.deviceName ?? null,
           actor_name: data.actorName ?? null,
@@ -1303,6 +1310,7 @@ export function tokenTransactionPrintData(
     | 'reason'
   >,
   vatExempt: boolean | undefined,
+  country?: string | null,
 ): Record<string, unknown> {
   const taxLines = tx.taxLines ?? [];
   const buyback = tx.kind === 'buyback';
@@ -1334,10 +1342,12 @@ export function tokenTransactionPrintData(
       ? {
           token_note: buyback
             ? 'Ruecktausch Mehrzweck-Gutschein: kein Umsatz.'
-            : 'Mehrzweck-Gutschein (§ 3 Abs. 15 UStG): Die USt entsteht bei der Einloesung mit dem Satz der Ware.',
+            : !country || country.toUpperCase() === 'DE'
+              ? 'Mehrzweck-Gutschein (§ 3 Abs. 15 UStG): Die USt entsteht bei der Einloesung mit dem Satz der Ware.'
+              : 'Mehrzweck-Gutschein: Die USt entsteht bei der Einloesung mit dem Satz der Ware.',
         }
       : {}),
-    ...vatExemptNotice(vatExempt),
+    ...vatExemptNotice(vatExempt, country),
     total,
     payment_method: tx.paymentMethod,
     payment_label: paymentMethodLabel(tx.paymentMethod),

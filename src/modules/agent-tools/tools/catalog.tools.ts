@@ -152,7 +152,9 @@ const productInput = z
       .min(0)
       .max(100)
       .optional()
-      .describe('Percent, e.g. 19 or 7'),
+      .describe(
+        "Percent, one of the organization's allowed rates (e.g. 19 or 7 in Germany, 21 or 9 in the Netherlands)",
+      ),
     description: z.string().max(2000).nullable().optional(),
     pfandTypeId: uuid.nullable().optional(),
     icon: z
@@ -725,15 +727,19 @@ export class CatalogTools {
     return defineTool({
       name: 'create_pfand_type',
       description:
-        'Create a deposit (Pfand) type, e.g. "Becher" 2.00 EUR. vatRate = VAT rate of the drinks/goods this deposit belongs to (usually 19); Pfand is part of the consideration and its return reduces revenue and VAT at the same rate.',
+        'Create a deposit (Pfand) type, e.g. "Becher" 2.00 EUR. vatRate = VAT rate of the drinks/goods this deposit belongs to (usually the standard rate of the organization country, e.g. 19 in Germany); Pfand is part of the consideration and its return reduces revenue and VAT at the same rate.',
       inputSchema: z
         .object({
           name: z.string().min(1).max(255),
           amount: z.number().min(0).multipleOf(0.01).describe('EUR'),
           vatRate: z
-            .union([z.literal(19), z.literal(7), z.literal(0)])
+            .number()
+            .min(0)
+            .max(100)
             .optional()
-            .describe('VAT rate in percent, default 19'),
+            .describe(
+              "VAT rate in percent; must be one of the VAT rates of the organization's country (other rates are rejected). Default: the country's standard rate",
+            ),
           isActive: z.boolean().optional(),
           sortOrder: z.number().int().min(0).optional(),
           ...confirmInput,

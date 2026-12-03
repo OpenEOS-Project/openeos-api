@@ -15,7 +15,11 @@ import {
   ErrorCodes,
   ErrorReasons,
 } from '../../../common/constants/error-codes';
-import { taxRatesFor } from '../../../common/constants/tax-rates';
+import {
+  defaultPfandVatRateFor,
+  mapGermanTaxRate,
+  taxRatesFor,
+} from '../../../common/constants/tax-rates';
 import { CronLockService } from '../../../common/redis/cron-lock.service';
 import {
   dayBoundsInZone,
@@ -422,11 +426,13 @@ export class DemoEventService {
     const content = demoContent(locale);
     const timeZone = settings?.timezone || 'Europe/Berlin';
     const mode = getOperatingMode(organization);
+    // Die Demo-Inhalte sind mit deutschen Saetzen (19 / 7) geschrieben;
+    // andere Laender bekommen ihren Regel- bzw. ermaessigten Satz.
     const allowedRates = taxRatesFor(
       organization.country ?? undefined,
       settings?.vatExempt,
-    ).map((r) => r.rate);
-    const rateFor = (rate: number) => (allowedRates.includes(rate) ? rate : 0);
+    );
+    const rateFor = (rate: number) => mapGermanTaxRate(rate, allowedRates);
 
     // Laeuft schon etwas an den Kassen, bleibt die Demo inaktiv.
     const running = await manager.getRepository(Event).count({
@@ -451,7 +457,12 @@ export class DemoEventService {
 
     // Organisationsweit: Tischbereich und Pfandart.
     const area = await this.createTables(manager, organizationId, content);
-    const pfand = await this.pfandType(manager, organizationId, content);
+    const pfand = await this.pfandType(
+      manager,
+      organizationId,
+      content,
+      organization.country ?? null,
+    );
 
     const meta: DemoEventMeta = {
       locale,
@@ -731,6 +742,7 @@ export class DemoEventService {
     manager: EntityManager,
     organizationId: string,
     content: DemoContent,
+    country: string | null,
   ): Promise<{ type: PfandType; created: boolean }> {
     const repo = manager.getRepository(PfandType);
     const existing = (
@@ -745,7 +757,7 @@ export class DemoEventService {
         organizationId,
         name: content.pfandName,
         amount: content.pfandAmount,
-        vatRate: 19,
+        vatRate: defaultPfandVatRateFor(country),
         isActive: true,
         sortOrder: 99,
       }),

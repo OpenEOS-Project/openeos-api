@@ -67,15 +67,33 @@ export const VAT_EXEMPT_NOTICE =
   'Steuerfrei nach § 19 Abs. 1 UStG (Kleinunternehmer)';
 
 /**
+ * Hinweis fuer steuerbefreite Organisationen ausserhalb Deutschlands: ohne
+ * Bezug auf deutsches Recht (die Belege sind deutschsprachig).
+ */
+export const VAT_EXEMPT_NOTICE_NEUTRAL =
+  'Steuerbefreit – keine Umsatzsteuer ausgewiesen';
+
+/**
  * `vat_exempt_notice` fuer Bon und Gegenbeleg: bei steuerbefreiten
  * Organisationen (nur ein ausdrueckliches `vatExempt: false` ist
  * steuerpflichtig) immer, sonst nichts (§ 6 Satz 1 Nr. 5 KassenSichV, AEAO
  * zu § 146a Nr. 2.4.4 Nr. 5, § 34a UStDV). Nie Steuerbetraege (§ 14c UStG).
+ * Den § 19-Text bekommen deutsche Organisationen und der Bestand ohne Land;
+ * andere Laender einen neutralen Hinweis.
  */
-export function vatExemptNotice(vatExempt: boolean | undefined): {
+export function vatExemptNotice(
+  vatExempt: boolean | undefined,
+  country?: string | null,
+): {
   vat_exempt_notice?: string;
 } {
-  return vatExempt !== false ? { vat_exempt_notice: VAT_EXEMPT_NOTICE } : {};
+  if (vatExempt === false) return {};
+  const germanLaw = !country || country.toUpperCase() === 'DE';
+  return {
+    vat_exempt_notice: germanLaw
+      ? VAT_EXEMPT_NOTICE
+      : VAT_EXEMPT_NOTICE_NEUTRAL,
+  };
 }
 
 export function buildReceiptTax(

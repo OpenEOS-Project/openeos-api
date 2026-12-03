@@ -14536,7 +14536,7 @@ components:
           type: string
           example: cash
           description: "Zahlungsmethode (Wertmarken nur über die Kasse: `POST /device-api/payments/batch` bzw. Bestellung mit Zahlung)"
-          enum: &a139
+          enum: &a138
             - cash
             - card
             - sumup_terminal
@@ -15276,12 +15276,7 @@ components:
         vatRate:
           type: number
           example: 19
-          enum: &a137
-            - 19
-            - 7
-            - 0
-          default: 19
-          description: "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist 19). Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen (Kleinunternehmer) weisen trotzdem keine MwSt aus."
+          description: "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist der Regelsatz). Zulässig sind die Sätze des Landes der Organisation (Deutschland: 19, 7, 0; unbekanntes Land: nur 0), sonst 400 TAX_RATE_NOT_ALLOWED. Ohne Angabe beim Anlegen: Regelsatz des Landes. Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen weisen trotzdem keine MwSt aus."
         isActive:
           type: boolean
           example: true
@@ -15307,9 +15302,7 @@ components:
         vatRate:
           type: number
           example: 19
-          enum: *a137
-          default: 19
-          description: "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist 19). Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen (Kleinunternehmer) weisen trotzdem keine MwSt aus."
+          description: "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist der Regelsatz). Zulässig sind die Sätze des Landes der Organisation (Deutschland: 19, 7, 0; unbekanntes Land: nur 0), sonst 400 TAX_RATE_NOT_ALLOWED. Ohne Angabe beim Anlegen: Regelsatz des Landes. Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen weisen trotzdem keine MwSt aus."
         isActive:
           type: boolean
           example: true
@@ -15505,7 +15498,7 @@ components:
           nullable: true
         shape:
           type: string
-          enum: &a138
+          enum: &a137
             - rect
             - round
         x:
@@ -15589,7 +15582,7 @@ components:
           nullable: true
         shape:
           type: string
-          enum: *a138
+          enum: *a137
         x:
           type: number
         y:
@@ -16343,7 +16336,7 @@ components:
           type: string
           example: card
           description: "Zahlungsmethode (Wertmarken nur über die Kasse: `POST /device-api/payments/batch` bzw. Bestellung mit Zahlung)"
-          enum: *a139
+          enum: *a138
         items:
           description: Liste der zu bezahlenden Positionen
           type: array
@@ -17279,7 +17272,7 @@ components:
           description: Nennwert in Euro (Verkaufspreis = Einlösewert)
         kind:
           type: string
-          enum: &a140
+          enum: &a139
             - multi_purpose
             - single_purpose
           default: multi_purpose
@@ -17329,7 +17322,7 @@ components:
           description: Nennwert in Euro (Verkaufspreis = Einlösewert)
         kind:
           type: string
-          enum: *a140
+          enum: *a139
           default: multi_purpose
           description: "`multi_purpose` = Mehrzweckgutschein (Standard, § 3 Abs. 15 UStG: Steuer bei Einlösung); `single_purpose` = Einzweckgutschein (§ 3 Abs. 14 UStG: nur für Artikel mit genau einem Steuersatz, Steuer beim Verkauf)."
         vatRate:
@@ -17642,10 +17635,7 @@ components:
         taxRate:
           type: number
           example: 19
-          enum:
-            - 0
-            - 7
-            - 19
+          description: Steuersatz in Prozent; nur Sätze, die die Organisation führen darf (sonst 400 TAX_RATE_NOT_ALLOWED)
         icon:
           type: string
           example: pos-icon:currywurst-pommes
@@ -17828,7 +17818,7 @@ components:
           description: Abonnierte Ereignisse (mindestens eines)
           items:
             type: string
-            enum: &a141
+            enum: &a140
               - order.created
               - order.paid
               - order.completed
@@ -17869,7 +17859,7 @@ components:
           type: array
           items:
             type: string
-            enum: *a141
+            enum: *a140
         active:
           type: boolean
           description: Ein- oder ausschalten. Einschalten setzt eine automatische Abschaltung und die Fehlerserie zurück.
@@ -17895,7 +17885,7 @@ components:
           nullable: true
         role:
           type: string
-          enum: &a142
+          enum: &a141
             - service
             - lead
           default: service
@@ -17929,7 +17919,7 @@ components:
           example: Ben
         role:
           type: string
-          enum: *a142
+          enum: *a141
       required:
         - name
     BulkCreateWaitersDto:
@@ -17941,7 +17931,7 @@ components:
           nullable: true
         role:
           type: string
-          enum: *a142
+          enum: *a141
           default: service
         items:
           maxItems: 200
@@ -17965,7 +17955,7 @@ components:
           nullable: true
         role:
           type: string
-          enum: *a142
+          enum: *a141
         permissions:
           type: object
         eventId:

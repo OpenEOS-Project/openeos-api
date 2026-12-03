@@ -4604,12 +4604,7 @@ components:
         vatRate:
           type: number
           example: 19
-          enum: &a18
-            - 19
-            - 7
-            - 0
-          default: 19
-          description: "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist 19). Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen (Kleinunternehmer) weisen trotzdem keine MwSt aus."
+          description: "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist der Regelsatz). Zulässig sind die Sätze des Landes der Organisation (Deutschland: 19, 7, 0; unbekanntes Land: nur 0), sonst 400 TAX_RATE_NOT_ALLOWED. Ohne Angabe beim Anlegen: Regelsatz des Landes. Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen weisen trotzdem keine MwSt aus."
         isActive:
           type: boolean
           example: true
@@ -4635,9 +4630,7 @@ components:
         vatRate:
           type: number
           example: 19
-          enum: *a18
-          default: 19
-          description: "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist 19). Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen (Kleinunternehmer) weisen trotzdem keine MwSt aus."
+          description: "Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist der Regelsatz). Zulässig sind die Sätze des Landes der Organisation (Deutschland: 19, 7, 0; unbekanntes Land: nur 0), sonst 400 TAX_RATE_NOT_ALLOWED. Ohne Angabe beim Anlegen: Regelsatz des Landes. Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen weisen trotzdem keine MwSt aus."
         isActive:
           type: boolean
           example: true
@@ -4833,7 +4826,7 @@ components:
           nullable: true
         shape:
           type: string
-          enum: &a19
+          enum: &a18
             - rect
             - round
         x:
@@ -4917,7 +4910,7 @@ components:
           nullable: true
         shape:
           type: string
-          enum: *a19
+          enum: *a18
         x:
           type: number
         y:
@@ -5706,7 +5699,7 @@ components:
           description: Nennwert in Euro (Verkaufspreis = Einlösewert)
         kind:
           type: string
-          enum: &a20
+          enum: &a19
             - multi_purpose
             - single_purpose
           default: multi_purpose
@@ -5756,7 +5749,7 @@ components:
           description: Nennwert in Euro (Verkaufspreis = Einlösewert)
         kind:
           type: string
-          enum: *a20
+          enum: *a19
           default: multi_purpose
           description: "`multi_purpose` = Mehrzweckgutschein (Standard, § 3 Abs. 15 UStG: Steuer bei Einlösung); `single_purpose` = Einzweckgutschein (§ 3 Abs. 14 UStG: nur für Artikel mit genau einem Steuersatz, Steuer beim Verkauf)."
         vatRate:
@@ -5824,7 +5817,7 @@ components:
           description: Abonnierte Ereignisse (mindestens eines)
           items:
             type: string
-            enum: &a21
+            enum: &a20
               - order.created
               - order.paid
               - order.completed
@@ -5865,7 +5858,7 @@ components:
           type: array
           items:
             type: string
-            enum: *a21
+            enum: *a20
         active:
           type: boolean
           description: Ein- oder ausschalten. Einschalten setzt eine automatische Abschaltung und die Fehlerserie zurück.

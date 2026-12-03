@@ -209,3 +209,44 @@ export function taxRatesFor(
   if (vatExempt !== false) return TAX_RATE_EXEMPT;
   return countryTaxRates(country) ?? TAX_RATE_EXEMPT;
 }
+
+/** Regelsatz des Landes; `undefined`, wenn wir das Land nicht kennen. */
+export function standardTaxRateFor(
+  country: string | null | undefined,
+): number | undefined {
+  return countryTaxRates(country)?.find((o) => o.labelKey === 'standard')?.rate;
+}
+
+/**
+ * Saetze, die eine Pfandart haben darf: alle Saetze des Landes (der Satz
+ * wird auch bei steuerbefreiten Organisationen festgehalten, wirkt dort
+ * aber nicht). Unbekanntes Land: nur 0.
+ */
+export function pfandVatRatesFor(country: string | null | undefined): number[] {
+  return (countryTaxRates(country) ?? TAX_RATE_EXEMPT).map((o) => o.rate);
+}
+
+/** Voreingestellter Pfandsatz: Regelsatz des Landes, sonst 0. */
+export function defaultPfandVatRateFor(
+  country: string | null | undefined,
+): number {
+  return standardTaxRateFor(country) ?? 0;
+}
+
+/**
+ * Einen deutschen Satz (Demo-Inhalte, Speisekarten-Vorschlag: 19 / 7 / 0)
+ * auf die Auswahl `options` abbilden: steht er dort, bleibt er; sonst
+ * 19 → Regelsatz, 7 → erster ermaessigter Satz (ohne einen: Regelsatz),
+ * alles andere → 0. Nur ein Vorschlag, den der Verein prueft.
+ */
+export function mapGermanTaxRate(
+  rate: number,
+  options: TaxRateOption[],
+): number {
+  if (options.some((o) => o.rate === rate)) return rate;
+  const standard = options.find((o) => o.labelKey === 'standard')?.rate;
+  const reduced = options.find((o) => o.labelKey === 'reduced')?.rate;
+  if (rate === 19) return standard ?? 0;
+  if (rate === 7) return reduced ?? standard ?? 0;
+  return 0;
+}

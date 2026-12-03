@@ -1,4 +1,12 @@
-import { TAX_RATES_BY_COUNTRY, taxRatesFor } from './tax-rates';
+import {
+  TAX_RATES_BY_COUNTRY,
+  defaultPfandVatRateFor,
+  mapGermanTaxRate,
+  pfandVatRatesFor,
+  standardTaxRateFor,
+  taxRatesFor,
+} from './tax-rates';
+import { serviceFeeTaxRateFor } from '../../modules/refunds/refund-calc';
 
 /**
  * Dieselbe Liste steht in openeos-web `tests/unit/tax-rates.spec.ts`:
@@ -77,5 +85,41 @@ describe('taxRatesFor', () => {
     expect(taxRatesFor(undefined, false)).toEqual([
       { rate: 0, labelKey: 'zero' },
     ]);
+  });
+});
+
+describe('pfand rates and defaults', () => {
+  it('derives pfand rates from the country', () => {
+    expect(pfandVatRatesFor('DE')).toEqual([19, 7, 0]);
+    expect(pfandVatRatesFor('NL')).toEqual([21, 9, 0]);
+    expect(pfandVatRatesFor('US')).toEqual([0]);
+    expect(pfandVatRatesFor(null)).toEqual([0]);
+    expect(defaultPfandVatRateFor('DE')).toBe(19);
+    expect(defaultPfandVatRateFor('CH')).toBe(8.1);
+    expect(defaultPfandVatRateFor('US')).toBe(0);
+  });
+
+  it('standard rate and shop service fee', () => {
+    expect(standardTaxRateFor('NL')).toBe(21);
+    expect(standardTaxRateFor('XX')).toBeUndefined();
+    expect(serviceFeeTaxRateFor('DE')).toBe(19);
+    expect(serviceFeeTaxRateFor('NL')).toBe(21);
+    // Bestand ohne Land: wie bisher 19 %; unbekanntes Land: 0.
+    expect(serviceFeeTaxRateFor(null)).toBe(19);
+    expect(serviceFeeTaxRateFor('US')).toBe(0);
+  });
+});
+
+describe('mapGermanTaxRate', () => {
+  it('keeps rates the country has and maps 19/7 otherwise', () => {
+    expect(mapGermanTaxRate(19, taxRatesFor('DE', false))).toBe(19);
+    expect(mapGermanTaxRate(7, taxRatesFor('DE', false))).toBe(7);
+    expect(mapGermanTaxRate(19, taxRatesFor('NL', false))).toBe(21);
+    expect(mapGermanTaxRate(7, taxRatesFor('NL', false))).toBe(9);
+    expect(mapGermanTaxRate(7, taxRatesFor('CH', false))).toBe(2.6);
+    expect(mapGermanTaxRate(7, taxRatesFor('DK', false))).toBe(25);
+    expect(mapGermanTaxRate(0, taxRatesFor('NL', false))).toBe(0);
+    expect(mapGermanTaxRate(19, taxRatesFor('NL', true))).toBe(0);
+    expect(mapGermanTaxRate(19, taxRatesFor('US', false))).toBe(0);
   });
 });

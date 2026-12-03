@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { validateExtraction } from './menu-extraction.schema';
 import { mapExtraction } from './menu-suggestion.mapper';
+import { taxRatesFor } from '../../../common/constants/tax-rates';
 
 const FIXTURES = join(__dirname, '../../../../test/fixtures/menu');
 
@@ -116,5 +117,54 @@ describe('mapExtraction (golden)', () => {
       confidence: 'low',
       note: 'Steht mehrfach auf der Karte',
     });
+  });
+
+  it('maps the German rate suggestion onto the rates of the country (NL)', () => {
+    const extraction = validateExtraction({
+      categories: [{ name: 'Essen', position: 1 }],
+      products: [
+        {
+          name: 'Bier',
+          category: 'Essen',
+          price: 3,
+          taxRate: 19,
+          confidence: 'high',
+        },
+        {
+          name: 'Frikandel',
+          category: 'Essen',
+          price: 3,
+          taxRate: 7,
+          confidence: 'high',
+        },
+        {
+          name: 'Wasser',
+          category: 'Essen',
+          price: 1,
+          taxRate: 0,
+          confidence: 'high',
+        },
+      ],
+      warnings: [],
+    });
+    const nl = mapExtraction({
+      extraction,
+      existingCategories: [],
+      existingProducts: [],
+      vatExempt: false,
+      taxRates: taxRatesFor('NL', false),
+    });
+    expect(nl.products.map((p) => p.taxRate)).toEqual([21, 9, 0]);
+    expect(nl.warnings.join(' ')).toContain('Sätze deines Landes');
+
+    const de = mapExtraction({
+      extraction,
+      existingCategories: [],
+      existingProducts: [],
+      vatExempt: false,
+      taxRates: taxRatesFor('DE', false),
+    });
+    expect(de.products.map((p) => p.taxRate)).toEqual([19, 7, 0]);
+    expect(de.warnings.join(' ')).not.toContain('Sätze deines Landes');
   });
 });

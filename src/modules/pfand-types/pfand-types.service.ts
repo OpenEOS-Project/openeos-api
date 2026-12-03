@@ -1,5 +1,6 @@
 import { pfandLegacyBalance } from './pfand-legacy-balance';
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   ForbiddenException,
@@ -7,10 +8,12 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { PfandType } from '../../database/entities/pfand-type.entity';
+import { Organization } from '../../database/entities/organization.entity';
 import {
-  DEFAULT_PFAND_VAT_RATE,
-  PfandType,
-} from '../../database/entities/pfand-type.entity';
+  defaultPfandVatRateFor,
+  pfandVatRatesFor,
+} from '../../common/constants/tax-rates';
 import { User } from '../../database/entities/user.entity';
 import {
   UserOrganization,
@@ -37,11 +40,15 @@ export class PfandTypesService {
   ): Promise<PfandType> {
     await this.checkPermission(organizationId, user.id);
 
+    const country = await this.organizationCountry(organizationId);
+    if (createDto.vatRate !== undefined) {
+      this.assertVatRateAllowed(country, createDto.vatRate);
+    }
     const pfandType = this.pfandTypeRepository.create({
       organizationId,
       name: createDto.name,
       amount: createDto.amount,
-      vatRate: createDto.vatRate ?? DEFAULT_PFAND_VAT_RATE,
+      vatRate: createDto.vatRate ?? defaultPfandVatRateFor(country),
       isActive: createDto.isActive ?? true,
       sortOrder: createDto.sortOrder ?? 0,
     });
@@ -136,6 +143,17 @@ export class PfandTypesService {
     if (updateDto.amount !== undefined) pfandType.amount = updateDto.amount;
     // Gilt nur fuer neue Buchungen: Positionen und Auszahlungen halten
     // ihren Satz als Snapshot fest.
+    // Der bisherige Satz bleibt immer zulaessig (Formulare schicken ihn
+    // unveraendert mit), neue Saetze nur aus dem Land der Organisation.
+    if (
+      updateDto.vatRate !== undefined &&
+      Number(updateDto.vatRate) !== Number(pfandType.vatRate)
+    ) {
+      this.assertVatRateAllowed(
+        await this.organizationCountry(organizationId),
+        updateDto.vatRate,
+      );
+    }
     if (updateDto.vatRate !== undefined) pfandType.vatRate = updateDto.vatRate;
     if (updateDto.isActive !== undefined)
       pfandType.isActive = updateDto.isActive;
@@ -178,6 +196,29 @@ export class PfandTypesService {
     }
 
     return membership;
+  }
+
+  private async organizationCountry(
+    organizationId: string,
+  ): Promise<string | null> {
+    const organization = await this.pfandTypeRepository.manager.findOne(
+      Organization,
+      { where: { id: organizationId }, select: ['id', 'country'] },
+    );
+    return organization?.country ?? null;
+  }
+
+  /** Pfandsatz muss ein Satz des Landes der Organisation sein (tax-rates.ts). */
+  private assertVatRateAllowed(country: string | null, vatRate: number): void {
+    const allowed = pfandVatRatesFor(country);
+    if (!allowed.includes(Number(vatRate))) {
+      throw new BadRequestException({
+        code: ErrorCodes.VALIDATION_ERROR,
+        reason: ErrorReasons.TAX_RATE_NOT_ALLOWED,
+        message: `Steuersatz ${vatRate} % ist für diese Organisation nicht zulässig`,
+        params: { rate: vatRate },
+      });
+    }
   }
 
   private async checkPermission(
