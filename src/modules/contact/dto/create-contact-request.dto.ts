@@ -52,6 +52,21 @@ export class CreateContactRequestDto {
   @MaxLength(3000)
   message: string;
 
+  @ApiPropertyOptional({
+    description: 'Seite, auf der das Formular abgeschickt wurde',
+    maxLength: 500,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  pageUrl?: string;
+
+  @ApiPropertyOptional({ example: 'de', maxLength: 10 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  locale?: string;
+
   // Honeypot-Feld: für echte Nutzer unsichtbar, Bots füllen es meist aus.
   @ApiPropertyOptional({ description: 'Honeypot-Feld — muss leer bleiben' })
   @IsOptional()

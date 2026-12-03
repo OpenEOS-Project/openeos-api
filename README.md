@@ -429,7 +429,11 @@ Die vollständige, kommentierte Liste steht in `.env.example` (Entwicklung) und 
 | `EMAIL_ENABLED` / `EMAIL_HOST` / `EMAIL_PORT` / `EMAIL_USER` / `EMAIL_PASSWORD` | SMTP-Versand; `false`: Mails werden nur protokolliert | false / – / 587 / – / – |
 | `EMAIL_FROM` / `EMAIL_FROM_NAME` | Absender | noreply@openeos.de / OpenEOS |
 | `ADMIN_NOTIFY_EMAIL` / `ADMIN_EMAIL` | Empfänger der Plattform-Benachrichtigungen (Fallback, im Super-Admin-Bereich einstellbar) | – |
-| `SUPPORT_NOTIFY_EMAIL` | Empfänger neuer Support-Nachrichten und Kontaktanfragen (leer: Admin-Adresse) | – |
+| `SUPPORT_NOTIFY_EMAIL` | Empfänger neuer Support-Nachrichten und Kontaktanfragen (leer: Admin-Adresse); mit Zammad nur noch Ausweichweg, wenn Zammad 48 h nicht erreichbar war | – |
+| `ZAMMAD_URL` / `ZAMMAD_TOKEN` | Ticketsystem Zammad: REST-Basis (inkl. `/api/v1`) und Agenten-Token. Beide gesetzt = Support und Website-Formulare werden Tickets (siehe „Support über Zammad“); leer = Chat und Mails wie bisher | – |
+| `ZAMMAD_GROUP` / `ZAMMAD_TAG_APP` / `ZAMMAD_TAG_FORM` | Gruppe und Tags neuer Tickets | OpenEOS / openeos-chat / openeos-formular |
+| `ZAMMAD_AGENT_URL` | Agenten-Oberfläche, nur für Links im Super-Admin-Bereich | – |
+| `ZAMMAD_TIMEOUT_MS` | Zeitlimit je Zammad-Aufruf (ms) | 10000 |
 | `THROTTLE_TTL` / `THROTTLE_LIMIT` | Rate Limiting: Fenster (ms) und Anfragen je Fenster | 60000 / 300 |
 | `FIRST_EVENT_DISCOUNT_PERCENT` | Nachlass auf die erste abgerechnete Veranstaltung (gehostet) | 20 |
 | `TEST_EVENT_MAX_ORDERS` | Bestellungen im Testmodus vor der Freischaltung (gehostet) | 25 |
@@ -595,6 +599,40 @@ Bricht ein Reasoning-Modell mit `finish=length` ab (das Nachdenken hat das Token
 **Sicherheit.** Speisekarten sind fremder Inhalt: Das Modell liefert ausschließlich strukturierte Ausgabe gegen ein festes Schema, Text wird als `<untrusted>`-Daten übergeben, die Antwort wird vor dem Speichern Zeile für Zeile mit class-validator geprüft und nur als Vorschlag gespeichert — angelegt wird erst, was ein Mensch in der Vorschau bestätigt. Dateiinhalte und Schlüssel erscheinen nie im Log.
 
 **Icon-Vorschläge.** `POST /api/organizations/:orgId/assistant/icon-suggestions { names[] }`. Stufe 1 ohne Modell: Namen und Suchbegriffe der Icons aus `@openeos/pos-icons` (schlanker Index im Repo, `pnpm icons:sync` nach einem Paket-Update). Stufe 2 nur für unklare Namen und nur mit freiem Kontingent: das Klassifikationsmodell wählt aus den zehn besten Kandidaten — liegt schon der beste lexikalische Treffer unter 0,35 (Rebsorten, „Export“), aus allen Icons (die Liste steht einmal im Aufruf) — oder ausdrücklich keines. Jeder Vorschlag trägt `source` (`lexical`: Treffer im Index, Score bis 1; `model`: Modellwahl, Score 0,6/0,5 je Sicherheit); ein leeres `suggestions`-Array heißt „kein passendes Icon“. Die Web-App sollte nur `lexical`-Treffer automatisch vorauswählen.
+
+## Support über Zammad
+
+Optional (gehosteter Betrieb). Mit `ZAMMAD_URL` und `ZAMMAD_TOKEN` werden alle Anfragen Tickets im Ticketsystem [Zammad](https://zammad.org); ohne bleibt alles wie bisher (Support-Chat in OpenEOS, Benachrichtigung per Mail an `SUPPORT_NOTIFY_EMAIL`).
+
+**Wege hinein**
+
+| Quelle | Ticket | Kunde | Tag |
+|---|---|---|---|
+| App → Support → Neue Anfrage (`POST /organizations/:id/support/tickets`) | `<Verein>: <Betreff bzw. Anfang der Nachricht>` | `guess:<E-Mail des Benutzers>` | `ZAMMAD_TAG_APP` (openeos-chat) |
+| Website-Formulare (`POST /public/contact`: Demo, Kontakt, Rückmeldung, Wunsch) | `<Art>: <Verein bzw. Name>: <Anfang>` | `guess:<angegebene E-Mail>` | `ZAMMAD_TAG_FORM` (openeos-formular) |
+
+An die Nachricht hängt OpenEOS einen Block `-- Kontext --` (Verein, Org-ID, Benutzer, Rolle, Priority-Support, Betriebsart, Land, Abrechnung, App-Version, Seite, Browser bzw. bei Formularen Quelle, Name, Seite, Sprache) und eine `Referenz` (Id in OpenEOS). In der App wird der Block nicht angezeigt.
+
+**Zuordnung:** `support_tickets` hält Zammad-Ticket ↔ Organisation/Benutzer. Nur diese Tabelle entscheidet, wer ein Ticket sieht — der Token sieht alle Tickets der Gruppe. Organisations-Admins sehen alle Anfragen ihrer Organisation, Mitglieder nur ihre eigenen. Interne Notizen (`internal: true`) und deren Anhänge verlassen die API nie; HTML aus E-Mail-Antworten wird serverseitig nach einer festen Positivliste bereinigt (keine Styles, Skripte, Formulare, externen Bilder), Signaturen und zitierte Mails fallen weg. Anhänge laufen über `GET …/support/tickets/:id/attachments/:article/:attachment` mit Berechtigungsprüfung; nur PNG/JPEG/GIF/WebP werden inline ausgeliefert, alles andere als Download.
+
+**Antworten:** Das Team antwortet in Zammad (E-Mail-Artikel gehen per Mail an den Kunden und stehen im Verlauf der App). Antwortet der Benutzer in der App, legt OpenEOS einen Artikel an und setzt das Ticket auf `open` (Zammad öffnet nicht selbst).
+
+**Ausfall:** Schreibzugriffe laufen über den Postausgang `support_outbox`: sofort ein Versuch, sonst jede Minute (Cron-Sperre, `FOR UPDATE SKIP LOCKED`) mit Pausen von 1, 2, 5, 10, 30 Minuten bis 6 Stunden. Die App zeigt „wird zugestellt“, nie einen Fehler. Nach einem unsicheren Fehlschlag (Zeitüberschreitung, 5xx) prüft der nächste Versuch erst in Zammad, ob Ticket bzw. Artikel schon da sind — keine Dubletten. Nach 48 Stunden geht die Nachricht per Mail an `SUPPORT_NOTIFY_EMAIL` (sonst Admin-Adresse), Reply-To ist der Absender.
+
+**E-Mails (Entscheidung Produktverantwortung):** Mit Zammad verschickt **nur Zammad** die automatischen Mails – Eingangsbestätigung an den Kunden, „neue Antwort“-Mails und die Benachrichtigung der Agenten über neue Tickets und Kundenantworten. OpenEOS schickt dann für nichts, was ein Ticket geworden ist, eine eigene Mail (keine Admin-Mail an die Benachrichtigungsadresse, keine „Wir haben geantwortet“-Mail, keine Bestätigung). Auch solange eine Nachricht wegen eines Ausfalls im Postausgang liegt, geht keine Mail hinaus – Zammad bestätigt, sobald das Ticket beim erneuten Versuch entsteht. Antworten im alten Chat sind gesperrt (`SUPPORT_CHAT_READ_ONLY`), damit dort keine Antwort-Mail mehr entsteht. Einzige Ausnahme: Ist eine Nachricht nach 48 Stunden noch immer nicht in Zammad, geht sie selbst (nicht als Benachrichtigung) an `SUPPORT_NOTIFY_EMAIL` bzw. die Admin-Adresse, damit sie nicht verloren geht. Ohne Zammad (Selbstbetrieb) bleiben alle bisherigen Mails unverändert.
+
+**Checkliste Zammad (Betreiber):**
+
+1. *Absender:* Kanäle → E-Mail → E-Mail-Adresse `OpenEOS Support <support@openeos.de>` anlegen und der Gruppe „OpenEOS“ zuweisen (davon gehen Antworten und Trigger-Mails an Kunden raus).
+2. *Eingangsbestätigung:* Der mitgelieferte Trigger „auto reply (on new tickets)“ greift nur bei Tickets aus E-Mails (Bedingung *Artikel-Typ ist E-Mail*). Für die Tickets aus OpenEOS einen eigenen Trigger anlegen: *Ticket · Aktion ist erstellt*, *Ticket · Gruppe ist OpenEOS*, *Artikel · Typ ist web*, *Artikel · Absender ist Kunde* (optional *Ticket · Tags enthält einen von openeos-chat, openeos-formular*) → *E-Mail an Kunde*. Den Standard-Trigger nicht zusätzlich auf „web“ erweitern, sonst kommen zwei Bestätigungen.
+3. *Antworten an den Kunden:* Antworten als **E-Mail**-Artikel (Antworten-Knopf) gehen von selbst an den Kunden und erscheinen im Verlauf der App. Eine **öffentliche Notiz** (Notiz, nicht intern) erscheint zwar in der App, löst aber keine Mail aus – dafür bei Bedarf einen Trigger *Aktion ist aktualisiert*, *Artikel · Absender ist Agent*, *Artikel · Typ ist Notiz*, *Artikel · Sichtbarkeit ist öffentlich*, *Gruppe ist OpenEOS* → *E-Mail an Kunde*. Interne Notizen sieht der Kunde nie (weder Mail noch App).
+4. *Agenten-Benachrichtigung:* In den Profilen der Agenten unter *Benachrichtigungen* „Neues Ticket“ und „Ticket-Aktualisierung“ für die Gruppe OpenEOS aktivieren. Antworten aus der App setzen das Ticket auf „offen“ (OpenEOS setzt den Status, Zammad öffnet nicht selbst).
+5. *Sprache:* Trigger-Texte deutsch und englisch, z. B. zwei Trigger mit Bedingung *Kunde · Sprache* oder ein zweisprachiger Text.
+6. *Link zurück in die App:* `https://app.openeos.de/support/#{ticket.number}` (englische Oberfläche: `https://app.openeos.de/en/support/#{ticket.number}`, Staging: `https://app.staging.openeos.de/support/#{ticket.number}`). Die Seite öffnet nach der Anmeldung die Anfrage, sofern der Benutzer sie sehen darf (Admins der Organisation bzw. der Ersteller); Website-Anfragen haben keinen App-Zugang, dort den Link weglassen (Bedingung *Tags enthält openeos-chat*).
+
+**Alter Support-Chat:** Bestehende `support_messages` bleiben unverändert und erscheinen in der App als „Früherer Support-Chat“ (nur lesen). Sie werden nicht nach Zammad übertragen.
+
+**Lokal testen:** `node scripts/fake-zammad.mjs` startet einen nachgebauten Zammad auf `http://127.0.0.1:4020/api/v1` (Token `dev-token`) mit Steuer-Endpunkten für Agenten-Antworten, interne Notizen, Status und Ausfall (siehe Kopf der Datei).
 
 ## Cloud-TSE (Swissbit)
 

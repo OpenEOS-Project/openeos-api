@@ -122,6 +122,15 @@ services:
       # (leer: allgemeine Admin-Adresse)
       SUPPORT_NOTIFY_EMAIL: ${SUPPORT_NOTIFY_EMAIL:-}
 
+      # Ticketsystem Zammad (optional; leer: Support-Chat wie bisher)
+      ZAMMAD_URL: ${ZAMMAD_URL:-}
+      ZAMMAD_TOKEN: ${ZAMMAD_TOKEN:-}
+      ZAMMAD_GROUP: ${ZAMMAD_GROUP:-}
+      ZAMMAD_TAG_APP: ${ZAMMAD_TAG_APP:-}
+      ZAMMAD_TAG_FORM: ${ZAMMAD_TAG_FORM:-}
+      ZAMMAD_AGENT_URL: ${ZAMMAD_AGENT_URL:-}
+      ZAMMAD_TIMEOUT_MS: ${ZAMMAD_TIMEOUT_MS:-}
+
       # Zeitzone für stundenbasierte Auswertungen
       REPORT_TIMEZONE: ${REPORT_TIMEZONE:-Europe/Berlin}
 

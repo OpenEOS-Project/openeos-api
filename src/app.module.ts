@@ -62,6 +62,7 @@ import { PfandTypesModule } from './modules/pfand-types';
 import { TokensModule } from './modules/tokens/tokens.module';
 import { TablesModule } from './modules/tables';
 import { PlatformSettingsModule } from './modules/platform-settings';
+import { ZammadModule } from './modules/zammad';
 import { SupportModule } from './modules/support';
 import { ContactModule } from './modules/contact';
 import { ContentReportsModule } from './modules/content-reports';
@@ -220,6 +221,7 @@ import { WaiterCoreModule, WaitersModule } from './modules/waiters';
     TokensModule,
     TablesModule,
     PlatformSettingsModule,
+    ZammadModule,
     SupportModule,
     ContactModule,
     ContentReportsModule,

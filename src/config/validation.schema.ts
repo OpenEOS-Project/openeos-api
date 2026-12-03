@@ -270,6 +270,20 @@ export const validationSchema = Joi.object({
   // Empfänger für Support-Nachrichten und Kontaktanfragen (optional)
   SUPPORT_NOTIFY_EMAIL: Joi.string().allow('').default(''),
 
+  // Ticketsystem Zammad (optional). Nur mit URL und Token aktiv; ohne
+  // bleibt es beim Support-Chat und den Benachrichtigungs-Mails.
+  ZAMMAD_URL: Joi.string()
+    .uri({ scheme: ['https', 'http'] })
+    .allow(''),
+  ZAMMAD_TOKEN: Joi.string().allow(''),
+  ZAMMAD_GROUP: Joi.string().allow(''),
+  ZAMMAD_TAG_APP: Joi.string().allow(''),
+  ZAMMAD_TAG_FORM: Joi.string().allow(''),
+  ZAMMAD_AGENT_URL: Joi.string()
+    .uri({ scheme: ['https', 'http'] })
+    .allow(''),
+  ZAMMAD_TIMEOUT_MS: Joi.number().integer().min(1000).max(60000).empty(''),
+
   // Missbrauchsschranken: Organisationen je Benutzer und Mitglieder (inkl.
   // offener Einladungen) je Organisation. 0 = unbegrenzt.
   ORGANIZATIONS_PER_USER_LIMIT: Joi.number().integer().min(0).default(5),

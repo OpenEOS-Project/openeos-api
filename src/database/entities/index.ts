@@ -68,6 +68,8 @@ export * from './platform-setting.entity';
 
 // Support Chat
 export * from './support-message.entity';
+export * from './support-ticket.entity';
+export * from './support-outbox.entity';
 
 // Auth & Security
 export * from './trusted-device.entity';
