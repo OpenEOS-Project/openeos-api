@@ -13,7 +13,7 @@ export interface SmallBusinessStatus {
   limitPreviousYear: number;
   /** Anteil an 100.000 € (0..n). */
   ratio: number;
-  /** Nur fuer Kleinunternehmer: ab 80 % `approaching`, darueber `exceeded`. */
+  /** Nur fuer Kleinunternehmer in Deutschland: ab 80 % `approaching`, darueber `exceeded`. */
   warning: 'approaching' | 'exceeded' | null;
 }
 import { Injectable, Logger, ForbiddenException } from '@nestjs/common';
@@ -937,7 +937,8 @@ export class ReportsService {
    * OpenEOS = Zahlungen (ohne Test) − Erstattungen − Pfand-Auszahlungen je
    * Kalenderjahr (Berlin); Pfand und Trinkgeld an den Verein zaehlen zum
    * Gesamtumsatz. Fuer die Warnung im Dashboard (Steuerberater 2026-11-10,
-   * Frage 9).
+   * Frage 9). Die Grenzen sind deutsch: eine Warnung nur fuer deutsche
+   * Organisationen (und den Bestand ohne Land).
    */
   async getSmallBusinessStatus(
     organizationId: string,
@@ -947,7 +948,7 @@ export class ReportsService {
     await this.checkPermission(organizationId, user.id);
     const organization = await this.organizationRepository.findOne({
       where: { id: organizationId },
-      select: { id: true, settings: true },
+      select: { id: true, settings: true, country: true },
     });
     const year = Number(
       new Intl.DateTimeFormat('en', {
@@ -980,8 +981,9 @@ export class ReportsService {
     const current = Math.round(Number(row?.current ?? 0) * 100) / 100;
     const previous = Math.round(Number(row?.previous ?? 0) * 100) / 100;
     const vatExempt = organization?.settings?.vatExempt !== false;
+    const german = (organization?.country || 'DE').toUpperCase() === 'DE';
     let warning: SmallBusinessStatus['warning'] = null;
-    if (vatExempt) {
+    if (vatExempt && german) {
       if (
         current > SMALL_BUSINESS_LIMIT_CURRENT ||
         previous > SMALL_BUSINESS_LIMIT_PREVIOUS

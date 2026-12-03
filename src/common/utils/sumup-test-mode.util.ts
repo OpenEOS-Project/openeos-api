@@ -31,7 +31,7 @@ export function assertSumUpAllowedInMode(
     code: ErrorCodes.VALIDATION_ERROR,
     reason: ErrorReasons.SUMUP_DISABLED_IN_TEST_MODE,
     message:
-      'Im Testmodus löst die Kasse keine echten SumUp-Kartenzahlungen aus. Kassiere bar oder buche die Karte manuell.',
+      'Im Testmodus löst die Kasse keine echten SumUp-Kartenzahlungen aus. Kassiere Testbestellungen mit „Bar (Test)“ oder „Karte (Test)“.',
   });
 }
 

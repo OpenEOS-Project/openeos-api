@@ -517,7 +517,7 @@ export class TseUnitService {
         throw new ConflictException({
           code: ErrorCodes.TSE_MASTER_DATA_REQUIRED,
           message:
-            'Für die Cloud-TSE brauchen wir Steuernummer oder USt-IdNr. und die Anschrift deiner Organisation. Trag sie unter Einstellungen → Organisation ein.',
+            'Für die Cloud-TSE brauchen wir die Steuernummer und die Anschrift deiner Organisation. Trag sie unter Einstellungen → Organisation ein.',
           params: { missing: (eligibility.missing ?? []).join(',') },
         });
       }

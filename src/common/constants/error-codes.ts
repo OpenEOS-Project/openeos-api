@@ -298,7 +298,7 @@ export const ErrorMessages: Record<ErrorCode, string> = {
   [ErrorCodes.TSE_EXPORT_NOT_READY]:
     'Der Export ist noch nicht abgeholt – bitte versuch es später noch einmal',
   [ErrorCodes.TSE_MASTER_DATA_REQUIRED]:
-    'Für die Cloud-TSE brauchen wir Steuernummer oder USt-IdNr. und die Anschrift deiner Organisation',
+    'Für die Cloud-TSE brauchen wir die Steuernummer und die Anschrift deiner Organisation',
   [ErrorCodes.PURCHASE_MASTER_DATA_REQUIRED]:
     'Bevor du bezahlst, brauchen wir noch ein paar Angaben zu deiner Organisation',
   [ErrorCodes.PURCHASE_MASTER_DATA_OVERRIDE_REASON_REQUIRED]:

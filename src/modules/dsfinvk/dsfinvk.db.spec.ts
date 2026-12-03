@@ -801,6 +801,14 @@ describeWithDb('DSFinV-K closings against Postgres', () => {
       limitCurrentYear: 100000,
       warning: 'approaching',
     });
+
+    // Die Grenzen sind deutsch: andere Laender bekommen keine Warnung.
+    await sql(`UPDATE organizations SET country = 'AT' WHERE id = $1`, [
+      w.orgId,
+    ]);
+    expect(
+      (await reports.getSmallBusinessStatus(w.orgId, admin)).warning,
+    ).toBeNull();
   });
 
   it('Kassenbuch: per-device rows and a separate row for bookings without device', async () => {
