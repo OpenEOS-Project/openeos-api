@@ -561,6 +561,8 @@ export class EventsShopCheckoutController {
   private async settleCheckout(checkout: ShopCheckout): Promise<{
     status: 'pending' | 'paid' | 'failed' | 'cancelled';
     orderNumber?: string | null;
+    /** Testbestellung (Testzahlung im Testmodus): kein Geld, keine Mail. */
+    test?: boolean;
   }> {
     if (checkout.status === ShopCheckoutStatus.PAID && checkout.orderId) {
       const order = await this.orderRepository.findOne({
@@ -569,6 +571,8 @@ export class EventsShopCheckoutController {
       return {
         status: 'paid' as const,
         orderNumber: order?.orderNumber ?? null,
+        // Testzahlung: Checkout ohne SumUp, Bestellung im Testmodus.
+        ...(!checkout.sumupCheckoutId && order?.isTest ? { test: true } : {}),
       };
     }
 

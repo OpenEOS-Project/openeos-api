@@ -372,4 +372,28 @@ describe('EventsShopCheckoutController – test payment', () => {
     });
     expect(mockedSave).not.toHaveBeenCalled();
   });
+  it('reports the settled test order on the status page', async () => {
+    const t = setup();
+    const { data } = await t.controller.createTestCheckout(EVENT_ID, body);
+    Object.assign(t.shopCheckoutRepository, {
+      findOne: jest.fn(() => Promise.resolve(t.checkouts[0])),
+    });
+    Object.assign(t.orderRepository, {
+      findOne: jest.fn(() =>
+        Promise.resolve({
+          id: 'order-1',
+          orderNumber: 'S-20261203-0001',
+          isTest: true,
+        }),
+      ),
+    });
+
+    const verified = await t.controller.verifyCheckout(data.checkoutId);
+
+    expect(verified.data).toEqual({
+      status: 'paid',
+      orderNumber: 'S-20261203-0001',
+      test: true,
+    });
+  });
 });
