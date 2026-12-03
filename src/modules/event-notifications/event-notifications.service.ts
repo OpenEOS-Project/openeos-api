@@ -285,6 +285,11 @@ export class EventNotificationsService {
     timeZone: string,
     now: Date,
   ): Promise<((to: string) => EventMail) | null> {
+    // Dauerbetrieb ohne Ende: nichts zu erinnern, kein Rueckblick (die
+    // Abfrage laesst ihn ohnehin aus).
+    const realSalesUntil = window.realSalesUntil;
+    const businessDaysUntil = window.businessDaysUntil;
+    if (!realSalesUntil || !businessDaysUntil) return null;
     const appUrl = this.emailService.appUrl;
     const base = {
       appUrl,
@@ -323,7 +328,7 @@ export class EventNotificationsService {
             ...base,
             to,
             realSalesFrom: window.realSalesFrom,
-            realSalesUntil: window.realSalesUntil,
+            realSalesUntil,
             datePhases,
             emergencyPhone,
             tse,
@@ -337,11 +342,7 @@ export class EventNotificationsService {
           afterEventMail({
             ...base,
             to,
-            lastDay: shiftCalendarDaysInZone(
-              window.businessDaysUntil,
-              -1,
-              timeZone,
-            ),
+            lastDay: shiftCalendarDaysInZone(businessDaysUntil, -1, timeZone),
             ordersOnly: getOperatingMode(organization) === 'orders_only',
             currency: organization.settings?.currency || 'EUR',
             stats,
@@ -437,6 +438,9 @@ export class EventNotificationsService {
           AND e.start_date IS NOT NULL
           -- Demo-Veranstaltungen bekommen keine Erinnerungs- oder Abschlussmails.
           AND NOT e.is_demo
+          -- Dauerbetrieb (eigene Installation): kein „morgen geht es los“,
+          -- kein Rueckblick — auch nicht nach dem Beenden.
+          AND NOT e.is_permanent
           AND e.start_date <= $2
           AND COALESCE(e.end_date, e.start_date) >= $1
         ORDER BY e.start_date`,

@@ -61,7 +61,7 @@ export class ReportsController {
   ) {
     const report = await this.reportsService.getSalesReport(
       organizationId,
-      queryDto,
+      await this.reportsService.withBusinessDays(organizationId, queryDto),
       user,
     );
     return { data: report };
@@ -83,7 +83,7 @@ export class ReportsController {
   ) {
     const report = await this.reportsService.getVatReport(
       organizationId,
-      queryDto,
+      await this.reportsService.withBusinessDays(organizationId, queryDto),
       user,
     );
     return { data: report };
@@ -126,7 +126,7 @@ export class ReportsController {
   ) {
     const report = await this.reportsService.getProductsReport(
       organizationId,
-      queryDto,
+      await this.reportsService.withBusinessDays(organizationId, queryDto),
       user,
     );
     return { data: report };
@@ -148,7 +148,7 @@ export class ReportsController {
   ) {
     const report = await this.reportsService.getPaymentsReport(
       organizationId,
-      queryDto,
+      await this.reportsService.withBusinessDays(organizationId, queryDto),
       user,
     );
     return { data: report };
@@ -170,7 +170,7 @@ export class ReportsController {
   ) {
     const report = await this.reportsService.getHourlyReport(
       organizationId,
-      queryDto,
+      await this.reportsService.withBusinessDays(organizationId, queryDto),
       user,
     );
     return { data: report };
@@ -192,7 +192,7 @@ export class ReportsController {
   ) {
     const report = await this.reportsService.getChannelsReport(
       organizationId,
-      queryDto,
+      await this.reportsService.withBusinessDays(organizationId, queryDto),
       user,
     );
     return { data: report };
@@ -214,7 +214,7 @@ export class ReportsController {
   ) {
     const report = await this.reportsService.getCategoriesReport(
       organizationId,
-      queryDto,
+      await this.reportsService.withBusinessDays(organizationId, queryDto),
       user,
     );
     return { data: report };
@@ -236,7 +236,7 @@ export class ReportsController {
   ) {
     const summary = await this.reportsService.getNetSalesSummary(
       organizationId,
-      queryDto,
+      await this.reportsService.withBusinessDays(organizationId, queryDto),
       user,
     );
     return { data: summary };
@@ -258,7 +258,7 @@ export class ReportsController {
   ) {
     const report = await this.reportsService.getDevicesReport(
       organizationId,
-      queryDto,
+      await this.reportsService.withBusinessDays(organizationId, queryDto),
       user,
     );
     return { data: report };
@@ -283,7 +283,7 @@ export class ReportsController {
   ) {
     const report = await this.reportsService.getWaitersReport(
       organizationId,
-      queryDto,
+      await this.reportsService.withBusinessDays(organizationId, queryDto),
       user,
     );
     const ordersOnly =
@@ -328,7 +328,7 @@ export class ReportsController {
   ) {
     const report = await this.reportsService.getStockMovementsReport(
       organizationId,
-      queryDto,
+      await this.reportsService.withBusinessDays(organizationId, queryDto),
       user,
     );
     return { data: report };
@@ -378,7 +378,7 @@ export class ReportsController {
     const result = await this.reportsService.exportReport(
       organizationId,
       reportType || 'sales',
-      exportDto,
+      await this.reportsService.withBusinessDays(organizationId, exportDto),
       exportDto.format || ReportExportFormat.JSON,
       user,
     );

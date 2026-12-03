@@ -135,6 +135,45 @@ export class EventsService {
     });
   }
 
+  /**
+   * Dauerbetrieb nur auf einer eigenen Installation (gehostet wird je
+   * Veranstaltungstag abgerechnet). Beenden geht immer, einschalten und
+   * wieder oeffnen nicht.
+   */
+  private assertPermanentAllowed(event?: Pick<Event, 'isDemo'>): void {
+    if (!this.deployment.permanentEvents) {
+      throw new ForbiddenException({
+        code: ErrorCodes.FORBIDDEN,
+        reason: ErrorReasons.PERMANENT_EVENT_SELF_HOSTED_ONLY,
+        message: 'Dauerbetrieb gibt es nur auf einer eigenen Installation.',
+      });
+    }
+    if (event?.isDemo) {
+      throw new BadRequestException({
+        code: ErrorCodes.VALIDATION_ERROR,
+        reason: ErrorReasons.PERMANENT_EVENT_DEMO_NOT_ALLOWED,
+        message: 'Die Demo-Veranstaltung läuft nicht im Dauerbetrieb.',
+      });
+    }
+  }
+
+  private permanentEndDateError(): BadRequestException {
+    return new BadRequestException({
+      code: ErrorCodes.VALIDATION_ERROR,
+      reason: ErrorReasons.PERMANENT_EVENT_END_DATE_NOT_ALLOWED,
+      message:
+        'Im Dauerbetrieb gibt es kein Enddatum – beende den Dauerbetrieb später über das Ende.',
+    });
+  }
+
+  private endDateRequiredError(): BadRequestException {
+    return new BadRequestException({
+      code: ErrorCodes.VALIDATION_ERROR,
+      reason: ErrorReasons.EVENT_END_DATE_REQUIRED,
+      message: 'Ohne Dauerbetrieb braucht die Veranstaltung ein Ende.',
+    });
+  }
+
   private assertChronological(
     startDate: Date | null,
     endDate: Date | null,
@@ -215,10 +254,20 @@ export class EventsService {
   ): Promise<Event & { copySummary?: CatalogCopyResult }> {
     await this.checkPermission(organizationId, user.id, 'events');
 
+    const isPermanent = createDto.isPermanent === true;
+    if (isPermanent) {
+      this.assertPermanentAllowed();
+      if (createDto.endDate) throw this.permanentEndDateError();
+    }
     const startDate = new Date(createDto.startDate);
     // Ohne eigenes Ende endet die Veranstaltung mit ihrem Beginn — daraus wird
     // ein eintaegiger Zeitraum, der Shop hat dann rund um die Uhr offen.
-    const endDate = createDto.endDate ? new Date(createDto.endDate) : startDate;
+    // Dauerbetrieb: offen, ohne Ende.
+    const endDate = isPermanent
+      ? null
+      : createDto.endDate
+        ? new Date(createDto.endDate)
+        : startDate;
     this.assertChronological(startDate, endDate);
     const settings = await this.withTablesSettings(
       organizationId,
@@ -234,6 +283,7 @@ export class EventsService {
       description: createDto.description,
       startDate,
       endDate,
+      isPermanent,
       status: EventStatus.INACTIVE,
       settings,
     });
@@ -324,8 +374,17 @@ export class EventsService {
 
     const source = await this.findSourceEvent(organizationId, sourceEventId);
 
+    const isPermanent = dto.isPermanent === true;
+    if (isPermanent) {
+      this.assertPermanentAllowed();
+      if (dto.endDate) throw this.permanentEndDateError();
+    }
     const startDate = new Date(dto.startDate);
-    const endDate = dto.endDate ? new Date(dto.endDate) : startDate;
+    const endDate = isPermanent
+      ? null
+      : dto.endDate
+        ? new Date(dto.endDate)
+        : startDate;
     this.assertChronological(startDate, endDate);
 
     const organization = await this.organizationRepository.findOne({
@@ -369,6 +428,7 @@ export class EventsService {
                 : source.description,
             startDate,
             endDate,
+            isPermanent,
             status: EventStatus.INACTIVE,
             settings,
             // Festort (Betriebsstaette) wandert mit, wie die Einstellungen.
@@ -603,17 +663,44 @@ export class EventsService {
     const now = new Date();
     const before = this.eventPhase.resolveWith(event, organization, now);
 
+    // Dauerbetrieb: einschalten leert das Ende, ein Ende beendet ihn,
+    // `endDate: null` oeffnet ihn wieder. Ausschalten verlangt ein Ende.
+    const nextPermanent = updateDto.isPermanent ?? event.isPermanent === true;
+    const permanentChanged = nextPermanent !== (event.isPermanent === true);
+    const reopening =
+      updateDto.endDate === null && nextPermanent && !!event.endDate;
+    if ((permanentChanged && nextPermanent) || reopening) {
+      this.assertPermanentAllowed(event);
+    }
+    if (updateDto.endDate === null && !nextPermanent) {
+      throw this.endDateRequiredError();
+    }
+    if (
+      permanentChanged &&
+      nextPermanent &&
+      typeof updateDto.endDate === 'string'
+    ) {
+      throw this.permanentEndDateError();
+    }
+
     const datesChanged =
-      updateDto.startDate !== undefined || updateDto.endDate !== undefined;
+      updateDto.startDate !== undefined ||
+      updateDto.endDate !== undefined ||
+      permanentChanged;
     if (datesChanged) {
       const nextStart = updateDto.startDate
         ? new Date(updateDto.startDate)
         : event.startDate;
-      const nextEnd = updateDto.endDate
-        ? new Date(updateDto.endDate)
-        : updateDto.startDate
-          ? new Date(updateDto.startDate)
-          : event.endDate;
+      let nextEnd: Date | null;
+      if (permanentChanged && nextPermanent) nextEnd = null;
+      else if (updateDto.endDate === null) nextEnd = null;
+      else if (updateDto.endDate) nextEnd = new Date(updateDto.endDate);
+      else if (updateDto.startDate && !nextPermanent)
+        nextEnd = new Date(updateDto.startDate);
+      else nextEnd = event.endDate;
+      if (permanentChanged && !nextPermanent && !nextEnd) {
+        throw this.endDateRequiredError();
+      }
       this.assertChronological(nextStart, nextEnd);
       if (before.datesLocked && !options.override) {
         this.assertLockedDateChange(
@@ -628,6 +715,7 @@ export class EventsService {
       await this.assertPaidDurationNotExtended(event, nextStart, nextEnd);
       event.startDate = nextStart;
       event.endDate = nextEnd;
+      event.isPermanent = nextPermanent;
     }
 
     if (updateDto.name) event.name = updateDto.name;

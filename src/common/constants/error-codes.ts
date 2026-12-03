@@ -439,6 +439,14 @@ export const ErrorReasons = {
   EVENT_DATES_OVERRIDE_REASON_REQUIRED: 'EVENT_DATES_OVERRIDE_REASON_REQUIRED',
   // settings.sales.earlyStartHours ausserhalb 0..EVENT_EARLY_START_MAX_HOURS
   EVENT_EARLY_START_INVALID: 'EVENT_EARLY_START_INVALID',
+  // Dauerbetrieb gibt es nur auf einer eigenen Installation
+  PERMANENT_EVENT_SELF_HOSTED_ONLY: 'PERMANENT_EVENT_SELF_HOSTED_ONLY',
+  // Dauerbetrieb anlegen bzw. wieder oeffnen: ohne Enddatum
+  PERMANENT_EVENT_END_DATE_NOT_ALLOWED: 'PERMANENT_EVENT_END_DATE_NOT_ALLOWED',
+  // Zeitraum ohne Ende: nur im Dauerbetrieb
+  EVENT_END_DATE_REQUIRED: 'EVENT_END_DATE_REQUIRED',
+  // Demo-Veranstaltungen laufen nie im Dauerbetrieb
+  PERMANENT_EVENT_DEMO_NOT_ALLOWED: 'PERMANENT_EVENT_DEMO_NOT_ALLOWED',
   // Shop: Veranstaltung geplant, Vorverkauf aus
   SHOP_PRESALE_DISABLED: 'SHOP_PRESALE_DISABLED',
   // Testbestellungen im Zustand „Geplant“ ausgeschoepft (Code TEST_LIMIT_REACHED)

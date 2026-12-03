@@ -1,4 +1,11 @@
-import { IsOptional, IsDateString, IsUUID, IsEnum } from 'class-validator';
+import {
+  IsOptional,
+  IsDateString,
+  IsUUID,
+  IsEnum,
+  IsBoolean,
+} from 'class-validator';
+import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export enum ReportExportFormat {
@@ -49,6 +56,22 @@ export class QueryReportsDto {
   @IsOptional()
   @IsEnum(ReportGroupBy)
   groupBy?: ReportGroupBy;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Reine Daten (`YYYY-MM-DD`) in `startDate`/`endDate` als Geschäftstage lesen: von `BUSINESS_DAY_START_HOUR` (Standard 6 Uhr) am ersten bis zum Tageswechsel nach dem letzten Tag, in der Zeitzone der Organisation. Für Dauerbetrieb (Heute, Gestern, Woche, Monat). Werte mit Uhrzeit bleiben unverändert. Standard: Kalendertage.',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    value === true || value === 'true' || value === '1'
+      ? true
+      : value === false || value === 'false' || value === '0'
+        ? false
+        : value,
+  )
+  @IsBoolean()
+  businessDays?: boolean;
 }
 
 export class ExportReportsDto extends QueryReportsDto {

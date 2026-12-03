@@ -15,6 +15,8 @@
  * - `not_booked`: nur mit Abrechnung, Testmodus, nie freigeschaltet und nie
  *   storniert, schon vor dem Faelligkeitstag angelegt (eine heute angelegte
  *   Veranstaltung wird nicht sofort angemahnt).
+ * - Dauerbetrieb (`isPermanent`, eigene Installation): gar keine — weder
+ *   „morgen geht es los“ noch ein Rueckblick, auch nicht nach dem Beenden.
  */
 import type { SalesWindow } from '../../common/utils/event-phase.util';
 import {
@@ -35,6 +37,8 @@ export interface PlanEvent {
   createdAt: Date;
   /** Gab es schon einmal einen Storno der Freischaltung? */
   hadCancellation: boolean;
+  /** Dauerbetrieb: bekommt keine Erinnerungs- und Abschlussmails. */
+  isPermanent?: boolean;
 }
 
 export interface PlanContext {
@@ -59,6 +63,7 @@ export function isEligible(
   event: PlanEvent,
   billingEnabled: boolean,
 ): boolean {
+  if (event.isPermanent) return false;
   const unlocked = EVENT_UNLOCKED_BILLING_STATUSES.includes(
     (event.billingStatus ?? 'none') as EventBillingStatus,
   );
@@ -107,6 +112,8 @@ export function planReminder(
     return { schedule: null, skip: 'disabled' };
   }
   const schedule = scheduleFor(kind, window, ctx.timeZone);
+  // Ohne Ende des Verkaufsfensters gibt es keinen Rueckblick.
+  if (!schedule) return { schedule: null, skip: 'not_eligible' };
   if (!isDue(schedule, ctx.now, ctx.timeZone)) {
     return { schedule: null, skip: 'not_due' };
   }

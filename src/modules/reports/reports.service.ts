@@ -54,10 +54,12 @@ import {
   type OperatingMode,
 } from '../../common/utils/operating-mode.util';
 import {
+  businessDayBounds,
   endOfDay,
   localDateKey,
   startOfDay,
 } from '../../common/utils/date-range.util';
+import { normalizeBusinessDayStartHour } from '../../common/utils/event-schedule.util';
 import type { PfandReturnLine } from '../../database/entities/pfand-return.entity';
 import {
   buildVatReport,
@@ -341,6 +343,31 @@ export class ReportsService {
    * OpenEOS nicht und zeigt keine Preise: Export und Agenten-Werkzeug
    * liefern dann nur Mengen (`countsOnly`), die Oberflaeche ebenso.
    */
+  /**
+   * `businessDays=true`: reine Daten als Geschaeftstage (Tageswechsel
+   * `BUSINESS_DAY_START_HOUR`, Zeitzone der Organisation) — fuer den
+   * Dauerbetrieb, in dem „heute“ von 6 bis 6 Uhr reicht. Sonst unveraendert.
+   */
+  async withBusinessDays<
+    T extends { startDate?: string; endDate?: string; businessDays?: boolean },
+  >(organizationId: string, query: T): Promise<T> {
+    if (query.businessDays !== true) return query;
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+      select: { id: true, settings: true },
+    });
+    const timeZone =
+      (organization?.settings as { timezone?: string } | null)?.timezone ||
+      'Europe/Berlin';
+    return businessDayBounds(
+      query,
+      timeZone,
+      normalizeBusinessDayStartHour(
+        this.configService.get<number>('billing.businessDayStartHour'),
+      ),
+    );
+  }
+
   async getOperatingMode(organizationId: string): Promise<OperatingMode> {
     const organization = await this.organizationRepository.findOne({
       where: { id: organizationId },
