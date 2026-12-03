@@ -123,6 +123,7 @@ export class SupportService {
             to: notifyEmail,
             organizationName: organization.name,
             senderName: user.fullName,
+            senderEmail: user.email,
             preview: body.length > 200 ? `${body.slice(0, 200)}…` : body,
             priority: await this.isPrioritySupport(organization),
           });

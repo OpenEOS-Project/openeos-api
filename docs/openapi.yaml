@@ -10844,9 +10844,128 @@ paths:
           description: ""
       security: *a97
       tags: *a98
-  /api/admin/support/threads:
+  /api/organizations/{organizationId}/support/tickets:
     get:
-      operationId: supportAdmin_getThreads
+      description: "Organisations-Admins sehen alle Anfragen der Organisation, Mitglieder nur ihre eigenen. Offene zuerst. `ticketing: false`: kein Ticketsystem auf dieser Installation (dann gilt der Support-Chat)."
+      operationId: support_listTickets
+      parameters:
+        - name: organizationId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+      security: *a97
+      summary: Support requests of the organization (tickets)
+      tags: *a98
+    post:
+      description: "Legt ein Ticket an. Ist das Ticketsystem nicht erreichbar, wird die Anfrage zwischengespeichert und später zugestellt (`delivery: pending`)."
+      operationId: support_createTicket
+      parameters:
+        - name: organizationId
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: user-agent
+          required: true
+          in: header
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSupportTicketDto"
+      responses:
+        "201":
+          description: ""
+      security: *a97
+      summary: New support request
+      tags: *a98
+  /api/organizations/{organizationId}/support/tickets/{ticketId}:
+    get:
+      description: Verlauf ohne interne Notizen; HTML ist serverseitig bereinigt. Bilder im Text tragen `data-attachment-id` und werden über den Anhang-Endpunkt geladen.
+      operationId: support_getTicket
+      parameters:
+        - name: organizationId
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: ticketId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+      security: *a97
+      summary: Support request with its public history
+      tags: *a98
+  /api/organizations/{organizationId}/support/tickets/{ticketId}/replies:
+    post:
+      operationId: support_replyToTicket
+      parameters:
+        - name: organizationId
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: ticketId
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplySupportTicketDto"
+      responses:
+        "201":
+          description: ""
+      security: *a97
+      summary: Reply to a support request (reopens it)
+      tags: *a98
+  /api/organizations/{organizationId}/support/tickets/{ticketId}/attachments/{articleId}/{attachmentId}:
+    get:
+      operationId: support_getAttachment
+      parameters:
+        - name: organizationId
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: ticketId
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: articleId
+          required: true
+          in: path
+          schema:
+            type: number
+        - name: attachmentId
+          required: true
+          in: path
+          schema:
+            type: number
+      responses:
+        "200":
+          description: ""
+      security: *a97
+      summary: Attachment of a public message (proxied from the ticket system)
+      tags: *a98
+  /api/admin/support/tickets:
+    get:
+      operationId: supportAdmin_getTickets
       parameters: []
       responses:
         "200":
@@ -10855,6 +10974,15 @@ paths:
         - JWT-auth: []
       tags: &a100
         - Admin Support
+  /api/admin/support/threads:
+    get:
+      operationId: supportAdmin_getThreads
+      parameters: []
+      responses:
+        "200":
+          description: ""
+      security: *a99
+      tags: *a100
   /api/admin/support/{organizationId}/messages:
     get:
       operationId: supportAdmin_getMessages
@@ -17436,6 +17564,39 @@ components:
           description: Nachrichtentext
       required:
         - body
+    CreateSupportTicketDto:
+      type: object
+      properties:
+        subject:
+          type: string
+          example: Drucker druckt keine Bons
+          description: Betreff (optional; sonst der Anfang der Nachricht)
+          maxLength: 120
+        body:
+          type: string
+          example: Seit heute Morgen kommen an der Theke keine Bons mehr an.
+          minLength: 1
+          maxLength: 5000
+        pageUrl:
+          type: string
+          description: Seite, von der aus die Anfrage kam (Kontext für den Support)
+          maxLength: 500
+        appVersion:
+          type: string
+          description: Version der Web-App
+          maxLength: 50
+      required:
+        - body
+    ReplySupportTicketDto:
+      type: object
+      properties:
+        body:
+          type: string
+          example: Danke, jetzt klappt es wieder.
+          minLength: 1
+          maxLength: 5000
+      required:
+        - body
     CreateContactRequestDto:
       type: object
       properties:
@@ -17465,6 +17626,14 @@ components:
           example: Wir würden gerne eine Demo vereinbaren.
           minLength: 10
           maxLength: 3000
+        pageUrl:
+          type: string
+          description: Seite, auf der das Formular abgeschickt wurde
+          maxLength: 500
+        locale:
+          type: string
+          example: de
+          maxLength: 10
         website:
           type: string
           description: Honeypot-Feld — muss leer bleiben

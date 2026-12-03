@@ -10,6 +10,22 @@ import {
   TARGET_LIMITS,
   TargetLimitService,
 } from '../../common/rate-limit/target-limit.service';
+import { SupportDeliveryService } from '../support/support-delivery.service';
+import {
+  buildArticleBody,
+  buildTicketTitle,
+  REFERENCE_LABEL,
+} from '../support/support-ticket-content';
+
+export const CONTACT_TYPE_LABELS: Record<
+  CreateContactRequestDto['type'],
+  string
+> = {
+  demo: 'Demo-Anfrage',
+  contact: 'Kontaktanfrage',
+  feedback: 'Rückmeldung',
+  feature: 'Funktionswunsch',
+};
 
 // Anfragen mit weniger Zeit zwischen Formular-Laden und Absenden gelten als
 // automatisiert (Bots füllen Formulare i.d.R. sofort aus).
@@ -31,6 +47,7 @@ export class ContactService {
     private readonly emailService: EmailService,
     private readonly platformSettingsService: PlatformSettingsService,
     @Optional() private readonly targetLimits?: TargetLimitService,
+    @Optional() private readonly supportDelivery?: SupportDeliveryService,
   ) {}
 
   async submit(dto: CreateContactRequestDto): Promise<{ message: string }> {
@@ -83,6 +100,31 @@ export class ContactService {
       return successResponse;
     }
 
+    /* Mit Ticketsystem wird die Zuschrift ein Ticket (Zammad benachrichtigt
+       das Team selbst) — keine zusaetzliche Admin-Mail. Ist Zammad nicht
+       erreichbar, puffert der Postausgang und schickt notfalls eine Mail. */
+    if (this.supportDelivery?.enabled) {
+      try {
+        await this.createTicket(dto, gespeichert, {
+          name,
+          email,
+          organization,
+          message,
+        });
+        if (gespeichert) {
+          await this.contactRequestRepository.update(
+            { id: gespeichert.id },
+            { notifiedAt: new Date() },
+          );
+        }
+        return successResponse;
+      } catch (error) {
+        this.logger.error(
+          `Kontaktanfrage konnte nicht als Ticket abgelegt werden, Mail statt dessen: ${(error as Error).message}`,
+        );
+      }
+    }
+
     try {
       const notifyEmail =
         await this.platformSettingsService.resolveNotificationTarget(
@@ -115,6 +157,55 @@ export class ContactService {
     }
 
     return successResponse;
+  }
+
+  private async createTicket(
+    dto: CreateContactRequestDto,
+    gespeichert: ContactRequest | null,
+    fields: {
+      name: string;
+      email: string;
+      organization?: string;
+      message: string;
+    },
+  ): Promise<void> {
+    const delivery = this.supportDelivery!;
+    const typeLabel = CONTACT_TYPE_LABELS[dto.type];
+    const title = buildTicketTitle(
+      [typeLabel, fields.organization ?? fields.name],
+      fields.message,
+    );
+    await delivery.createTicket({
+      organizationId: null,
+      userId: null,
+      contactRequestId: gespeichert?.id ?? null,
+      source: 'website',
+      title,
+      customerEmail: fields.email,
+      buildPayload: (ticketId) => ({
+        title,
+        group: delivery.group,
+        customer_id: `guess:${fields.email}`,
+        tags: delivery.formTag,
+        article: {
+          subject: title,
+          body: buildArticleBody(fields.message, [
+            ['Quelle', `Website-Formular (${typeLabel})`],
+            ['Name', fields.name],
+            ['E-Mail', fields.email],
+            ['Verein', fields.organization],
+            ['Seite', dto.pageUrl],
+            ['Sprache', dto.locale],
+            ['Hinweis', 'nicht angemeldet, Absender nicht verifiziert'],
+            [REFERENCE_LABEL, ticketId],
+          ]),
+          content_type: 'text/plain',
+          type: 'web',
+          sender: 'Customer',
+          internal: false,
+        },
+      }),
+    });
   }
 
   private async notificationAllowed(email: string): Promise<boolean> {

@@ -1436,10 +1436,38 @@ export class EmailService {
     return this.sendEmail({ to: options.to, subject, html });
   }
 
+  /**
+   * Fallback when Zammad stays unreachable: the request goes to the support
+   * address as a plain mail with Reply-To set to the customer, so the team
+   * can answer it like any other mail. Contains the full text including
+   * the context block — nothing must be lost.
+   */
+  async sendSupportFallbackMail(options: {
+    to: string;
+    replyTo: string;
+    subject: string;
+    text: string;
+  }): Promise<boolean> {
+    const html = this.getBaseTemplate(`
+      <h1>${escapeHtml(options.subject)}</h1>
+      <p style="color: #666; font-size: 14px;">Das Ticketsystem war nicht erreichbar. Antworte direkt auf diese Mail – sie geht an ${escapeHtml(options.replyTo)}.</p>
+      <p style="background: #f5f5f5; border-radius: 6px; padding: 12px 16px; color: #333;">${escapeHtmlMitUmbruechen(options.text)}</p>
+    `);
+    return this.sendEmail({
+      to: options.to,
+      replyTo: options.replyTo,
+      subject: options.subject,
+      html,
+      text: options.text,
+    });
+  }
+
   async sendAdminSupportMessageNotification(options: {
     to: string;
     organizationName: string;
     senderName: string;
+    /** Reply-To: answering the mail reaches the member directly. */
+    senderEmail?: string;
     preview: string;
     priority: boolean;
   }): Promise<boolean> {
@@ -1454,7 +1482,12 @@ export class EmailService {
       <p style="color: #666; font-size: 14px;">Antworten kannst du im Super-Admin-Bereich unter Support.</p>
     `);
 
-    return this.sendEmail({ to: options.to, subject, html });
+    return this.sendEmail({
+      to: options.to,
+      subject,
+      html,
+      replyTo: options.senderEmail,
+    });
   }
 
   // ============ Inhaltsmeldungen (Art. 16/17 DSA) ============
@@ -1630,7 +1663,13 @@ export class EmailService {
       <p style="background: #f5f5f5; border-radius: 6px; padding: 12px 16px; color: #333; white-space: pre-wrap;">${escapeHtml(options.message)}</p>
     `);
 
-    return this.sendEmail({ to: options.to, subject, html });
+    // Reply-To: answering the mail reaches the sender directly.
+    return this.sendEmail({
+      to: options.to,
+      subject,
+      html,
+      replyTo: options.email,
+    });
   }
 
   // ============ Organization Invitation Email Templates ============

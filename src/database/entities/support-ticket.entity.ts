@@ -1,0 +1,104 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+} from 'typeorm';
+import { Organization } from './organization.entity';
+import { User } from './user.entity';
+import { ContactRequest } from './contact-request.entity';
+
+/** Where the request came from: the in-app support area or a public form. */
+export type SupportTicketSource = 'app' | 'website';
+
+/**
+ * Delivery to the ticket system:
+ * - `pending`: buffered in the outbox, not yet in Zammad
+ * - `delivered`: the ticket exists in Zammad (`zammadTicketId` is set)
+ * - `mailed`: Zammad stayed unreachable, the request went out by mail
+ * - `failed`: neither worked (logged, visible in the monitoring)
+ */
+export type SupportTicketDeliveryStatus =
+  | 'pending'
+  | 'delivered'
+  | 'mailed'
+  | 'failed';
+
+/**
+ * A support request that lives as a ticket in Zammad.
+ *
+ * This row is the only authority on which organization (and which user)
+ * a Zammad ticket belongs to. The API token can read every ticket of the
+ * Zammad group, so every read goes through this mapping first.
+ */
+@Entity('support_tickets')
+@Index(['organizationId', 'lastActivityAt'])
+export class SupportTicket {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  /** `null` for public forms (website) — never visible in the app. */
+  @Column({ name: 'organization_id', type: 'uuid', nullable: true })
+  organizationId: string | null;
+
+  @Column({ name: 'user_id', type: 'uuid', nullable: true })
+  userId: string | null;
+
+  @Column({ name: 'contact_request_id', type: 'uuid', nullable: true })
+  contactRequestId: string | null;
+
+  @Column({ type: 'varchar', length: 20 })
+  source: SupportTicketSource;
+
+  @Column({ type: 'varchar', length: 255 })
+  title: string;
+
+  @Column({ name: 'customer_email', type: 'varchar', length: 255 })
+  customerEmail: string;
+
+  @Column({ name: 'zammad_ticket_id', type: 'integer', nullable: true })
+  zammadTicketId: number | null;
+
+  @Column({
+    name: 'zammad_number',
+    type: 'varchar',
+    length: 40,
+    nullable: true,
+  })
+  zammadNumber: string | null;
+
+  @Column({ name: 'delivery_status', type: 'varchar', length: 20 })
+  deliveryStatus: SupportTicketDeliveryStatus;
+
+  /** Last known Zammad state name (`new`, `open`, `pending reminder`, …). */
+  @Column({ type: 'varchar', length: 40, nullable: true })
+  state: string | null;
+
+  @Column({ name: 'last_activity_at', type: 'timestamptz' })
+  lastActivityAt: Date;
+
+  @Column({ name: 'state_checked_at', type: 'timestamptz', nullable: true })
+  stateCheckedAt: Date | null;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt: Date;
+
+  @ManyToOne(() => Organization, { nullable: true, onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'organization_id' })
+  organization: Organization | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'user_id' })
+  user: User | null;
+
+  @ManyToOne(() => ContactRequest, { nullable: true, onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'contact_request_id' })
+  contactRequest: ContactRequest | null;
+}

@@ -9,6 +9,8 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { SupportService } from './support.service';
+import { SupportTicketsService } from './support-tickets.service';
+import { SupportDeliveryService } from './support-delivery.service';
 import { SendSupportMessageDto } from './dto';
 import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 
@@ -17,7 +19,32 @@ import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 @Controller('admin/support')
 @UseGuards(SuperAdminGuard)
 export class SupportAdminController {
-  constructor(private readonly supportService: SupportService) {}
+  constructor(
+    private readonly supportService: SupportService,
+    private readonly ticketsService: SupportTicketsService,
+    private readonly delivery: SupportDeliveryService,
+  ) {}
+
+  /**
+   * Support requests in the ticket system (mapping kept in OpenEOS).
+   * Answering happens in Zammad; `zammadUrl` links there if
+   * `ZAMMAD_AGENT_URL` is set.
+   */
+  @Get('tickets')
+  async getTickets() {
+    const [tickets, outbox] = await Promise.all([
+      this.ticketsService.adminList(),
+      this.delivery.outboxStats(),
+    ]);
+    return {
+      data: {
+        ticketing: this.ticketsService.enabled,
+        agentUrl: this.ticketsService.agentUrl,
+        outbox,
+        tickets,
+      },
+    };
+  }
 
   @Get('threads')
   async getThreads() {

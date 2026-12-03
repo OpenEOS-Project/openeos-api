@@ -2,14 +2,25 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Post,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import type { Response } from 'express';
 import { SupportService } from './support.service';
+import { SupportTicketsService } from './support-tickets.service';
 import { EmergencySupportService } from './emergency-support.service';
-import { SendSupportMessageDto } from './dto';
+import {
+  CreateSupportTicketDto,
+  ReplySupportTicketDto,
+  SendSupportMessageDto,
+} from './dto';
 import { CurrentUser } from '../../common/decorators';
 import { User } from '../../database/entities';
 
@@ -20,6 +31,7 @@ export class SupportController {
   constructor(
     private readonly supportService: SupportService,
     private readonly emergencySupport: EmergencySupportService,
+    private readonly ticketsService: SupportTicketsService,
   ) {}
 
   @Get()
@@ -31,7 +43,8 @@ export class SupportController {
       organizationId,
       user,
     );
-    return { data };
+    // With the ticket system the chat is read-only history.
+    return { data: { ...data, ticketing: this.ticketsService.enabled } };
   }
 
   @Get('emergency')
@@ -56,11 +69,130 @@ export class SupportController {
     @Body() dto: SendSupportMessageDto,
     @CurrentUser() user: User,
   ) {
+    if (this.ticketsService.enabled) {
+      // Older app versions still post to the chat: becomes a new request.
+      const ticket = await this.ticketsService.create(organizationId, user, {
+        body: dto.body,
+      });
+      return {
+        data: {
+          id: ticket.id,
+          direction: 'inbound' as const,
+          body: dto.body.trim(),
+          senderName: user.fullName,
+          createdAt: ticket.createdAt,
+        },
+      };
+    }
     const data = await this.supportService.postMemberMessage(
       organizationId,
       user,
       dto,
     );
     return { data };
+  }
+
+  // === Tickets (Zammad) ===
+
+  @Get('tickets')
+  @ApiOperation({
+    summary: 'Support requests of the organization (tickets)',
+    description:
+      'Organisations-Admins sehen alle Anfragen der Organisation, Mitglieder nur ihre eigenen. Offene zuerst. `ticketing: false`: kein Ticketsystem auf dieser Installation (dann gilt der Support-Chat).',
+  })
+  async listTickets(
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @CurrentUser() user: User,
+  ) {
+    return { data: await this.ticketsService.list(organizationId, user) };
+  }
+
+  @Post('tickets')
+  @Throttle({ default: { limit: 20, ttl: 3600000 } })
+  @ApiOperation({
+    summary: 'New support request',
+    description:
+      'Legt ein Ticket an. Ist das Ticketsystem nicht erreichbar, wird die Anfrage zwischengespeichert und später zugestellt (`delivery: pending`).',
+  })
+  async createTicket(
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @Body() dto: CreateSupportTicketDto,
+    @CurrentUser() user: User,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return {
+      data: await this.ticketsService.create(organizationId, user, dto, {
+        userAgent,
+      }),
+    };
+  }
+
+  @Get('tickets/:ticketId')
+  @ApiOperation({
+    summary: 'Support request with its public history',
+    description:
+      'Verlauf ohne interne Notizen; HTML ist serverseitig bereinigt. Bilder im Text tragen `data-attachment-id` und werden über den Anhang-Endpunkt geladen.',
+  })
+  async getTicket(
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @CurrentUser() user: User,
+  ) {
+    return {
+      data: await this.ticketsService.detail(organizationId, ticketId, user),
+    };
+  }
+
+  @Post('tickets/:ticketId/replies')
+  @Throttle({ default: { limit: 60, ttl: 3600000 } })
+  @ApiOperation({
+    summary: 'Reply to a support request (reopens it)',
+  })
+  async replyToTicket(
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @Body() dto: ReplySupportTicketDto,
+    @CurrentUser() user: User,
+  ) {
+    return {
+      data: await this.ticketsService.reply(
+        organizationId,
+        ticketId,
+        user,
+        dto.body,
+      ),
+    };
+  }
+
+  @Get('tickets/:ticketId/attachments/:articleId/:attachmentId')
+  @Throttle({ default: { limit: 120, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'Attachment of a public message (proxied from the ticket system)',
+  })
+  async getAttachment(
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @Param('ticketId', ParseUUIDPipe) ticketId: string,
+    @Param('articleId', ParseIntPipe) articleId: number,
+    @Param('attachmentId', ParseIntPipe) attachmentId: number,
+    @CurrentUser() user: User,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const file = await this.ticketsService.attachment(
+      organizationId,
+      ticketId,
+      articleId,
+      attachmentId,
+      user,
+    );
+    const safeName = file.filename.replace(/[^\w.\- ]+/g, '_').slice(0, 150);
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `${file.inline ? 'inline' : 'attachment'}; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    return new StreamableFile(file.data);
   }
 }
