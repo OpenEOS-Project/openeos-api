@@ -188,6 +188,59 @@ describe('TseMonthlyCycleService', () => {
     );
   });
 
+  it('audits a running permanent event only on its first postponement', async () => {
+    const kiosk: PaidEventSpan = {
+      ...ev('kiosk', berlinTime(2026, 10, 1), null),
+      isPermanent: true,
+    };
+    const f = setup({ events: [kiosk] });
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    warn.mockClear();
+
+    // November: erste Verschiebung — Audit und Warnung.
+    expect(await f.service.processUnit(f.unit, PLANNED)).toBe('postponed');
+    expect(f.units.audit).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(f.unit.metadata.permanentPostponementsAnnounced).toEqual(['kiosk']);
+
+    // Dezember und Januar: still verschoben, kein weiteres Audit.
+    for (const planned of [
+      berlinTime(2026, 12, 31, 20),
+      berlinTime(2027, 1, 31, 20),
+    ]) {
+      f.unit.plannedDeactivationAt = planned;
+      expect(await f.service.processUnit(f.unit, planned)).toBe('postponed');
+    }
+    expect(f.units.audit).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(f.unit.metadata.postponements).toHaveLength(3);
+
+    // Laeuft zusaetzlich ein normales Fest ueber den Monatswechsel: wieder Audit.
+    f.setEvents([
+      kiosk,
+      ev('silvester', berlinTime(2027, 2, 28, 18), berlinTime(2027, 3, 1, 2)),
+    ]);
+    const february = berlinTime(2027, 2, 28, 20);
+    f.unit.plannedDeactivationAt = february;
+    expect(await f.service.processUnit(f.unit, february)).toBe('postponed');
+    expect(f.units.audit).toHaveBeenCalledTimes(2);
+  });
+
+  it('audits again for a new permanent event', async () => {
+    const f = setup({
+      events: [
+        { ...ev('kiosk-2', berlinTime(2026, 11, 2), null), isPermanent: true },
+      ],
+      unit: { metadata: { permanentPostponementsAnnounced: ['kiosk'] } },
+    });
+    expect(await f.service.processUnit(f.unit, PLANNED)).toBe('postponed');
+    expect(f.units.audit).toHaveBeenCalledTimes(1);
+    expect(f.unit.metadata.permanentPostponementsAnnounced).toEqual([
+      'kiosk',
+      'kiosk-2',
+    ]);
+  });
+
   it('does not postpone for an event in the middle of the month', async () => {
     const f = setup({
       events: [

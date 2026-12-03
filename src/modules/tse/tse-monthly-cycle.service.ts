@@ -629,19 +629,52 @@ export class TseMonthlyCycleService {
       ? (unit.metadata.postponements as TsePostponement[])
       : [];
     const postponements = [...previous, entry].slice(-24);
+    /* Dauerbetrieb ohne Ende verschiebt die Abmeldung jeden Monat — das ist
+       der Normalfall, keine Ausnahme. Protokolliert (Audit + Warnung) wird
+       nur die erste Verschiebung je Dauerbetrieb; gemerkt in
+       `metadata.permanentPostponementsAnnounced` (nicht in der auf 24
+       Eintraege gekappten Liste, sonst kaeme die Meldung nach zwei Jahren
+       wieder). */
+    const announced = announcedPermanentEvents(unit.metadata);
+    const fresh = blocking.filter(
+      (e) => !(isOpenPermanentSpan(e) && announced.includes(e.id)),
+    );
+    const nextAnnounced = [
+      ...new Set([
+        ...announced,
+        ...blocking.filter(isOpenPermanentSpan).map((e) => e.id),
+      ]),
+    ];
     await this.unitRepository.query(
       `UPDATE tse_units
           SET planned_deactivation_at = $2,
               deactivation_attempts = 0,
               deactivation_next_attempt_at = NULL,
               deactivation_alerted_at = NULL,
-              metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{postponements}', $3::jsonb, true),
+              metadata = jsonb_set(
+                jsonb_set(COALESCE(metadata, '{}'::jsonb), '{postponements}', $3::jsonb, true),
+                '{permanentPostponementsAnnounced}', $4::jsonb, true),
               updated_at = now()
         WHERE id = $1`,
-      [unit.id, to, JSON.stringify(postponements)],
+      [
+        unit.id,
+        to,
+        JSON.stringify(postponements),
+        JSON.stringify(nextAnnounced),
+      ],
     );
     unit.plannedDeactivationAt = to;
-    unit.metadata = { ...(unit.metadata ?? {}), postponements };
+    unit.metadata = {
+      ...(unit.metadata ?? {}),
+      postponements,
+      permanentPostponementsAnnounced: nextAnnounced,
+    };
+    if (fresh.length === 0) {
+      this.logger.debug(
+        `TSE ${unit.serialNumber ?? unit.id} of org ${unit.organizationId}: month-end deactivation postponed to ${entry.to} (permanent operation running, already announced)`,
+      );
+      return;
+    }
     const names = blocking.map((e) => `„${e.name}“`).join(', ');
     const costNote = `Die TSE bleibt im ${germanMonth(to)} aktiv – Swissbit berechnet dafür einen weiteren Monat.`;
     await this.units.audit(
@@ -1128,4 +1161,21 @@ function formatBerlin(at: Date | null): string {
   const p = localParts(new Date(at));
   const [y, m, d] = localDate(new Date(at)).split('-');
   return `${d}.${m}.${y} ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+}
+
+/** Dauerbetrieb ohne Ende (laeuft an jedem Monatsende). */
+function isOpenPermanentSpan(
+  event: Pick<PaidEventSpan, 'isPermanent' | 'endDate'>,
+): boolean {
+  return event.isPermanent === true && !event.endDate;
+}
+
+/** Dauerbetriebe, deren Verschiebung schon einmal protokolliert wurde. */
+function announcedPermanentEvents(
+  metadata: Record<string, unknown> | null | undefined,
+): string[] {
+  const value = metadata?.permanentPostponementsAnnounced;
+  return Array.isArray(value)
+    ? value.filter((id): id is string => typeof id === 'string')
+    : [];
 }
