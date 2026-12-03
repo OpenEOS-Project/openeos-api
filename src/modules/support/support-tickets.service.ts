@@ -507,14 +507,14 @@ export class SupportTicketsService {
     };
   }
 
-  /** `Max Muster <max@example.org>` → `Max Muster`; bare addresses stay hidden. */
+  /**
+   * `Max Muster <max@example.org>` → `Max Muster`; bare addresses stay
+   * hidden. Plain text for the app (rendered as text, never as HTML).
+   */
   private displayName(from: string | null | undefined): string | null {
     if (!from) return null;
-    const name = from
-      .replace(/<[^>]*>/g, '')
-      .replace(/["']/g, '')
-      .trim();
-    if (!name || name.includes('@')) return null;
+    const name = from.split('<')[0].split('"').join('').trim();
+    if (!name || name.includes('@') || name.includes('>')) return null;
     return name.slice(0, 100);
   }
 
