@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   Get,
   Param,
@@ -9,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { SupportService } from './support.service';
+import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import { SupportTicketsService } from './support-tickets.service';
 import { SupportDeliveryService } from './support-delivery.service';
 import { SendSupportMessageDto } from './dto';
@@ -65,6 +67,15 @@ export class SupportAdminController {
     @Param('organizationId', ParseUUIDPipe) organizationId: string,
     @Body() dto: SendSupportMessageDto,
   ) {
+    /* With Zammad, the chat is read-only history: answers (and the mails
+       about them) come from Zammad, OpenEOS sends no support mails. */
+    if (this.ticketsService.enabled) {
+      throw new ConflictException({
+        code: ErrorCodes.CONFLICT,
+        reason: ErrorReasons.SUPPORT_CHAT_READ_ONLY,
+        message: 'Der Support läuft über Zammad – bitte dort antworten.',
+      });
+    }
     const data = await this.supportService.postAdminMessage(
       organizationId,
       dto,

@@ -49,6 +49,7 @@ export class AddSupportTickets1844710000000 implements MigrationInterface {
         locked_until timestamptz NULL,
         uncertain boolean NOT NULL DEFAULT false,
         article_done boolean NOT NULL DEFAULT false,
+        zammad_article_id integer NULL,
         first_attempt_at timestamptz NULL,
         last_error text NULL,
         created_at timestamptz NOT NULL DEFAULT now()

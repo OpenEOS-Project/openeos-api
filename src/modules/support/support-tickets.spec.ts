@@ -186,7 +186,7 @@ const minutesLater = (minutes: number) =>
 
 describe('SupportTicketsService (Zammad)', () => {
   it('creates a ticket with meta context, group, customer and tag', async () => {
-    const { zammad, service, tickets } = setup();
+    const { zammad, service, tickets, email } = setup();
     const created = await service.create(
       ORG_A,
       users.memberA as never,
@@ -229,6 +229,8 @@ describe('SupportTicketsService (Zammad)', () => {
     expect(body).toContain('Browser: Mozilla/5.0 Test');
     expect(body).toContain(`Referenz: ${created.id}`);
 
+    // Confirmation and agent notifications come from Zammad, not OpenEOS.
+    expect(email.sendSupportFallbackMail).not.toHaveBeenCalled();
     expect(tickets.rows[0]).toMatchObject({
       organizationId: ORG_A,
       userId: users.memberA.id,
@@ -525,6 +527,37 @@ describe('SupportTicketsService (Zammad)', () => {
       expect(detail.messages.at(-1)?.html).toBe('<p>Danke, klappt!</p>');
     });
 
+    it('attributes app replies to the OpenEOS user who wrote them', async () => {
+      const { service, ticket } = await withConversation();
+      await service.reply(
+        ORG_A,
+        ticket.id,
+        users.adminA as never,
+        'Ich übernehme',
+      );
+
+      const asAdmin = await service.detail(
+        ORG_A,
+        ticket.id,
+        users.adminA as never,
+      );
+      const customer = asAdmin.messages.filter((m) => m.author === 'customer');
+      expect(customer.map((m) => [m.authorName, m.own])).toEqual([
+        ['Max Mitglied', false],
+        ['Ada Admin', true],
+      ]);
+      const asMember = await service.detail(
+        ORG_A,
+        ticket.id,
+        users.memberA as never,
+      );
+      expect(
+        asMember.messages
+          .filter((m) => m.author === 'customer')
+          .map((m) => m.own),
+      ).toEqual([true, false]);
+    });
+
     it('never exposes the API token', async () => {
       const { service, ticket } = await withConversation();
       const list = await service.list(ORG_A, users.adminA as never);
@@ -659,7 +692,10 @@ describe('SupportTicketsService (Zammad)', () => {
       zammad.outage = false;
       await delivery.runDue(minutesLater(3));
       await delivery.runDue(minutesLater(5));
-      expect(outbox.rows).toHaveLength(0);
+      expect(outbox.rows.map((r) => [r.kind, r.status])).toEqual([
+        ['reply', 'done'],
+      ]);
+      expect(outbox.rows[0].payload).toEqual({});
       expect(zammad.articles.get(1)!.map((a) => a.body.split('\n')[0])).toEqual(
         ['Erst', 'Dann'],
       );

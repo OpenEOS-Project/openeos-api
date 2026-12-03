@@ -321,26 +321,31 @@ export class SupportDeliveryService {
     const body = outboxReplyText(row.payload);
 
     if (!row.articleDone) {
-      let exists = false;
+      let articleId: number | null = null;
       if (row.uncertain) {
         const since =
           (row.firstAttemptAt ?? row.createdAt).getTime() - DEDUPE_SLACK_MS;
         const articles = await this.zammad.getArticles(zammadId);
-        exists = articles.some(
-          (a) =>
-            a.sender === 'Customer' &&
-            (a.body ?? '').trim() === body.trim() &&
-            new Date(a.created_at).getTime() >= since,
-        );
+        articleId =
+          articles.find(
+            (a) =>
+              a.sender === 'Customer' &&
+              (a.body ?? '').trim() === body.trim() &&
+              new Date(a.created_at).getTime() >= since,
+          )?.id ?? null;
       }
-      if (!exists) {
+      if (articleId === null) {
         if (!row.firstAttemptAt) await this.markFirstAttempt(row, now);
-        await this.zammad.addArticle({ ticketId: zammadId, body });
+        const article = await this.zammad.addArticle({
+          ticketId: zammadId,
+          body,
+        });
+        articleId = typeof article?.id === 'number' ? article.id : null;
       }
       row.articleDone = true;
       await this.outboxRepository.update(
         { id: row.id },
-        { articleDone: true, uncertain: false },
+        { articleDone: true, uncertain: false, zammadArticleId: articleId },
       );
     }
 
@@ -354,7 +359,12 @@ export class SupportDeliveryService {
         lastActivityAt: now,
       },
     );
-    await this.outboxRepository.delete({ id: row.id });
+    /* Kept as `done` without the text: it records who in the organization
+       wrote this article (Zammad only knows the ticket's customer). */
+    await this.outboxRepository.update(
+      { id: row.id },
+      { status: 'done', payload: {}, lockedUntil: null, lastError: null },
+    );
     this.cache.invalidateTicket(zammadId);
   }
 

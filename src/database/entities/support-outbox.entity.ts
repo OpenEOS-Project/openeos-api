@@ -16,7 +16,13 @@ export type SupportOutboxKind = 'create' | 'reply';
  * by mail instead; `failed`: that did not work either. Both rows are kept so
  * the app can still show the message.
  */
-export type SupportOutboxStatus = 'pending' | 'sending' | 'mailed' | 'failed';
+export type SupportOutboxStatus =
+  | 'pending'
+  | 'sending'
+  | 'mailed'
+  | 'failed'
+  /** reply delivered; kept (without text) for the author attribution */
+  | 'done';
 
 /**
  * Buffer for writes to Zammad. Every new ticket and every reply goes
@@ -65,6 +71,10 @@ export class SupportOutbox {
   /** reply: the article is in Zammad, only reopening is still due. */
   @Column({ name: 'article_done', type: 'boolean', default: false })
   articleDone: boolean;
+
+  /** reply: the Zammad article, once posted. */
+  @Column({ name: 'zammad_article_id', type: 'integer', nullable: true })
+  zammadArticleId: number | null;
 
   @Column({ name: 'first_attempt_at', type: 'timestamptz', nullable: true })
   firstAttemptAt: Date | null;

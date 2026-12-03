@@ -244,9 +244,34 @@ export class SupportTicketsService {
       await this.refreshStates([ticket]);
       try {
         const articles = await this.articles(ticket.zammadTicketId);
+        // Who wrote what: replies from the app are recorded in the outbox,
+        // the first customer article is the ticket's creator.
+        const authors = new Map<
+          number,
+          { userId: string | null; name: string | null }
+        >();
+        for (const row of pending) {
+          if (row.zammadArticleId) {
+            authors.set(row.zammadArticleId, {
+              userId: row.userId,
+              name: row.user?.fullName ?? null,
+            });
+          }
+        }
+        const first = articles.find(
+          (a) => a.sender === 'Customer' && a.internal === false,
+        );
+        if (first && !authors.has(first.id)) {
+          authors.set(first.id, {
+            userId: ticket.userId,
+            name: ticket.user?.fullName ?? null,
+          });
+        }
         for (const article of articles) {
           if (article.internal !== false) continue;
-          messages.push(this.toMessage(article));
+          messages.push(
+            this.toMessage(article, authors.get(article.id), user.id),
+          );
         }
       } catch (error) {
         historyUnavailable = true;
@@ -258,6 +283,7 @@ export class SupportTicketsService {
 
     // Not (yet) in Zammad: show what is buffered, marked as such.
     for (const row of pending) {
+      if (row.status === 'done') continue;
       const delivery: SupportDeliveryDto =
         row.status === 'mailed' ? 'mailed' : 'pending';
       const text =
@@ -272,6 +298,7 @@ export class SupportTicketsService {
         id: `outbox-${row.id}`,
         author: 'customer',
         authorName: row.user?.fullName ?? null,
+        own: row.userId === user.id,
         createdAt: row.createdAt,
         html: plainTextToHtml(text),
         channel: 'web',
@@ -482,7 +509,11 @@ export class SupportTicketsService {
     };
   }
 
-  private toMessage(article: ZammadArticle): SupportTicketMessageDto {
+  private toMessage(
+    article: ZammadArticle,
+    author: { userId: string | null; name: string | null } | undefined,
+    viewerId: string,
+  ): SupportTicketMessageDto {
     const html = renderArticleHtml(article);
     const inline = inlineAttachmentIds(html);
     const isCustomer = article.sender === 'Customer';
@@ -490,7 +521,14 @@ export class SupportTicketsService {
       id: String(article.id),
       author: isCustomer ? 'customer' : 'support',
       // Agents appear as "OpenEOS Support" in the app (no personal names).
-      authorName: isCustomer ? this.displayName(article.from) : null,
+      /* Customer articles written through the app: the OpenEOS user. By
+         mail: the sender name. Zammad's `from` of API articles would be
+         the API account, so it is not used for those. */
+      authorName: !isCustomer
+        ? null
+        : (author?.name ??
+          (article.type === 'email' ? this.displayName(article.from) : null)),
+      own: isCustomer && !!author && author.userId === viewerId,
       createdAt: new Date(article.created_at),
       html,
       channel: article.type,

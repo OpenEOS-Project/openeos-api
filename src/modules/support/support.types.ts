@@ -50,6 +50,8 @@ export interface SupportTicketMessageDto {
   id: string;
   author: 'customer' | 'support';
   authorName: string | null;
+  /** Written by the requesting user. */
+  own: boolean;
   createdAt: Date;
   /** Sanitized HTML (strict allowlist). Inline images: `img[data-attachment-id]`. */
   html: string;
