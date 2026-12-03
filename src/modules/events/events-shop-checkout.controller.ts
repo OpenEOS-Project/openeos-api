@@ -13,6 +13,7 @@ import {
   ParseUUIDPipe,
   Body,
   BadRequestException,
+  ForbiddenException,
   NotFoundException,
   HttpCode,
   HttpStatus,
@@ -72,6 +73,10 @@ import { assertLegalInfoComplete } from '../organizations/legal/legal-settings.u
 import { TseSigningService } from '../tse/tse-signing.service';
 import type { TseReceiptView } from '../tse/tse-view';
 import { withdrawalUrl } from './shop-withdrawal.service';
+import {
+  TEST_PAYMENT_PROVIDER,
+  isTestPaymentMethod,
+} from '../../common/utils/test-payment.util';
 
 interface CreateCheckoutBody {
   email: string;
@@ -208,15 +213,150 @@ export class EventsShopCheckoutController {
     @Param('eventId', ParseUUIDPipe) eventId: string,
     @Body() body: CreateCheckoutBody,
   ) {
+    const {
+      event,
+      checkout,
+      sumup: credentials,
+    } = await this.prepareCheckout(eventId, body, 'sumup');
+    const { apiKey, merchantCode } = credentials!;
+
+    await this.shopCheckoutRepository.save(checkout);
+
+    // Browser redirect after payment -> shop return page (polls verify).
+    const returnUrl = this.returnUrlFor(event.id, checkout.id);
+
+    // Server webhook -> settles the checkout (creates the order) even when
+    // the customer never makes it back to the shop after paying.
+    const apiBase = process.env.API_PUBLIC_URL || 'https://api.openeos.de';
+    const webhookUrl = `${apiBase}/api/public/shop/checkout/${checkout.id}/webhook`;
+
+    const sumup = await this.sumupApi.createOnlineCheckout(
+      apiKey,
+      merchantCode,
+      {
+        amount: Number(Number(checkout.totalAmount).toFixed(2)),
+        currency: checkout.currency,
+        description: `Shop · ${event.name}`,
+        checkoutReference: checkout.id,
+        returnUrl: webhookUrl,
+        redirectUrl: returnUrl,
+      },
+    );
+
+    checkout.sumupCheckoutId = sumup.id;
+    checkout.sumupCheckoutUrl = sumup.checkoutUrl;
+    await this.shopCheckoutRepository.save(checkout);
+
+    return {
+      data: {
+        checkoutId: checkout.id,
+        sumupCheckoutUrl: sumup.checkoutUrl,
+        returnUrl,
+      },
+    };
+  }
+
+  /**
+   * Testzahlung im Shop: Steht die Veranstaltung im Testmodus (auch jede
+   * Demo-Veranstaltung), bestellen Gaeste ohne SumUp. Die Bestellung ist
+   * eine Testbestellung wie an der Kasse (`orders.is_test`, Zahlart
+   * `test_card`, Anbieter TEST): sie zaehlt gegen das Testbestellungs-
+   * Kontingent, geht an Kueche und Stationen, wird nie ueber die TSE
+   * signiert und beim Aktivieren mit den anderen Testbestellungen
+   * geloescht. Eine Bestaetigungsmail geht nicht raus (oeffentlicher
+   * Aufruf ohne Zahlung — sonst liesse sich darueber Post verschicken).
+   *
+   * Nur im Testmodus: fuer eine aktive Veranstaltung antwortet die API mit
+   * 403 TEST_CHECKOUT_NOT_AVAILABLE — auch dann, wenn sie genau zwischen
+   * Pruefung und Anlegen aktiviert wird (Pruefung unter der Sperre der
+   * Veranstaltung in saveOrderWithNumbers).
+   */
+  @Post(':eventId/test-checkout')
+  @ApiOperation({
+    summary:
+      'Test mode only: create a test order with a simulated payment (no money)',
+  })
+  async createTestCheckout(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Body() body: CreateCheckoutBody,
+  ) {
+    const { event, checkout } = await this.prepareCheckout(
+      eventId,
+      body,
+      'test',
+    );
+
+    checkout.status = ShopCheckoutStatus.PAID;
+    checkout.paidAt = new Date();
+    await this.shopCheckoutRepository.save(checkout);
+
+    let settled: { order: Order; payment: Payment };
+    try {
+      settled = await this.createOrderFromCheckout(checkout, { test: true });
+    } catch (error) {
+      // Kein halber Checkout ohne Bestellung zuruecklassen.
+      await this.shopCheckoutRepository.delete({ id: checkout.id });
+      throw error;
+    }
+    checkout.orderId = settled.order.id;
+    await this.shopCheckoutRepository.save(checkout);
+
+    // Kuechenbon wie bei jeder Shop-Bestellung; die Testzahlung wird nicht
+    // signiert (TseSigningService ueberspringt Testzahlungen ohnehin).
+    this.print(settled.order, settled.payment, null);
+
+    return {
+      data: {
+        checkoutId: checkout.id,
+        orderNumber: settled.order.orderNumber,
+        returnUrl: this.returnUrlFor(event.id, checkout.id),
+        test: true,
+      },
+    };
+  }
+
+  private returnUrlFor(eventId: string, checkoutId: string): string {
+    const returnBase =
+      process.env.SHOP_RETURN_URL_BASE || 'https://shop.openeos.de';
+    return `${returnBase}/${eventId}/checkout/return?checkoutId=${checkoutId}`;
+  }
+
+  /**
+   * Gemeinsame Pruefungen beider Wege (SumUp und Testzahlung) bis zum
+   * fertigen, noch nicht gespeicherten Checkout: Shop offen, Betriebsart,
+   * Testbestellungs-Kontingent, Angaben des Gastes, Rechtstexte des Vereins,
+   * Artikel und Preise (immer aus der Produktdefinition).
+   */
+  private async prepareCheckout(
+    eventId: string,
+    body: CreateCheckoutBody,
+    mode: 'sumup' | 'test',
+  ): Promise<{
+    event: Event;
+    checkout: ShopCheckout;
+    /** Zugangsdaten fuer SumUp Online (nur `mode === 'sumup'`). */
+    sumup: { apiKey: string; merchantCode: string } | null;
+  }> {
     const event = await this.loadShopEvent(eventId);
+    if (mode === 'test' && event.status !== EventStatus.TEST) {
+      throw new ForbiddenException({
+        code: 'TEST_CHECKOUT_NOT_AVAILABLE',
+        message:
+          'Testzahlungen gibt es nur, solange die Veranstaltung im Testmodus ist.',
+      });
+    }
     // Betriebsart „Nur Bons“: keine Online-Bestellung mit Vorkasse.
     const modeOrg = await this.organizationRepository.findOne({
       where: { id: event.organizationId },
       select: OPERATING_MODE_SELECT,
     });
     assertPaymentsAllowed(modeOrg);
-    // Positivliste „Bargeldlos“: der Shop nimmt nur SumUp Online.
-    assertCashAllowed(modeOrg, PaymentMethod.SUMUP_ONLINE);
+    // Positivliste „Bargeldlos“: der Shop nimmt nur SumUp Online. Eine
+    // Testzahlung ist kein Geld und geht in jeder Betriebsart ausser
+    // „Nur Bons“ (wie an der Kasse).
+    if (mode === 'sumup') {
+      assertCashAllowed(modeOrg, PaymentMethod.SUMUP_ONLINE);
+    }
     await this.assertShopOpen(event);
 
     if (event.status === EventStatus.TEST) {
@@ -263,24 +403,28 @@ export class EventsShopCheckoutController {
     }
     // Ohne Impressum und Datenschutzhinweis des Vereins keine Bestellung.
     assertLegalInfoComplete(organization);
-    /* Nur das Anlegen neuer Checkouts wird gesperrt. Pruefung und Webhook
-       eines bereits begonnenen Checkouts laufen weiter: dort ist das Geld
-       womoeglich schon bezahlt, und ohne Abschluss fehlte die Bestellung. */
-    assertIntegrationEnabled(organization.settings, 'sumup');
     const orgSettings = organization.settings as {
       sumup?: { apiKey?: string; merchantCode?: string };
       currency?: string;
     } | null;
-    const apiKey = orgSettings?.sumup?.apiKey;
-    const merchantCode = orgSettings?.sumup?.merchantCode;
-    if (!apiKey || !merchantCode) {
-      throw new BadRequestException({
-        code: 'SUMUP_NOT_CONFIGURED',
-        message:
-          'Online-Bezahlung ist für diese Organisation nicht konfiguriert',
-      });
+    let sumup: { apiKey: string; merchantCode: string } | null = null;
+    if (mode === 'sumup') {
+      /* Nur das Anlegen neuer Checkouts wird gesperrt. Pruefung und Webhook
+         eines bereits begonnenen Checkouts laufen weiter: dort ist das Geld
+         womoeglich schon bezahlt, und ohne Abschluss fehlte die Bestellung. */
+      assertIntegrationEnabled(organization.settings, 'sumup');
+      const apiKey = orgSettings?.sumup?.apiKey;
+      const merchantCode = orgSettings?.sumup?.merchantCode;
+      if (!apiKey || !merchantCode) {
+        throw new BadRequestException({
+          code: 'SUMUP_NOT_CONFIGURED',
+          message:
+            'Online-Bezahlung ist für diese Organisation nicht konfiguriert',
+        });
+      }
+      sumup = { apiKey, merchantCode };
     }
-    const currency = orgSettings.currency || 'EUR';
+    const currency = orgSettings?.currency || 'EUR';
 
     const productIds = body.items.map((i) => i.productId);
     const products = await this.productRepository.find({
@@ -358,42 +502,7 @@ export class EventsShopCheckoutController {
       currency,
       status: ShopCheckoutStatus.PENDING,
     });
-    await this.shopCheckoutRepository.save(checkout);
-
-    // Browser redirect after payment -> shop return page (polls verify).
-    const returnBase =
-      process.env.SHOP_RETURN_URL_BASE || 'https://shop.openeos.de';
-    const returnUrl = `${returnBase}/${event.id}/checkout/return?checkoutId=${checkout.id}`;
-
-    // Server webhook -> settles the checkout (creates the order) even when
-    // the customer never makes it back to the shop after paying.
-    const apiBase = process.env.API_PUBLIC_URL || 'https://api.openeos.de';
-    const webhookUrl = `${apiBase}/api/public/shop/checkout/${checkout.id}/webhook`;
-
-    const sumup = await this.sumupApi.createOnlineCheckout(
-      apiKey,
-      merchantCode,
-      {
-        amount: Number(totalAmount.toFixed(2)),
-        currency,
-        description: `Shop · ${event.name}`,
-        checkoutReference: checkout.id,
-        returnUrl: webhookUrl,
-        redirectUrl: returnUrl,
-      },
-    );
-
-    checkout.sumupCheckoutId = sumup.id;
-    checkout.sumupCheckoutUrl = sumup.checkoutUrl;
-    await this.shopCheckoutRepository.save(checkout);
-
-    return {
-      data: {
-        checkoutId: checkout.id,
-        sumupCheckoutUrl: sumup.checkoutUrl,
-        returnUrl,
-      },
-    };
+    return { event, checkout, sumup };
   }
 
   @Get('checkout/:checkoutId/verify')
@@ -452,6 +561,8 @@ export class EventsShopCheckoutController {
   private async settleCheckout(checkout: ShopCheckout): Promise<{
     status: 'pending' | 'paid' | 'failed' | 'cancelled';
     orderNumber?: string | null;
+    /** Testbestellung (Testzahlung im Testmodus): kein Geld, keine Mail. */
+    test?: boolean;
   }> {
     if (checkout.status === ShopCheckoutStatus.PAID && checkout.orderId) {
       const order = await this.orderRepository.findOne({
@@ -460,6 +571,8 @@ export class EventsShopCheckoutController {
       return {
         status: 'paid' as const,
         orderNumber: order?.orderNumber ?? null,
+        // Testzahlung: Checkout ohne SumUp, Bestellung im Testmodus.
+        ...(!checkout.sumupCheckoutId && order?.isTest ? { test: true } : {}),
       };
     }
 
@@ -650,7 +763,9 @@ export class EventsShopCheckoutController {
 
   private async createOrderFromCheckout(
     checkout: ShopCheckout,
+    options: { test?: boolean } = {},
   ): Promise<{ order: Order; payment: Payment }> {
+    const test = options.test === true;
     const nameParts = [
       checkout.customerName?.firstName,
       checkout.customerName?.lastName,
@@ -707,6 +822,8 @@ export class EventsShopCheckoutController {
         organizationId: checkout.organizationId,
         eventId: checkout.eventId,
         prefix: 'S-',
+        // Testzahlung: nur als Testbestellung (unter der Sperre geprueft).
+        requireTest: test,
       },
       {
         tableNumber: orderTableNumber,
@@ -727,7 +844,9 @@ export class EventsShopCheckoutController {
         discountAmount: 0,
         // Wird nach dem Anlegen der Positionen berechnet (unten).
         taxTotal: 0,
-        notes: `Shop-Bestellung (online bezahlt) · ${checkout.email}${fulfillmentNote}${feeNote}`,
+        notes: test
+          ? `Shop-Testbestellung (Testzahlung, kein echtes Geld) · ${checkout.email}${fulfillmentNote}${feeNote}`
+          : `Shop-Bestellung (online bezahlt) · ${checkout.email}${fulfillmentNote}${feeNote}`,
       },
     );
 
@@ -760,11 +879,22 @@ export class EventsShopCheckoutController {
         taxRate: Number(product?.taxRate) || 0,
         totalPrice: linePrice * line.quantity,
         options: {
-          selected: selectedOptions.map((o) => ({
-            group: o.group,
-            option: o.option,
-            priceModifier: Number(o.priceModifier) || 0,
-          })),
+          /* Wie an der Kasse auch die abgewaehlten Zutaten („ohne
+             Zwiebeln“): Kuechenbon und Stationsanzeige brauchen sie. */
+          selected: (line.options ?? []).map((o) =>
+            o.excluded
+              ? {
+                  group: o.group,
+                  option: o.option,
+                  priceModifier: 0,
+                  excluded: true,
+                }
+              : {
+                  group: o.group,
+                  option: o.option,
+                  priceModifier: Number(o.priceModifier) || 0,
+                },
+          ),
         },
       });
     });
@@ -784,15 +914,25 @@ export class EventsShopCheckoutController {
     );
     await this.orderRepository.save(order);
 
-    const payment = this.paymentRepository.create({
-      orderId: order.id,
-      amount: total,
-      paymentMethod: PaymentMethod.SUMUP_ONLINE,
-      paymentProvider: PaymentProvider.SUMUP,
-      providerTransactionId: checkout.sumupCheckoutId,
-      status: PaymentTransactionStatus.CAPTURED,
-      metadata: { receiptUrl: checkout.sumupCheckoutUrl ?? undefined },
-    });
+    const payment = this.paymentRepository.create(
+      test
+        ? {
+            orderId: order.id,
+            amount: total,
+            paymentMethod: PaymentMethod.TEST_CARD,
+            paymentProvider: TEST_PAYMENT_PROVIDER,
+            status: PaymentTransactionStatus.CAPTURED,
+          }
+        : {
+            orderId: order.id,
+            amount: total,
+            paymentMethod: PaymentMethod.SUMUP_ONLINE,
+            paymentProvider: PaymentProvider.SUMUP,
+            providerTransactionId: checkout.sumupCheckoutId,
+            status: PaymentTransactionStatus.CAPTURED,
+            metadata: { receiptUrl: checkout.sumupCheckoutUrl ?? undefined },
+          },
+    );
     await this.paymentRepository.save(payment);
 
     // Kassen und Verwaltung sehen die Gastbestellung sofort (Tischstatus
@@ -840,7 +980,14 @@ export class EventsShopCheckoutController {
     ) {
       tse = await this.tseSigning.signPayment(payment.id);
     }
+    this.print(order, payment, tse);
+  }
 
+  private print(
+    order: Order,
+    payment: Payment,
+    tse: TseReceiptView | null,
+  ): void {
     // Kitchen ticket + receipt for the paid shop order. There is no POS
     // device, so routing relies on the org print settings / production-station
     // printers.
@@ -865,7 +1012,9 @@ export class EventsShopCheckoutController {
         orderNumber: order.orderNumber,
         paymentId: payment.id,
         amount: Number(payment.amount),
-        paymentMethod: 'online',
+        paymentMethod: isTestPaymentMethod(payment.paymentMethod)
+          ? payment.paymentMethod
+          : 'online',
         isFullyPaid: true,
         order,
         tse,

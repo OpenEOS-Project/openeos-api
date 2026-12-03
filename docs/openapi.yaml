@@ -5614,6 +5614,20 @@ paths:
       summary: Create a pending shop checkout + SumUp Online Checkout session
       tags: &a56
         - Shop Checkout (Public)
+  /api/public/shop/{eventId}/test-checkout:
+    post:
+      operationId: eventsShopCheckout_createTestCheckout
+      parameters:
+        - name: eventId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "201":
+          description: ""
+      summary: "Test mode only: create a test order with a simulated payment (no money)"
+      tags: *a56
   /api/public/shop/checkout/{checkoutId}/verify:
     get:
       operationId: eventsShopCheckout_verifyCheckout
