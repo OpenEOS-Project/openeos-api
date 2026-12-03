@@ -3952,6 +3952,13 @@ paths:
           schema:
             example: 2026-11-30
             type: string
+        - name: businessDays
+          required: false
+          in: query
+          description: Reine Daten als Geschäftstage lesen (Tageswechsel `BUSINESS_DAY_START_HOUR`, Zeitzone der Organisation) – wie bei den übrigen Berichten, für Dauerbetrieb.
+          schema:
+            example: true
+            type: boolean
       responses:
         "200":
           description: ""
@@ -3994,6 +4001,13 @@ paths:
           schema:
             example: 2026-11-30
             type: string
+        - name: businessDays
+          required: false
+          in: query
+          description: Reine Daten als Geschäftstage lesen (Tageswechsel `BUSINESS_DAY_START_HOUR`, Zeitzone der Organisation) – wie bei den übrigen Berichten, für Dauerbetrieb.
+          schema:
+            example: true
+            type: boolean
         - name: kind
           required: false
           in: query

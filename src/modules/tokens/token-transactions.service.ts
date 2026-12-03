@@ -12,7 +12,12 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, type EntityManager } from 'typeorm';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
-import { endOfDay, startOfDay } from '../../common/utils/date-range.util';
+import {
+  businessDayBounds,
+  endOfDay,
+  startOfDay,
+} from '../../common/utils/date-range.util';
+import { normalizeBusinessDayStartHour } from '../../common/utils/event-schedule.util';
 import {
   OPERATING_MODE_SELECT,
   assertCashAllowed,
@@ -530,6 +535,21 @@ export class TokenTransactionsService {
     query: TokenReportQueryDto,
   ): Promise<TokenReport> {
     await this.checkReportPermission(organizationId, user.id);
+    // Dauerbetrieb: reine Daten als Geschaeftstage (wie ReportsService).
+    if (query.businessDays === true) {
+      const organization = await this.manager
+        .getRepository(Organization)
+        .findOne({
+          where: { id: organizationId },
+          select: { id: true, settings: true },
+        });
+      query = businessDayBounds(
+        query,
+        (organization?.settings as { timezone?: string } | null)?.timezone ||
+          'Europe/Berlin',
+        normalizeBusinessDayStartHour(process.env.BUSINESS_DAY_START_HOUR),
+      );
+    }
     const params: unknown[] = [organizationId, false];
     const where: string[] = [];
     if (query.eventId) {
