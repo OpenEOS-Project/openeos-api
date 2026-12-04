@@ -3,7 +3,7 @@ import type { Repository } from 'typeorm';
 import type { CronLockService } from '../../common/redis/cron-lock.service';
 import type { TseTransaction } from '../../database/entities/tse-transaction.entity';
 import type { TseUnit } from '../../database/entities/tse-unit.entity';
-import type { SwissbitClientProvider } from './swissbit/swissbit-client.provider';
+import type { TseProvider } from './provider/tse-provider';
 import type { TseConfig } from './tse.config';
 import type { TseCryptoService } from './tse-crypto.service';
 import { TseReconcileService } from './tse-reconcile.service';
@@ -73,7 +73,7 @@ describe('TseReconcileService — late signatures', () => {
       txRepository,
       unitRepository,
       { enabled: true } as unknown as TseConfig,
-      { client } as unknown as SwissbitClientProvider,
+      client as unknown as TseProvider,
       { decrypt: () => 'token' } as unknown as TseCryptoService,
       {} as CronLockService,
     );

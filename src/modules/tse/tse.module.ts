@@ -12,7 +12,10 @@ import {
   TseUnit,
   UserOrganization,
 } from '../../database/entities';
-import { SwissbitClientProvider } from './swissbit/swissbit-client.provider';
+import {
+  TseProviderBootstrap,
+  tseProviderFactory,
+} from './provider/tse-provider.factory';
 import { TseAdminController } from './tse-admin.controller';
 import { TseAutoActivationService } from './tse-auto-activation.service';
 import { TseConfig } from './tse.config';
@@ -29,7 +32,7 @@ import { TseUnitCache } from './tse-unit-cache.service';
 import { TseUnitService } from './tse-unit.service';
 
 /**
- * Cloud-TSE (Swissbit), tse-swissbit-plan.md §8. Importiert bewusst keine
+ * Cloud-TSE. Der Anbieter ist austauschbar (`TseProvider`, docs/plugins.md). Importiert bewusst keine
  * Fachmodule (Geraete, Zahlungen, Gateway …): die importieren dieses Modul
  * fuer `TseSigningService`/`TseStatusService`. Das Gateway wird zur
  * Laufzeit geholt (TseNotifyService).
@@ -51,7 +54,8 @@ import { TseUnitService } from './tse-unit.service';
   controllers: [TseController, TseAdminController],
   providers: [
     TseConfig,
-    SwissbitClientProvider,
+    tseProviderFactory,
+    TseProviderBootstrap,
     TseCryptoService,
     TseUnitCache,
     TseNotifyService,

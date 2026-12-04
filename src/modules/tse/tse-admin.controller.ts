@@ -6,8 +6,8 @@ import { Repository } from 'typeorm';
 import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
 import { TseUnit } from '../../database/entities/tse-unit.entity';
 import { QueryTseUsageDto } from './dto/tse.dto';
-import { errorCodeOf } from './swissbit/swissbit.errors';
-import { SwissbitClientProvider } from './swissbit/swissbit-client.provider';
+import { errorCodeOf } from './provider/tse-provider.errors';
+import { TseProvider } from './provider/tse-provider';
 import { TseConfig } from './tse.config';
 import { localParts } from './tse-dates';
 import { isDeactivationOverdue } from './tse-monthly';
@@ -16,7 +16,7 @@ import { TseStatusService, unitView } from './tse-status.service';
 
 /**
  * Betreiber-Sicht (Super-Admins): alle TSEs mit Anlass und Laufzeit und
- * der Nutzungsbericht der Billing API (Grundlage fuer die Kosten).
+ * der Nutzungsbericht des Anbieters (Grundlage fuer die Kosten).
  */
 @ApiTags('Admin')
 @ApiBearerAuth('JWT-auth')
@@ -26,7 +26,7 @@ export class TseAdminController {
   constructor(
     @InjectRepository(TseUnit)
     private readonly unitRepository: Repository<TseUnit>,
-    private readonly swissbit: SwissbitClientProvider,
+    private readonly provider: TseProvider,
     private readonly config: TseConfig,
     private readonly monthly: TseMonthlyCycleService,
     private readonly status: TseStatusService,
@@ -99,27 +99,23 @@ export class TseAdminController {
 
   @Get('usage')
   @ApiOperation({
-    summary: 'Swissbit usage report for a month (super admin)',
+    summary: 'Cloud-TSE usage report for a month (super admin)',
     description:
-      'Nutzungsbericht der Swissbit Billing API für den Credit Token der Plattform: angelegte, aktive (berechnete) und deaktivierte TSEs des Monats, je TSE mit Organisation.',
+      'Nutzungsbericht des TSE-Anbieters für das Konto der Plattform: angelegte, aktive (berechnete) und deaktivierte TSEs des Monats, je TSE mit Organisation. `available: false`, wenn der Anbieter keinen Bericht liefert (Fähigkeit `usage_report`).',
   })
   async usage(@Query() query: QueryTseUsageDto) {
     const now = localParts(new Date());
     const year = query.year ?? now.year;
     const month = query.month ?? now.month;
-    if (!this.config.enabled || !this.swissbit.hasVendorCredentials) {
-      return {
-        data: { year, month, available: false, report: null, error: null },
-      };
-    }
+    const unavailable = {
+      data: { year, month, available: false, report: null, error: null },
+    };
+    if (!this.config.enabled) return unavailable;
     try {
-      const report = (
-        await this.swissbit.client.usageReport(
-          this.config.settings.swissbit.creditClientId,
-          year,
-          month,
-        )
-      ).value;
+      if (!(await this.provider.capabilities()).has('usage_report')) {
+        return unavailable;
+      }
+      const report = (await this.provider.usageReport(year, month)).value;
       const serials = [
         ...report.createdTses,
         ...report.activeTses,
@@ -171,7 +167,7 @@ export class TseAdminController {
 }
 
 /**
- * Kalendermonate (Berlin), die Swissbit berechnet: vom Anlagemonat bis zum
+ * Kalendermonate (Berlin), die der TSE-Anbieter berechnet: vom Anlagemonat bis zum
  * Deaktivierungsmonat (keine Teilmonate).
  */
 export function billedMonths(

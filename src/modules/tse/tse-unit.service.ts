@@ -43,15 +43,15 @@ import {
   isIntegrationEnabled,
 } from '../integrations/integration-catalog';
 import {
-  SwissbitError,
-  SwissbitAuthError,
-  SwissbitNotFoundError,
-  SwissbitRequestError,
+  TseProviderError,
+  TseProviderAuthError,
+  TseProviderNotFoundError,
+  TseProviderRequestError,
   errorCodeOf,
   errorMessageOf,
-} from './swissbit/swissbit.errors';
-import { SwissbitClientProvider } from './swissbit/swissbit-client.provider';
-import type { TseInfo } from './swissbit/swissbit.types';
+} from './provider/tse-provider.errors';
+import { TseProvider } from './provider/tse-provider';
+import type { TseInfo } from './provider/tse-provider.types';
 import { missingMasterData } from '../dsfinvk/dsfinvk-master';
 import { TseConfig, tseNotAvailableMessage } from './tse.config';
 import { TseCryptoService } from './tse-crypto.service';
@@ -120,9 +120,9 @@ const MAX_FAILED_AUTO_PER_DAY = 3;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Lebenszyklus der Cloud-TSE einer Organisation (tse-swissbit-plan.md §8):
+ * Lebenszyklus der Cloud-TSE einer Organisation (Cloud-TSE-Plan §8):
  *
- *   (keine) ──anlegen──▶ creating ──Swissbit fertig + Client──▶ active ──deaktivieren──▶ deactivated
+ *   (keine) ──anlegen──▶ creating ──Anbieter fertig + Client──▶ active ──deaktivieren──▶ deactivated
  *                           │
  *                           └──Anlage gescheitert──▶ failed
  *
@@ -166,7 +166,7 @@ export class TseUnitService {
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly config: TseConfig,
-    private readonly swissbit: SwissbitClientProvider,
+    private readonly provider: TseProvider,
     private readonly crypto: TseCryptoService,
     private readonly cache: TseUnitCache,
     private readonly notify: TseNotifyService,
@@ -554,9 +554,10 @@ export class TseUnitService {
       unit = await this.unitRepository.save(
         this.unitRepository.create({
           organizationId,
-          provider: 'swissbit',
+          provider: this.provider.name.slice(0, 20),
           state: 'creating',
-          productType: this.config.settings.swissbit.productType,
+          // Den Tarif nennt der Anbieter erst bei der Anlage (createTse).
+          productType: '',
           clientId: clientIdForOrganization(organizationId),
           trigger: options.trigger,
           triggerEventId: options.eventId,
@@ -598,7 +599,7 @@ export class TseUnitService {
   }
 
   /**
-   * Fuehrt die Anlage so weit wie moeglich: Swissbit-Anlage → Abfrage bis
+   * Fuehrt die Anlage so weit wie moeglich: Anlage beim Anbieter → Abfrage bis
    * fertig (Access Token sofort verschluesselt speichern, es kommt nur
    * einmal) → Status lesen → Client registrieren → aktiv.
    * Wiederaufnehmbar; Sperre je TSE ueber `job_locked_until`.
@@ -642,23 +643,28 @@ export class TseUnitService {
   private async advanceLocked(unitId: string): Promise<void> {
     const unit = await this.loadWithToken(unitId);
     if (!unit || unit.state !== 'creating') return;
-    const client = this.swissbit.client;
-    const credit = this.swissbit.credit;
+    const client = this.provider;
 
     try {
       if (!unit.serialNumber || !unit.accessTokenEnc) {
         if (!unit.creationId) {
-          const created = await client.createTse(credit, {
-            productType: unit.productType,
-            metadata: JSON.stringify({
-              organizationId: unit.organizationId,
-              clientId: unit.clientId,
-              unitId: unit.id,
-            }).slice(0, 512),
-          });
+          const created = await client.createTse(
+            {
+              metadata: JSON.stringify({
+                organizationId: unit.organizationId,
+                clientId: unit.clientId,
+                unitId: unit.id,
+              }).slice(0, 512),
+            },
+            { idempotencyKey: unit.id },
+          );
           unit.creationId = created.value.creationId;
+          if (created.value.productType) {
+            unit.productType = created.value.productType.slice(0, 40);
+          }
           await this.unitRepository.update(unit.id, {
             creationId: unit.creationId,
+            productType: unit.productType,
           });
         }
 
@@ -667,18 +673,16 @@ export class TseUnitService {
           await sleep(
             poll === 0 ? this.pollDelays.firstMs : this.pollDelays.nextMs,
           );
-          const status = await client.creationStatus(credit, unit.creationId);
+          const status = await client.creationStatus(unit.creationId);
           if (status.value.status === 'pending') continue;
           if (
             status.value.status === 'success' &&
-            status.value.tseSerialNumber &&
-            status.value.tseAccessToken
+            status.value.serialNumber &&
+            status.value.accessToken
           ) {
-            unit.serialNumber = status.value.tseSerialNumber;
-            unit.accessTokenEnc = this.crypto.encrypt(
-              status.value.tseAccessToken,
-            );
-            // Sofort speichern: Swissbit liefert das Token kein zweites Mal.
+            unit.serialNumber = status.value.serialNumber;
+            unit.accessTokenEnc = this.crypto.encrypt(status.value.accessToken);
+            // Sofort speichern: der Anbieter liefert das Token kein zweites Mal.
             await this.unitRepository.update(unit.id, {
               serialNumber: unit.serialNumber,
               accessTokenEnc: unit.accessTokenEnc,
@@ -690,7 +694,7 @@ export class TseUnitService {
             unit,
             status.value.errorCode || 'E_CREATION_FAILED',
             status.value.errorMessage ||
-              'Swissbit reported a failed TSE creation',
+              'The TSE provider reported a failed TSE creation',
           );
           return;
         }
@@ -711,7 +715,7 @@ export class TseUnitService {
           await client.registerClient(credentials, unit.clientId);
         } catch (error) {
           if (
-            !(error instanceof SwissbitError) ||
+            !(error instanceof TseProviderError) ||
             error.errorCode !== 'E_CLIENT_ALREADY_REGISTERED'
           ) {
             throw error;
@@ -746,8 +750,8 @@ export class TseUnitService {
     // Die TSE existiert schon (und kostet): nie aufgeben, weiter versuchen.
     if (hasTse) return;
     const permanent =
-      error instanceof SwissbitAuthError ||
-      (error instanceof SwissbitRequestError &&
+      error instanceof TseProviderAuthError ||
+      (error instanceof TseProviderRequestError &&
         [
           'E_CREDIT_TOKEN_TERMINATED',
           'E_PRODUCT_TYPE_INVALID',
@@ -755,7 +759,7 @@ export class TseUnitService {
         ].includes(error.errorCode)) ||
       // Erfolgsantwort schon abgeholt (z. B. Abbruch zwischen Abruf und
       // Speichern): das Token ist verloren, die TSE nicht nutzbar.
-      (error instanceof SwissbitNotFoundError && !!unit.creationId) ||
+      (error instanceof TseProviderNotFoundError && !!unit.creationId) ||
       attempts >= MAX_CREATION_ATTEMPTS;
     if (permanent) await this.markFailed(unit, code, message);
   }
@@ -1003,7 +1007,7 @@ export class TseUnitService {
   // -------------------------------------------------- Deaktivieren
 
   /**
-   * `POST /organizations/:id/tse/deactivate`. Endgueltig (Swissbit
+   * `POST /organizations/:id/tse/deactivate`. Endgueltig (beim Anbieter
    * `disableSecureElement`); der Rest wird automatisch exportiert und vom
    * Export-Lauf abgeholt. Schaltet die Integration aus, damit die
    * Automatik keine neue TSE anlegt.
@@ -1059,13 +1063,13 @@ export class TseUnitService {
   ): Promise<TseUnit> {
     if (unit.serialNumber && unit.accessTokenEnc) {
       try {
-        await this.swissbit.client.disableSecureElement({
+        await this.provider.disable({
           serialNumber: unit.serialNumber,
           accessToken: this.crypto.decrypt(unit.accessTokenEnc),
         });
       } catch (error) {
         if (
-          !(error instanceof SwissbitError) ||
+          !(error instanceof TseProviderError) ||
           error.errorCode !== 'E_TSE_DISABLED'
         ) {
           throw new ServiceUnavailableException({
@@ -1074,7 +1078,7 @@ export class TseUnitService {
               'Die Cloud-TSE hat gerade nicht geantwortet – bitte versuch es später noch einmal',
             params: {
               requestId:
-                error instanceof SwissbitError ? error.requestId : null,
+                error instanceof TseProviderError ? error.requestId : null,
               errorCode: errorCodeOf(error),
             },
           });
@@ -1214,7 +1218,7 @@ export class TseUnitService {
 
   // ---------------------------------------------------------- Status
 
-  /** Live-Status von Swissbit, 60 s zwischengespeichert. */
+  /** Live-Status vom TSE-Anbieter, 60 s zwischengespeichert. */
   async liveStatus(unit: TseUnit): Promise<{
     value: TseInfo | null;
     error: string | null;
@@ -1230,19 +1234,22 @@ export class TseUnitService {
     let value: TseInfo | null = null;
     let error: string | null = null;
     try {
-      if (unit.state === 'deactivated' && this.swissbit.hasVendorCredentials) {
-        value = (await this.swissbit.client.vendorTseInfo(unit.serialNumber))
-          .value;
-      } else {
-        const withToken = await this.loadWithToken(unit.id);
-        if (withToken?.accessTokenEnc) {
-          value = (
-            await this.swissbit.client.info({
+      // Abgeschaltete TSEs liest der Anbieter auf seinem Weg (z. B. ueber
+      // einen Plattformzugang, Faehigkeit `deactivated_info`).
+      const deactivated = unit.state === 'deactivated';
+      const withToken = await this.loadWithToken(unit.id);
+      if (withToken?.accessTokenEnc || deactivated) {
+        value = (
+          await this.provider.info(
+            {
               serialNumber: unit.serialNumber,
-              accessToken: this.crypto.decrypt(withToken.accessTokenEnc),
-            })
-          ).value;
-        }
+              accessToken: withToken?.accessTokenEnc
+                ? this.crypto.decrypt(withToken.accessTokenEnc)
+                : '',
+            },
+            deactivated ? { deactivated: true } : undefined,
+          )
+        ).value;
       }
     } catch (e) {
       error = errorCodeOf(e);

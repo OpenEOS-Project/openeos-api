@@ -12,7 +12,7 @@ import {
   TseUnit,
   UserOrganization,
 } from '../../database/entities';
-import { SwissbitUnavailableError } from './swissbit/swissbit.errors';
+import { TseProviderUnavailableError } from './provider/tse-provider.errors';
 import type { TseConfig } from './tse.config';
 import { berlinTime } from './tse-dates';
 import type { TseExportService } from './tse-export.service';
@@ -24,7 +24,7 @@ import { TseUnitService } from './tse-unit.service';
 /**
  * Lebenszyklus `monthly` gegen ein echtes Postgres: Termin, Sperre je TSE,
  * Verschieben (jsonb), Abmeldung mit Protokoll, Fehler mit Backoff und
- * Warnung um 22:00, Gesundheitspruefung. Swissbit ist ein Fake, der
+ * Warnung um 22:00, Gesundheitspruefung. Der TSE-Anbieter ist ein Fake, der
  * Abschlussexport wird als Zeile simuliert.
  *
  *   TEST_TSE_MONTHLY_DATABASE_URL=postgres://openeos:openeos@127.0.0.1:5571/openeos_tsemonth_scratch \
@@ -40,7 +40,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
   let units: TseUnitService;
   let cycle: TseMonthlyCycleService;
   const client = {
-    disableSecureElement: jest.fn(),
+    disable: jest.fn(),
     listExports: jest.fn(),
   };
   const notify = {
@@ -97,7 +97,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
       enabled: true,
       lifecycle: 'monthly',
       keepWindowMonths: 3,
-      settings: { swissbit: { productType: '850007' } },
+      settings: { timeouts: {} },
     };
     units = new TseUnitService(
       ds.getRepository(TseUnit),
@@ -107,7 +107,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
       ds.getRepository(TseTransaction),
       ds,
       config as unknown as TseConfig,
-      { client, hasVendorCredentials: false } as never,
+      client as never,
       {
         encrypt: (s: string) => `enc:${s}`,
         decrypt: (s: string) => s.replace(/^enc:/, ''),
@@ -140,7 +140,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
     jest.clearAllMocks();
     exportSucceeds = true;
     config.keepWindowMonths = 3;
-    client.disableSecureElement.mockResolvedValue({
+    client.disable.mockResolvedValue({
       value: null,
       requestId: 'r',
       durationMs: 1,
@@ -279,7 +279,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
       state: 'deactivated',
       deactivation_reason: 'monthly_cycle',
     });
-    expect(client.disableSecureElement).toHaveBeenCalledTimes(1);
+    expect(client.disable).toHaveBeenCalledTimes(1);
     const orgRows = await ds.query<{ tse_active: boolean; settings: any }[]>(
       `SELECT tse_active, settings FROM organizations WHERE id = $1`,
       [o],
@@ -303,7 +303,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
     );
     // Idempotent: ein weiterer Lauf tut nichts.
     expect((await runAt(berlinTime(2026, 11, 30, 20, 15)))[u]).toBeUndefined();
-    expect(client.disableSecureElement).toHaveBeenCalledTimes(1);
+    expect(client.disable).toHaveBeenCalledTimes(1);
   });
 
   it('two events in the same month: the TSE is kept between them and only deactivated at month end', async () => {
@@ -345,7 +345,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
     );
     expect(audit?.reason).toContain('Nikolausparty');
     expect(audit?.details.costNote).toContain('Dezember 2026');
-    expect(client.disableSecureElement).not.toHaveBeenCalled();
+    expect(client.disable).not.toHaveBeenCalled();
     // Nach dem Verschieben bis kurz vor Ende Dezember nichts mehr.
     expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBeUndefined();
     expect((await runAt(berlinTime(2026, 12, 31, 20)))[u]).toBe('deactivated');
@@ -390,9 +390,9 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
   it('deactivation failure: retries with backoff, alerts the platform admins once at 22:00, then succeeds', async () => {
     const o = await org();
     const u = await activeUnit(o, planned);
-    client.disableSecureElement.mockRejectedValue(
-      new SwissbitUnavailableError({
-        operation: 'disableSecureElement',
+    client.disable.mockRejectedValue(
+      new TseProviderUnavailableError({
+        operation: 'disable',
         status: 503,
         errorCode: 'E_MAINTENANCE_IN_PROGRESS',
         message: 'down',
@@ -402,7 +402,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
 
     expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe('failed');
     // In-run retries: 3 calls per run.
-    expect(client.disableSecureElement).toHaveBeenCalledTimes(3);
+    expect(client.disable).toHaveBeenCalledTimes(3);
     let row = await unitRow(u);
     expect(row.deactivation_attempts).toBe(1);
     expect(row.last_error_code).toBe('E_MAINTENANCE_IN_PROGRESS');
@@ -436,7 +436,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
       'deactivation_overdue',
     ]);
 
-    client.disableSecureElement.mockResolvedValue({
+    client.disable.mockResolvedValue({
       value: null,
       requestId: 'r',
       durationMs: 1,
@@ -454,7 +454,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
       [u],
     );
     expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe('locked');
-    expect(client.disableSecureElement).not.toHaveBeenCalled();
+    expect(client.disable).not.toHaveBeenCalled();
     await ds.query(
       `UPDATE tse_units SET job_locked_until = NULL WHERE id = $1`,
       [u],
@@ -675,7 +675,7 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
       ]);
       expect(row.metadata.postponements).toBeUndefined();
       expect(await finalExports(u)).toBe(0);
-      expect(client.disableSecureElement).not.toHaveBeenCalled();
+      expect(client.disable).not.toHaveBeenCalled();
       const audit = (await actions(o)).find(
         (a) => a.action === 'tse_kept_for_next_month',
       );

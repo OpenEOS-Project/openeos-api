@@ -13,16 +13,14 @@ import {
 import { TseStatusService } from './tse-status.service';
 
 /**
- * „Bald verfuegbar“ (TSE_COMING_SOON): gehostet ohne Swissbit-Vertrag meldet
+ * „Bald verfuegbar“ (TSE_COMING_SOON): gehostet ohne TSE-Anbieter meldet
  * der Server die Cloud-TSE als angekuendigt statt als „nicht eingerichtet“.
  * Eigene Installationen ignorieren den Wert.
  */
 
-const SWISSBIT = {
-  TSE_PROVIDER: 'swissbit',
-  SWISSBIT_CREDIT_CLIENT_ID: 'credit-id',
-  SWISSBIT_CREDIT_CLIENT_SECRET: 'credit-secret',
-  SWISSBIT_PRODUCT_TYPE: '850007',
+const TSE_PLUGIN = {
+  TSE_PLUGIN_URL: 'http://tse-plugin:8080',
+  TSE_PLUGIN_SECRET: 'plugin-secret',
 };
 
 function tseConfig(
@@ -117,9 +115,9 @@ describe('TseConfig.availability', () => {
 
   it('a configured provider is available, the flag does not matter', () => {
     expect(
-      tseConfig({ ...SWISSBIT, TSE_COMING_SOON: 'true' }).availability,
+      tseConfig({ ...TSE_PLUGIN, TSE_COMING_SOON: 'true' }).availability,
     ).toBe('available');
-    expect(tseConfig(SWISSBIT).availability).toBe('available');
+    expect(tseConfig(TSE_PLUGIN).availability).toBe('available');
   });
 
   it('503 message says „bald verfügbar“ only when coming soon', () => {
@@ -171,7 +169,7 @@ describe('GET /organizations/:id/tse → availability', () => {
     ['coming_soon', { TSE_COMING_SOON: 'true' }, 'saas', false],
     ['not_configured', {}, 'saas', false],
     ['not_configured', { TSE_COMING_SOON: 'true' }, 'selfhosted', false],
-    ['available', SWISSBIT, 'saas', true],
+    ['available', TSE_PLUGIN, 'saas', true],
   ] as const)('reports %s', async (availability, env, mode, available) => {
     const service = statusService(tseConfig(env, mode));
     const status = await service.status('org-1', {} as User);
@@ -234,7 +232,7 @@ describe('checkout terms while the Cloud-TSE is coming soon', () => {
 
   it('with the provider configured the question comes back', () => {
     expect(
-      terms(legacy, { ...SWISSBIT, TSE_COMING_SOON: 'true' }),
+      terms(legacy, { ...TSE_PLUGIN, TSE_COMING_SOON: 'true' }),
     ).toMatchObject({ offer: 'optional', comingSoon: false });
   });
 });

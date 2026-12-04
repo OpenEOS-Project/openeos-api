@@ -229,10 +229,18 @@ export const validationSchema = Joi.object({
     .empty('')
     .default(0),
 
-  // Cloud-TSE (tse-swissbit-plan.md §8, README „Cloud-TSE“). Leere Werte
-  // (z. B. `${SWISSBIT_BASE_URL:-}` in docker-compose) gelten wie nicht
+  // Cloud-TSE (README „Cloud-TSE“, docs/plugins.md). Der Anbieter laeuft
+  // als eigener Dienst (Plugin): TSE_PLUGIN_URL + TSE_PLUGIN_SECRET. Leere
+  // Werte (z. B. `${TSE_PLUGIN_URL:-}` in docker-compose) gelten wie nicht
   // gesetzt.
-  TSE_PROVIDER: Joi.string().valid('none', 'swissbit', '').default('none'),
+  TSE_PLUGIN_URL: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .allow(''),
+  TSE_PLUGIN_SECRET: Joi.string().allow(''),
+  // `fake`: simulierte TSE (nur Entwicklung/Tests). Alte Werte wie
+  // `swissbit` starten weiter, die TSE bleibt aber aus und der Start
+  // meldet, was zu tun ist (TseConfig.problems).
+  TSE_PROVIDER: Joi.string().allow('').default('none'),
   // `true`: ohne eingerichteten Provider zeigt die gehostete Installation
   // die Cloud-TSE als „Bald verfuegbar“ (GET /organizations/:id/tse →
   // `availability: 'coming_soon'`). Eigene Installationen ignorieren es.
@@ -250,14 +258,6 @@ export const validationSchema = Joi.object({
   // (Standard 3 = Breakeven 10 € Aktivierung vs. 3,90 €/Monat; 1 = nur
   // Folgemonat, 0 = nie).
   TSE_KEEP_WINDOW_MONTHS: Joi.number().integer().min(0).max(12).empty(''),
-  SWISSBIT_BASE_URL: Joi.string()
-    .uri({ scheme: ['http', 'https'] })
-    .allow(''),
-  SWISSBIT_VENDOR_CLIENT: Joi.string().allow(''),
-  SWISSBIT_VENDOR_SECRET: Joi.string().allow(''),
-  SWISSBIT_CREDIT_CLIENT_ID: Joi.string().allow(''),
-  SWISSBIT_CREDIT_CLIENT_SECRET: Joi.string().allow(''),
-  SWISSBIT_PRODUCT_TYPE: Joi.string().allow(''),
   TSE_ENCRYPTION_KEY: Joi.string().allow(''),
   TSE_EXPORT_DIR: Joi.string().allow(''),
   // Private Ablage (Speisekarten-Importe, TSE-Exporte, DSFinV-K-Archiv);

@@ -156,7 +156,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 `;
 
 /**
- * TSE-Angaben auf Kassenbeleg und Gegenbeleg (tse-swissbit-plan.md §8.6,
+ * TSE-Angaben auf Kassenbeleg und Gegenbeleg (Cloud-TSE-Plan §8.6,
  * AEAO zu § 146a Nr. 2.2, DSFinV-K Anhang I): Kassen-ID (Client-ID),
  * Beleg-Nr., TSE-Seriennummer und Signatur ungekuerzt (umbrochen), Transaktionsnummer,
  * Signaturzaehler, Start/Ende in UTC wie geliefert, QR-Code (V0), bei
@@ -173,7 +173,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
  * werden kann ({@link withTseBlock}).
  */
 export const TSE_PRINT_BLOCK = `{# TSE-Angaben nach AEAO zu § 146a Nr. 2.2 und DSFinV-K Anhang I (Vertrag:
-   tse-swissbit-plan.md §8.6): Kassen-ID (Client-ID), Beleg-Nr.,
+   Cloud-TSE-Plan §8.6): Kassen-ID (Client-ID), Beleg-Nr.,
    TSE-Seriennummer und Signatur ungekuerzt (umbrochen), Transaktionsnummer,
    Signaturzaehler, Start/Ende in UTC wie von der TSE geliefert, QR-Code
    (V0). Ohne Signatur nur der Ausfallvermerk, bei Trainingsbuchungen der

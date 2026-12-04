@@ -41,13 +41,13 @@ import {
   type Composition,
 } from '../refunds/refund-calc';
 import {
-  SwissbitError,
-  SwissbitTimeoutError,
+  TseProviderError,
+  TseProviderTimeoutError,
   errorCodeOf,
   errorMessageOf,
-} from './swissbit/swissbit.errors';
-import { SwissbitClientProvider } from './swissbit/swissbit-client.provider';
-import type { TransactionResponse } from './swissbit/swissbit.types';
+} from './provider/tse-provider.errors';
+import { TseProvider } from './provider/tse-provider';
+import type { TransactionResponse } from './provider/tse-provider.types';
 import { TseConfig } from './tse.config';
 import { rowsOf } from './tse-sql.util';
 import { TseOutageService } from './tse-outage.service';
@@ -120,10 +120,10 @@ const OUTAGE_ORDER_BUDGET_MS = 1_500;
 
 /**
  * Signiert Kassenvorgaenge ueber die Cloud-TSE der Organisation
- * (tse-swissbit-plan.md §8).
+ * (Cloud-TSE-Plan §8).
  *
  * Grundregeln:
- * - **Der Verkauf wird nie blockiert.** Jeder Fehler (Swissbit nicht
+ * - **Der Verkauf wird nie blockiert.** Jeder Fehler (Anbieter nicht
  *   erreichbar, Zeitlimit, unerwartete Antwort, eigener Fehler) endet als
  *   Vorgang `failed` mit Fehlercode; der Bon traegt „TSE ausgefallen“, der
  *   Ausfall wird protokolliert und die Admins werden benachrichtigt.
@@ -133,7 +133,7 @@ const OUTAGE_ORDER_BUDGET_MS = 1_500;
  *   (`TSE_SIGN_BUDGET_MS`) wird fuer den Vorgang nie mehr
  *   `finishTransaction` mit Verkaufsdaten gesendet; haengende
  *   Transaktionen schliesst der Abgleich mit `AVBelegabbruch`.
- * - **Kein Statusabruf vor der Transaktion** (Empfehlung Swissbit):
+ * - **Kein Statusabruf vor der Transaktion** (Empfehlung des Anbieters):
  *   start → finish, sonst nichts.
  * - Ein Client je Organisation (`OEOS-<kurz-id>`); das Geraet steht als
  *   `terminal` im eigenen Datensatz.
@@ -155,7 +155,7 @@ export class TseSigningService {
     @InjectRepository(Organization)
     private readonly organizationRepository: Repository<Organization>,
     private readonly units: TseUnitCache,
-    private readonly swissbit: SwissbitClientProvider,
+    private readonly provider: TseProvider,
     private readonly outages: TseOutageService,
     private readonly config: TseConfig,
   ) {}
@@ -247,7 +247,7 @@ export class TseSigningService {
     const started = Date.now();
     const budget = await this.budgetFor(input, unit.id);
     const callTimeout = this.config.settings.timeouts.transactionMs;
-    const client = this.swissbit.client;
+    const client = this.provider;
     const request = {
       clientId: unit.clientId,
       processType: input.processType,
@@ -273,7 +273,7 @@ export class TseSigningService {
 
       const remaining = budget - (Date.now() - started);
       if (remaining < MIN_FINISH_BUDGET_MS) {
-        throw new SwissbitTimeoutError({
+        throw new TseProviderTimeoutError({
           operation: 'finishTransaction',
           status: null,
           errorCode: 'E_TIMEOUT',
@@ -301,7 +301,7 @@ export class TseSigningService {
       tx.errorCode = errorCodeOf(error).slice(0, 60);
       tx.errorMessage = errorMessageOf(error, 500);
       tx.durationMs = Date.now() - started;
-      if (error instanceof SwissbitError && error.requestId !== '-') {
+      if (error instanceof TseProviderError && error.requestId !== '-') {
         if (start) tx.finishRequestId = error.requestId;
         else tx.startRequestId = error.requestId;
       }
@@ -347,7 +347,7 @@ export class TseSigningService {
   }
 
   /**
-   * Ein zweiter Versuch fuer `startTransaction`, wenn Swissbit sicher
+   * Ein zweiter Versuch fuer `startTransaction`, wenn der Anbieter sicher
    * nichts verarbeitet hat (429, Wartung, Verbindungsfehler — nicht bei
    * Zeitueberschreitung) und das Budget reicht.
    */
@@ -360,9 +360,9 @@ export class TseSigningService {
       return await call();
     } catch (error) {
       if (
-        error instanceof SwissbitError &&
+        error instanceof TseProviderError &&
         error.retryable &&
-        !(error instanceof SwissbitTimeoutError) &&
+        !(error instanceof TseProviderTimeoutError) &&
         Date.now() - started < budget / 2
       ) {
         await new Promise((r) => setTimeout(r, 100));

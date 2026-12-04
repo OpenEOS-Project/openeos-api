@@ -18,7 +18,7 @@ import {
 } from '../../common/utils/operating-mode.util';
 import { isIntegrationEnabled } from '../integrations/integration-catalog';
 import { missingMasterData } from '../dsfinvk/dsfinvk-master';
-import { errorMessageOf } from './swissbit/swissbit.errors';
+import { errorMessageOf } from './provider/tse-provider.errors';
 import { TseConfig, type TseAvailability } from './tse.config';
 import { localDate, startOfLocalMonth } from './tse-dates';
 import {
@@ -129,7 +129,7 @@ function offerWithTse(organization: OperatingModeOrg): TseCheckoutOffer {
 }
 
 /**
- * Cloud-TSE „All inclusive“ (tse-swissbit-plan.md §3/§8.3, Entscheidung
+ * Cloud-TSE „All inclusive“ (Cloud-TSE-Plan §3/§8.3, Entscheidung
  * 2026-11-03): Kauft eine deutsche Organisation in „Alle Funktionen“ eine
  * Veranstaltung (Zahlung, Rechnung oder erlassen), schaltet OpenEOS die
  * Integration `tse` selbst ein; die Automatik (`TseUnitService.autoCreate`)

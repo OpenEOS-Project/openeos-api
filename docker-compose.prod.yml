@@ -134,18 +134,14 @@ services:
       # Zeitzone für stundenbasierte Auswertungen
       REPORT_TIMEZONE: ${REPORT_TIMEZONE:-Europe/Berlin}
 
-      # Cloud-TSE (Swissbit), README „Cloud-TSE“. Leer = nicht gesetzt.
-      TSE_PROVIDER: ${TSE_PROVIDER:-none}
-      # Gehostet ohne Swissbit-Vertrag: true = „Bald verfuegbar“
+      # Cloud-TSE ueber ein Anbieter-Plugin im internen Netz, README
+      # „Cloud-TSE“ und docs/plugins.md. Leer = keine TSE.
+      TSE_PLUGIN_URL: ${TSE_PLUGIN_URL:-}
+      TSE_PLUGIN_SECRET: ${TSE_PLUGIN_SECRET:-}
+      # Gehostet ohne Anbieter: true = „Bald verfuegbar“
       TSE_COMING_SOON: ${TSE_COMING_SOON:-false}
       TSE_LIFECYCLE: ${TSE_LIFECYCLE:-monthly}
       TSE_KEEP_WINDOW_MONTHS: ${TSE_KEEP_WINDOW_MONTHS:-3}
-      SWISSBIT_BASE_URL: ${SWISSBIT_BASE_URL:-}
-      SWISSBIT_VENDOR_CLIENT: ${SWISSBIT_VENDOR_CLIENT:-}
-      SWISSBIT_VENDOR_SECRET: ${SWISSBIT_VENDOR_SECRET:-}
-      SWISSBIT_CREDIT_CLIENT_ID: ${SWISSBIT_CREDIT_CLIENT_ID:-}
-      SWISSBIT_CREDIT_CLIENT_SECRET: ${SWISSBIT_CREDIT_CLIENT_SECRET:-}
-      SWISSBIT_PRODUCT_TYPE: ${SWISSBIT_PRODUCT_TYPE:-}
       TSE_ENCRYPTION_KEY: ${TSE_ENCRYPTION_KEY:-}
       TSE_EXPORT_DIR: ${TSE_EXPORT_DIR:-}
       TSE_TX_TIMEOUT_MS: ${TSE_TX_TIMEOUT_MS:-}

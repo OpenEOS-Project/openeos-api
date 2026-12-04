@@ -14,7 +14,7 @@ import {
   businessDayRange,
   businessDayStartHour,
 } from '../dsfinvk/dsfinvk-master';
-import { errorCodeOf, errorMessageOf } from './swissbit/swissbit.errors';
+import { errorCodeOf, errorMessageOf } from './provider/tse-provider.errors';
 import { TseConfig } from './tse.config';
 import { localDate, localParts } from './tse-dates';
 import { TseExportService } from './tse-export.service';
@@ -54,7 +54,7 @@ export interface TsePostponement {
   from: string;
   to: string;
   reason: 'paid_event_running';
-  /** Monat, den Swissbit dadurch zusaetzlich berechnet (`YYYY-MM`). */
+  /** Monat, den der TSE-Anbieter dadurch zusaetzlich berechnet (`YYYY-MM`). */
   extraMonth: string;
   events: {
     id: string;
@@ -102,7 +102,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Lebenszyklus `monthly` (TSE_LIFECYCLE, Standard; Entscheidung
- * 2026-11-04, tse-swissbit-plan.md §8.3). Swissbit berechnet volle Monate:
+ * 2026-11-04, Cloud-TSE-Plan §8.3). Der TSE-Anbieter berechnet volle Monate:
  * eine TSE kostet jeden Monat, in dessen Vormonat sie nicht abgemeldet
  * wurde. Deshalb:
  *
@@ -129,7 +129,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  *   `metadata.keeps`). Bis zum Monatswechsel prueft jeder Lauf nach — ist
  *   die Veranstaltung storniert/erstattet, wird doch abgemeldet
  *   (`tse_keep_revoked`).
- * - **Fenster** (Entscheidung 2026-11-30, Swissbit Paket S: 10 €
+ * - **Fenster** (Entscheidung 2026-11-30, Tarif S des Anbieters: 10 €
  *   Aktivierung, 3,90 € je Monat): beginnt die naechste bezahlte
  *   Veranstaltung erst in M+2 … M+`TSE_KEEP_WINDOW_MONTHS` (Standard 3),
  *   bleibt die TSE genauso — Leerlaufmonate sind billiger als eine neue
@@ -398,7 +398,7 @@ export class TseMonthlyCycleService {
     }
     if (!exportDone) {
       this.logger.warn(
-        `TSE ${unit.serialNumber ?? unit.id}: final export not downloaded – deactivating anyway (Swissbit exports the rest on deactivation)`,
+        `TSE ${unit.serialNumber ?? unit.id}: final export not downloaded – deactivating anyway (the provider exports the rest on deactivation)`,
       );
     }
 
@@ -506,7 +506,7 @@ export class TseMonthlyCycleService {
     // Verein berechnet (wie die Ausnahme „laeuft zum Termin“).
     const costNote = nextMonth
       ? null
-      : `Die TSE bleibt im ${germanMonth(to)} ohne Veranstaltung aktiv – günstiger als eine neue TSE im ${eventMonthName}. Swissbit berechnet den Monat, OpenEOS trägt ihn.`;
+      : `Die TSE bleibt im ${germanMonth(to)} ohne Veranstaltung aktiv – günstiger als eine neue TSE im ${eventMonthName}. Der TSE-Anbieter berechnet den Monat, OpenEOS trägt ihn.`;
     await this.units.audit(
       AdminAction.TSE_KEPT_FOR_NEXT_MONTH,
       unit.organizationId,
@@ -676,7 +676,7 @@ export class TseMonthlyCycleService {
       return;
     }
     const names = blocking.map((e) => `„${e.name}“`).join(', ');
-    const costNote = `Die TSE bleibt im ${germanMonth(to)} aktiv – Swissbit berechnet dafür einen weiteren Monat.`;
+    const costNote = `Die TSE bleibt im ${germanMonth(to)} aktiv – der TSE-Anbieter berechnet dafür einen weiteren Monat.`;
     await this.units.audit(
       AdminAction.TSE_DEACTIVATION_POSTPONED,
       unit.organizationId,
@@ -999,14 +999,14 @@ export class TseMonthlyCycleService {
     await this.notify.notifyPlatformAdmins({
       subject: `Cloud-TSE: ${overdue.length === 1 ? 'Abmeldung' : `${overdue.length} Abmeldungen`} zum Monatsende überfällig`,
       intro:
-        'Diese Cloud-TSEs sind um 22:00 Uhr noch nicht abgemeldet. Gelingt die Abmeldung nicht vor Mitternacht, berechnet Swissbit den nächsten Monat. OpenEOS versucht es weiter alle 15 Minuten.',
+        'Diese Cloud-TSEs sind um 22:00 Uhr noch nicht abgemeldet. Gelingt die Abmeldung nicht vor Mitternacht, berechnet der TSE-Anbieter den nächsten Monat. OpenEOS versucht es weiter alle 15 Minuten.',
       rows: overdue.map((unit) => [
         unit.organization?.name ?? unit.organizationId,
         `TSE ${shortSerial(unit.serialNumber)} · geplant ${formatBerlin(unit.plannedDeactivationAt)}${pendingCancellationDeactivation(unit) ? ' (nach Storno)' : ''} · ${unit.deactivationAttempts} Fehlversuche${unit.lastErrorCode ? ` · ${unit.lastErrorCode}` : ''}`,
       ]),
       todo: {
         title: 'Was du tun solltest',
-        text: 'Swissbit-Status prüfen. Notfalls die TSE in der Organisation unter Integrationen → Cloud-TSE von Hand deaktivieren.',
+        text: 'Status des TSE-Anbieters prüfen. Notfalls die TSE in der Organisation unter Integrationen → Cloud-TSE von Hand deaktivieren.',
       },
     });
     return overdue;
@@ -1106,7 +1106,7 @@ const HEALTH_TEXT: Record<TseHealthIssue['kind'], string> = {
   no_planned_deactivation: 'kein Abmeldetermin',
 };
 
-/** Swissbit-Fehlercode (steckt bei TSE_PROVIDER_ERROR in `params.errorCode`). */
+/** Fehlercode des TSE-Anbieters (steckt bei TSE_PROVIDER_ERROR in `params.errorCode`). */
 function deactivationErrorCode(error: unknown): string {
   const response = (
     error as {

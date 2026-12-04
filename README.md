@@ -471,14 +471,11 @@ Die vollständige, kommentierte Liste steht in `.env.example` (Entwicklung) und 
 | `AI_MAX_IMAGES_PER_REQUEST` | Höchstens so viele Bilder je Modellaufruf; längere Karten werden in mehreren Aufrufen gelesen (IONOS: 4) | 0 (unbegrenzt) |
 | `ORGANIZATIONS_PER_USER_LIMIT` | Höchstzahl Organisationen, in denen ein Benutzer Mitglied sein darf (Anlegen und Einladung annehmen); 0 = unbegrenzt | 5 |
 | `MEMBERS_PER_ORGANIZATION_LIMIT` | Höchstzahl Mitglieder je Organisation, aktive Mitglieder plus offene Einladungen; 0 = unbegrenzt | 10 |
-| `TSE_PROVIDER` | Cloud-TSE: `none` oder `swissbit` (siehe „Cloud-TSE“) | none |
+| `TSE_PLUGIN_URL` / `TSE_PLUGIN_SECRET` | Cloud-TSE: Adresse und gemeinsames Secret des TSE-Plugins im internen Netz (siehe „Cloud-TSE“, `docs/plugins.md`). Ohne beide keine TSE | – |
+| `TSE_PROVIDER` | Nur Entwicklung/Tests: `fake` = simulierte TSE (in Produktion ignoriert). Alte Werte wie `swissbit` schalten nichts mehr ein | none |
 | `TSE_COMING_SOON` | `true`: ohne eingerichteten Provider kündigt die gehostete Installation die Cloud-TSE als „Bald verfügbar“ an (`availability: 'coming_soon'`); eigene Installationen ignorieren den Wert | false |
 | `TSE_LIFECYCLE` | `monthly` (TSE läuft für den Monat der Veranstaltung, Abmeldung am letzten Tag 20:00 Berlin; `per_event` = alter Name) oder `persistent` (TSE bleibt aktiv) | monthly |
-| `TSE_KEEP_WINDOW_MONTHS` | Nur `monthly`: TSE zum Monatsende behalten, wenn die nächste bezahlte Veranstaltung in einem der nächsten N Kalendermonate beginnt (Paket S: 10 € Aktivierung vs. 3,90 €/Monat; die Leermonate trägt der Betreiber). 1 = nur Folgemonat, 0 = nie, max. 12 | 3 |
-| `SWISSBIT_BASE_URL` | Swissbit Cloud-TSE 2 (Dev: `https://dev.web-tse.de`) | https://web-tse.de |
-| `SWISSBIT_VENDOR_CLIENT` / `SWISSBIT_VENDOR_SECRET` | Vendor-Zugang (Billing API: Credit Token anlegen, Nutzungsbericht, Notfall-Deaktivierung) | – |
-| `SWISSBIT_CREDIT_CLIENT_ID` / `SWISSBIT_CREDIT_CLIENT_SECRET` | Credit Token der Plattform, legt TSEs an (`pnpm tse:create-credit-token`) | – |
-| `SWISSBIT_PRODUCT_TYPE` | Produkttyp aus `validProductTypes` des Credit Tokens (z. B. 850007 = M) | – |
+| `TSE_KEEP_WINDOW_MONTHS` | Nur `monthly`: TSE zum Monatsende behalten, wenn die nächste bezahlte Veranstaltung in einem der nächsten N Kalendermonate beginnt (z. B. 10 € Aktivierung vs. 3,90 €/Monat; die Leermonate trägt der Betreiber). 1 = nur Folgemonat, 0 = nie, max. 12 | 3 |
 | `TSE_ENCRYPTION_KEY` | Schlüssel für die Access Tokens der TSEs (leer: `TWO_FACTOR_ENCRYPTION_KEY`) — sichern! | – |
 | `TSE_EXPORT_DIR` | Ablage der TAR-Exporte und des DSFinV-K-Archivs (nicht öffentlich, nie im Upload-Verzeichnis) | `PRIVATE_STORAGE_DIR/tse-exports` |
 | `TSE_TX_TIMEOUT_MS` / `TSE_SIGN_BUDGET_MS` / `TSE_ADMIN_TIMEOUT_MS` | Zeitlimit je Transaktionsaufruf / Gesamtbudget je Vorgang / Verwaltung | 5000 / 8000 / 15000 |
@@ -634,11 +631,18 @@ An die Nachricht hängt OpenEOS einen Block `-- Kontext --` (Verein, Org-ID, Ben
 
 **Lokal testen:** `node scripts/fake-zammad.mjs` startet einen nachgebauten Zammad auf `http://127.0.0.1:4020/api/v1` (Token `dev-token`) mit Steuer-Endpunkten für Agenten-Antworten, interne Notizen, Status und Ausfall (siehe Kopf der Datei).
 
-## Cloud-TSE (Swissbit)
+## Cloud-TSE
 
-Kassensicherung nach § 146a AO über die Swissbit Cloud-TSE 2 — als
-Integration `tse` wie SumUp (Plan und API-Vertrag:
-`tse-swissbit-plan.md` §8 im Projektordner).
+Kassensicherung nach § 146a AO über eine Cloud-TSE — als Integration
+`tse` wie SumUp. Die gesamte Fachlogik (TSE je Organisation, Signatur,
+Ausfall, Monatszyklus, Exporte, DSFinV-K, Belege) liegt hier im Kern. Die
+Anbindung an einen TSE-Hersteller ist **nicht** Teil dieses Repositorys:
+sie läuft als eigener Dienst (Plugin) neben der API, angesprochen über
+HTTP/JSON nach `docs/plugins.md` (Schnittstelle `TseProvider` in
+`src/modules/tse/provider/`). Das gehostete OpenEOS betreibt ein solches
+Plugin; **eigene Installationen haben keine Cloud-TSE**, solange sie kein
+Plugin bereitstellen (Integration nicht einschaltbar, siehe „Eigene
+Installation: Bargeld und TSE“).
 
 - **Je Organisation eine TSE mit genau einem Client** (`OEOS-<12 Hex der
   Org-ID>`). Kassen-Geräte sind Terminals dieser einen Kasse; das Gerät
@@ -689,11 +693,11 @@ Integration `tse` wie SumUp (Plan und API-Vertrag:
   Übersicht für die Mitteilung (je Betriebsstätte, fehlende Angaben):
   `GET /organizations/:id/legal/elster`; Auftrag:
   `GET|PUT /organizations/:id/legal/tax-notification-mandate`.
-- **Lebenszyklus `monthly`** (Standard): Swissbit berechnet volle Monate.
+- **Lebenszyklus `monthly`** (Standard): Der Anbieter berechnet volle Monate.
   Die TSE läuft deshalb für den Kalendermonat ihrer Veranstaltung (weitere
   Veranstaltungen im selben Monat nutzen sie mit) und wird am letzten Tag
   um 20:00 (Berlin) abgemeldet (`planned_deactivation_at`): ab 18:00
-  Kassenabschlüsse und Abschlussexport, ab 20:00 `disableSecureElement`
+  Kassenabschlüsse und Abschlussexport, ab 20:00 Abschaltung
   (Grund `monthly_cycle`, Protokoll mit Zeitraum), danach holt der
   Export-Lauf den automatischen Abmelde-Export ab. Laufen um 20:00 die
   Geschäftstage (6–6 Uhr) einer bezahlten Veranstaltung, bleibt die TSE
@@ -709,25 +713,35 @@ Integration `tse` wie SumUp (Plan und API-Vertrag:
   ohne bezahlte Veranstaltung → Mail (nicht, wenn sie für eine Veranstaltung
   im Fenster behalten wurde).
 - **Exporte**: Täglich 06:15 (Berlin) holt der Server alle Exporte (auch
-  Swissbits automatische Nachtexporte) als TAR mit SHA-256 nach
+  automatische Exporte des Anbieters) als TAR mit SHA-256 nach
   `TSE_EXPORT_DIR/<org>/<seriennummer>/<zeitraum>_<zufall>.tar` und löscht sie erst
-  danach bei Swissbit (sonst nimmt Swissbit keine neuen Exporte an).
+  danach beim Anbieter (manche Anbieter nehmen sonst keine neuen Exporte an).
   Der Ordner liegt in der privaten Ablage und wird nie ausgeliefert. **Aufbewahrung 10
   Jahre** — den Ordner ins Backup aufnehmen.
 
 Einrichtung:
 
-1. Vendor-Zugang von Swissbit in `SWISSBIT_VENDOR_CLIENT`/`SECRET`.
-2. Einmal einen Credit Token anlegen und die ausgegebenen Zeilen in die
-   `.env` übernehmen (das Secret zeigt Swissbit nur einmal):
-   `pnpm -s tse:create-credit-token > swissbit-credit.env`
-   (Optionen `--remaining-tses N`, `--product-types 850007,850006`).
-   Im Produktions-Container ohne Dev-Abhängigkeiten:
-   `node dist/scripts/tse-create-credit-token.js > swissbit-credit.env`.
-3. `SWISSBIT_PRODUCT_TYPE` aus den ausgegebenen `validProductTypes`
-   wählen, `TSE_PROVIDER=swissbit`, `TSE_ENCRYPTION_KEY` setzen und sichern.
+1. Den TSE-Plugin-Dienst im internen Netz starten (nicht über den Reverse
+   Proxy erreichbar). Die Zugangsdaten des Herstellers stehen nur im
+   Plugin, nie in der API.
+2. In der API `TSE_PLUGIN_URL` (z. B. `http://openeos-tse-plugin:8080`) und
+   `TSE_PLUGIN_SECRET` (gleicher Wert wie im Plugin, `openssl rand -hex 32`)
+   setzen, dazu `TSE_ENCRYPTION_KEY` (sichern!). Beim Start meldet die API
+   Name, Version und Fähigkeiten des Plugins.
+3. Reihenfolge beim Update: erst das Plugin, dann die API.
 
-Noch ohne Swissbit-Vertrag: `TSE_PROVIDER=none` und `TSE_COMING_SOON=true`
+Frühere Einstellungen `TSE_PROVIDER=swissbit` und `SWISSBIT_*` gibt es in
+der API nicht mehr: die API startet weiter, die Cloud-TSE bleibt aber aus,
+und das Log sagt, was zu tun ist. Bestehende TSEs (Seriennummer und
+verschlüsseltes Token in `tse_units`) laufen nach dem Umstieg unverändert
+über das Plugin weiter.
+
+Entwicklung und Tests: `TSE_PROVIDER=fake` simuliert eine Cloud-TSE im
+Speicher (`FakeTseProvider`, Signaturen ohne fiskalischen Wert; mit
+`NODE_ENV=production` ignoriert). Vertragstests des HTTP-Clients:
+`pnpm test -- http-tse-provider`.
+
+Noch ohne Anbieter: `TSE_PROVIDER=none` und `TSE_COMING_SOON=true`
 (nur gehostet, `DEPLOYMENT_MODE` ungleich `selfhosted`). Dann melden
 `GET /organizations/:id/tse` und die `tse`-Kurzfassung der Organisation
 `available: false` mit `availability: 'coming_soon'` (sonst
@@ -736,21 +750,19 @@ Deutschland hat den Grund `tse_coming_soon` statt `tse_required`, und der
 Kaufdialog meldet `tse.comingSoon` statt der TSE-Frage. Die Oberfläche
 zeigt „Bald verfügbar“ statt „nicht eingerichtet“.
 
-Test gegen die Swissbit-Entwicklungsumgebung (nie in CI; nutzt den
-Zustand in `~/.config/openeos/swissbit-dev-state.json` und legt höchstens
-dann eine TSE an, wenn keine mehr existiert):
-`SWISSBIT_INTEGRATION=1 pnpm test -- swissbit.integration`.
-
 ## Eigene Installation: Bargeld und TSE
 
 Eine eigene Installation (`DEPLOYMENT_MODE=selfhosted`) hat alle Funktionen
 der Software – aber ohne Cloud-TSE und ohne automatische Kassenmeldung ans
 Finanzamt:
 
-- **Cloud-TSE**: Die Swissbit Cloud-TSE gibt es nur im gehosteten Angebot
-  (app.openeos.de) über den Vertrag von OpenEOS; an eigene Installationen
-  wird sie nicht weitergegeben. Wer selbst einen Vertrag mit Swissbit hat,
-  kann sie wie oben beschrieben einrichten (`TSE_PROVIDER=swissbit`).
+- **Cloud-TSE**: Die Cloud-TSE gibt es nur im gehosteten Angebot
+  (app.openeos.de). Die Anbindung an den TSE-Hersteller ist ein
+  geschlossenes Plugin des gehosteten Dienstes und nicht Teil dieses
+  Repositorys; an eigene Installationen wird sie nicht weitergegeben. Wer
+  einen eigenen TSE-Vertrag hat, kann ein eigenes Plugin nach
+  `docs/plugins.md` schreiben und wie oben beschrieben einbinden
+  (`TSE_PLUGIN_URL`/`TSE_PLUGIN_SECRET`).
 - **Kassenmeldung (ERiC/ELSTER)**: ERiC darf nicht weitergegeben werden
   (Lizenz). Die automatische Meldung braucht eine eigene Registrierung als
   Softwarehersteller bei ELSTER mit eigener Hersteller-ID; sonst meldest du
