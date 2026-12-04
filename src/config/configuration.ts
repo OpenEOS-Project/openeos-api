@@ -151,6 +151,13 @@ export default () => ({
     // Preis je Veranstaltungstag. Eine mehrtaegige Veranstaltung kostet
     // entsprechend ein Vielfaches davon.
     eventPriceEur: parseFloat(process.env.EVENT_PRICE_EUR || '25'),
+    // Monatsdeckel: der Tagespreis kostet je Organisation und Kalendermonat
+    // (Geschaeftstage, Zeitzone der Organisation) hoechstens so viel.
+    // 0 = kein Deckel. Siehe monthly-price-cap.ts.
+    monthlyCapEur: Math.max(
+      0,
+      parseFloat(process.env.BILLING_MONTHLY_CAP_EUR ?? '149') || 0,
+    ),
     // Tageswechsel fuer die Abrechnung, Stunde in der Zeitzone der
     // Organisation: ein Veranstaltungstag laeuft von 6 bis 6 Uhr, eine Nacht
     // bis 2 Uhr zaehlt noch zum Vortag. Siehe countBillableDays.

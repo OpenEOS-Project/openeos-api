@@ -49,7 +49,8 @@ export class BookingConfirmationService {
   async send(input: {
     event: Event;
     organization: Organization;
-    paymentMethod: 'stripe' | 'invoice';
+    /** `none`: im Monatsdeckel enthalten, nichts zu zahlen. */
+    paymentMethod: 'stripe' | 'invoice' | 'none';
     amount: number;
     invoiceNumber?: string | null;
   }): Promise<void> {

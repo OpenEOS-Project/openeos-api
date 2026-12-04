@@ -20,6 +20,7 @@ import { GatewayService } from '../gateway/gateway.service';
 import { EventBillingService } from './event-billing.service';
 import { BillingAuditService } from './billing-audit.service';
 import { StripeInvoiceService } from './stripe-invoice.service';
+import type { MonthlyPriceCapService } from './monthly-price-cap.service';
 import type { TseMonthlyCycleService } from '../tse/tse-monthly-cycle.service';
 import {
   EventUnlockCancellationService,
@@ -173,6 +174,8 @@ describe('EventUnlockCancellationService', () => {
       };
       /** Veranstaltungen fuer freeCancellationDeadlines. */
       events?: Event[];
+      /** Monatsdeckel: wer am Deckel dieser Freischaltung haengt. */
+      capDependents?: { id: string; name: string; month: string }[];
     } = {},
   ) {
     const event = options.event ?? paidEvent();
@@ -213,6 +216,10 @@ describe('EventUnlockCancellationService', () => {
     const manager = {
       query: jest.fn((sql: string) => {
         if (sql.includes('FOR UPDATE')) log.push('lock');
+        if (sql.includes('pg_advisory_xact_lock')) log.push('org-lock');
+        if (sql.includes('SELECT organization_id')) {
+          return Promise.resolve([{ organization_id: ORG }]);
+        }
         return Promise.resolve([]);
       }),
       getRepository: jest.fn((entity: unknown) => {
@@ -346,6 +353,11 @@ describe('EventUnlockCancellationService', () => {
       gateway as unknown as GatewayService,
       audit as unknown as BillingAuditService,
       options.tseCycle as unknown as TseMonthlyCycleService,
+      (options.capDependents
+        ? {
+            dependentsOf: jest.fn().mockResolvedValue(options.capDependents),
+          }
+        : undefined) as unknown as MonthlyPriceCapService,
     );
 
     return {
@@ -1507,6 +1519,76 @@ describe('EventUnlockCancellationService', () => {
       await expect(
         used.service.freeCancellationDeadlines(ORG, [EVENT_ID], IN_TIME),
       ).resolves.toEqual(new Map());
+    });
+  });
+
+  describe('Monatsdeckel', () => {
+    const dependents = [
+      { id: 'event-2', name: 'Kinderfest', month: '2026-09' },
+    ];
+
+    it('describe: andere haengen am Deckel → gesperrt, mit Namen', async () => {
+      const { service, event } = setup({ capDependents: dependents });
+      const info = await service.describe(event, organization(), IN_TIME);
+      expect(info.allowed).toBe(false);
+      expect(info.blockedReason).toBe('month_cap_dependency');
+      expect(info.capDependents).toEqual(dependents);
+    });
+
+    it('die Organisation kann nicht stornieren, solange andere am Deckel haengen', async () => {
+      const { service, stripe, saved, log } = setup({
+        capDependents: dependents,
+      });
+      await expect(
+        service.cancelForOrganization(ORG, EVENT_ID, admin, IN_TIME),
+      ).rejects.toMatchObject({
+        response: {
+          reason: 'EVENT_CANCELLATION_CAP_DEPENDENCY',
+          params: { events: 'Kinderfest' },
+        },
+      });
+      expect(stripe.createRefund).not.toHaveBeenCalled();
+      expect(stripe.createCreditNoteWithRefund).not.toHaveBeenCalled();
+      expect(saved).toHaveLength(0);
+      // Dieselbe Sperre je Organisation wie beim Kauf, vor der Zeilensperre.
+      expect(log.slice(0, 2)).toEqual(['org-lock', 'lock']);
+    });
+
+    it('ohne Abhaengige: Storno gibt den Deckel frei', async () => {
+      const { service, eventTx } = setup({ capDependents: [] });
+      await service.cancelForOrganization(ORG, EVENT_ID, admin, IN_TIME);
+      const savedEvent: Event = eventTx.save.mock.calls[0][0];
+      expect(savedEvent.billingStatus).toBe('none');
+      expect(savedEvent.billingBreakdown).toBeNull();
+    });
+
+    it('die Plattform darf trotzdem stornieren', async () => {
+      const { service, saved } = setup({ capDependents: dependents });
+      await service.cancelForPlatform(
+        EVENT_ID,
+        admin,
+        { reason: 'Kulanz' },
+        IN_TIME,
+      );
+      expect(saved).toHaveLength(1);
+    });
+
+    it('im Deckel kostenlos freigeschaltet: Storno ohne Erstattung', async () => {
+      const free = paidEvent({
+        priceCharged: 0,
+        stripeCheckoutSessionId: null,
+      });
+      const { service, stripe, saved, eventTx } = setup({
+        event: free,
+        capDependents: [],
+      });
+      const info = await service.describe(free, organization(), IN_TIME);
+      expect(info.allowed).toBe(true);
+      await service.cancelForOrganization(ORG, EVENT_ID, admin, IN_TIME);
+      expect(stripe.createRefund).not.toHaveBeenCalled();
+      expect(stripe.getCheckoutSessionForRefund).not.toHaveBeenCalled();
+      expect(saved[0].amount).toBe(0);
+      expect(eventTx.save.mock.calls[0][0].billingStatus).toBe('none');
     });
   });
 });

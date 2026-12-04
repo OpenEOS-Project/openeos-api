@@ -37,6 +37,7 @@ import { GatewayService } from '../gateway/gateway.service';
 import type { FreeCancellationPolicy } from '../tse/tse-free-cancellation';
 import { TseMonthlyCycleService } from '../tse/tse-monthly-cycle.service';
 import { AuditActor, BillingAuditService } from './billing-audit.service';
+import { MonthlyPriceCapService } from './monthly-price-cap.service';
 import {
   EventInvoiceSummary,
   invoiceSummaryOf,
@@ -50,7 +51,10 @@ export type CancellationBlock =
   | 'not_paid'
   | 'deadline_passed'
   | 'has_orders'
-  | 'online_refund_unavailable';
+  | 'online_refund_unavailable'
+  /* Monatsdeckel: andere Freischaltungen im selben Monat waren nur wegen
+     dieser so guenstig — erst die spaeteren stornieren (siehe capDependents). */
+  | 'month_cap_dependency';
 
 export interface CancellationInfo {
   allowed: boolean;
@@ -65,6 +69,11 @@ export interface CancellationInfo {
    * gesetzt, sonst fehlt die Angabe.
    */
   tseWillBeDeactivated?: boolean;
+  /**
+   * Bei `month_cap_dependency`: die Veranstaltungen, die am Monatsdeckel
+   * dieser Freischaltung haengen.
+   */
+  capDependents?: { id: string; name: string; month: string }[];
 }
 
 /** Was Oberflaeche und Antworten von einer Stornierung zu sehen bekommen. */
@@ -272,7 +281,34 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
        Veranstaltung sie braucht (Tests ohne TSE-Modul lassen es weg). */
     @Optional()
     private readonly tseCycle?: TseMonthlyCycleService,
+    /* Optional wie tseCycle: ohne den Dienst (Tests) kein Monatsdeckel. */
+    @Optional()
+    private readonly monthlyCap?: MonthlyPriceCapService,
   ) {}
+
+  /**
+   * Monatsdeckel: haengen andere Freischaltungen am Deckel dieser? Dann
+   * waeren sie nach dem Storno zu billig gewesen (kaufen, eine zweite im
+   * Deckel gratis dazu, die erste kostenlos stornieren). Die Organisation
+   * storniert erst die spaeteren; die Plattform darf trotzdem.
+   */
+  private async capDependentsOf(
+    event: Event,
+    organization: Organization | null,
+    manager?: EntityManager,
+  ): Promise<{ id: string; name: string; month: string }[]> {
+    if (!this.monthlyCap || !organization) return [];
+    return this.monthlyCap.dependentsOf(event, organization, manager);
+  }
+
+  /** Mit 0 € freigeschaltet (im Monatsdeckel enthalten): nichts zu erstatten. */
+  private static isFreeUnlock(event: Event): boolean {
+    return (
+      event.billingStatus === 'paid' &&
+      Number(event.priceCharged ?? 0) === 0 &&
+      !event.stripeCheckoutSessionId
+    );
+  }
 
   private timezoneOf(organization: Organization | null): string {
     return organization?.settings?.timezone || DEFAULT_TIMEZONE;
@@ -307,9 +343,14 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
     if (orders > 0) return info('has_orders');
     if (
       event.billingStatus === 'paid' &&
+      !EventUnlockCancellationService.isFreeUnlock(event) &&
       (!this.stripeService.isConfigured || !event.stripeCheckoutSessionId)
     ) {
       return info('online_refund_unavailable');
+    }
+    const dependents = await this.capDependentsOf(event, organization);
+    if (dependents.length > 0) {
+      return { ...info('month_cap_dependency'), capDependents: dependents };
     }
     // Stripe-Rechnung: stornieren bzw. gutschreiben geht nur ueber Stripe.
     if (event.stripeInvoiceId && !this.stripeService.isConfigured) {
@@ -555,6 +596,21 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
        Erstattung zurueck statt einer zweiten. */
     const outcome = await this.eventRepository.manager.transaction(
       async (manager: EntityManager) => {
+        /* Monatsdeckel: dieselbe Sperre je Organisation wie beim Kauf,
+           vor der Zeilensperre (gleiche Reihenfolge wie beim Kauf). */
+        if (this.monthlyCap) {
+          const rows: { organization_id: string }[] = await manager.query(
+            `SELECT organization_id FROM events WHERE id = $1`,
+            [eventId],
+          );
+          const row = rows[0];
+          if (row?.organization_id) {
+            await MonthlyPriceCapService.lockInTransaction(
+              manager,
+              row.organization_id,
+            );
+          }
+        }
         await manager.query(`SELECT id FROM events WHERE id = $1 FOR UPDATE`, [
           eventId,
         ]);
@@ -634,6 +690,27 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
           });
         }
 
+        if (!platform) {
+          const dependents = await this.capDependentsOf(
+            event,
+            organization,
+            manager,
+          );
+          if (dependents.length > 0) {
+            const names = [...new Set(dependents.map((d) => d.name))];
+            throw new BadRequestException({
+              code: ErrorCodes.VALIDATION_ERROR,
+              reason: ErrorReasons.EVENT_CANCELLATION_CAP_DEPENDENCY,
+              message: `Diese Freischaltung trägt den Monatsdeckel für ${names
+                .map((n) => `„${n}“`)
+                .join(
+                  ', ',
+                )}. Storniere zuerst ${names.length === 1 ? 'diese Veranstaltung' : 'diese Veranstaltungen'} oder wende dich an den Support.`,
+              params: { events: names.join(', ') },
+            });
+          }
+        }
+
         /* Betrag: was von dieser Freischaltung noch nicht (per Kulanz)
            erstattet ist; die Plattform kann weniger waehlen. */
         const charged = Number(event.priceCharged ?? 0);
@@ -668,7 +745,8 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
             statusChanged: false,
           };
         }
-        if (platform) {
+        const freeUnlock = EventUnlockCancellationService.isFreeUnlock(event);
+        if (platform && !(freeUnlock && earlier.count === 0)) {
           if (remainingCents <= 0) {
             throw new BadRequestException({
               code: ErrorCodes.VALIDATION_ERROR,
@@ -752,7 +830,7 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
           record.refundVia = 'manual';
         }
 
-        if (previousBillingStatus === 'paid') {
+        if (previousBillingStatus === 'paid' && !freeUnlock) {
           Object.assign(
             record,
             await this.refundStripePayment(event, {
@@ -782,6 +860,8 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
           event.paidAt = null;
           event.priceCharged = null;
           event.billedDays = null;
+          // Gibt den Monatsdeckel frei.
+          event.billingBreakdown = null;
           // Der TSE-Zuschlag steckt in priceCharged und ist mit erstattet.
           event.tseIncluded = null;
           event.tseSurcharge = null;

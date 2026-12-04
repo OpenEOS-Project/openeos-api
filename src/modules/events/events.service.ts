@@ -69,6 +69,11 @@ import {
 } from './event-phase.service';
 import { EventPhaseInfo } from '../../common/utils/event-phase.util';
 import { assertNotDemoEvent } from './demo-event.policy';
+import { MonthlyPriceCapService } from './monthly-price-cap.service';
+import {
+  reallocateForNewDates,
+  type BillingBreakdown,
+} from './monthly-price-cap';
 import { DemoEventService } from './demo/demo-event.service';
 
 @Injectable()
@@ -106,6 +111,9 @@ export class EventsService {
     // Demo-Veranstaltungen werden hart geloescht (demo-event.service.ts).
     @Optional()
     private readonly demoEvents?: DemoEventService,
+    // Monatsdeckel beim Verschieben bezahlter Veranstaltungen.
+    @Optional()
+    private readonly monthlyCap?: MonthlyPriceCapService,
   ) {}
 
   private get copier(): EventCopyService {
@@ -212,10 +220,13 @@ export class EventsService {
     event: Event,
     nextStart: Date | null,
     nextEnd: Date | null,
-  ): Promise<void> {
+  ): Promise<{
+    billingBreakdown: BillingBreakdown;
+    billedDays: number;
+  } | null> {
     // Ohne Abrechnung gibt es keine bezahlte Dauer, die sich ausdehnen liesse.
-    if (!this.deployment.billingEnabled) return;
-    if (!EVENT_PAID_BILLING_STATUSES.includes(event.billingStatus)) return;
+    if (!this.deployment.billingEnabled) return null;
+    if (!EVENT_PAID_BILLING_STATUSES.includes(event.billingStatus)) return null;
 
     const organization = await this.organizationRepository.findOne({
       where: { id: event.organizationId },
@@ -225,6 +236,15 @@ export class EventsService {
     const dayStartHour = normalizeBusinessDayStartHour(
       this.configService.get<number>('billing.businessDayStartHour'),
     );
+
+    if (organization && this.monthlyCap && this.monthlyCap.monthlyCap > 0) {
+      return this.assertPaidPeriodWithinCap(
+        event,
+        organization,
+        nextStart,
+        nextEnd,
+      );
+    }
 
     const paidDays = Math.max(
       event.billedDays ?? 0,
@@ -245,6 +265,88 @@ export class EventsService {
         params: { paidDays, requestedDays: nextDays },
       });
     }
+    return null;
+  }
+
+  /**
+   * Mit Monatsdeckel zaehlt das Geld, nicht die Tage: ein neuer Zeitraum
+   * ist erlaubt, wenn er mit dem Deckel nicht mehr kostet als bezahlt
+   * (siehe reallocateForNewDates) — 12 Tage im Dezember auf 20 verlaengern
+   * kostet nichts, eine im Deckel kostenlose Veranstaltung in einen leeren
+   * Monat schieben dagegen schon. Die neue Aufteilung wird gespeichert.
+   */
+  private async assertPaidPeriodWithinCap(
+    event: Event,
+    organization: Organization,
+    nextStart: Date | null,
+    nextEnd: Date | null,
+  ): Promise<{
+    billingBreakdown: BillingBreakdown;
+    billedDays: number;
+  } | null> {
+    const cap = this.monthlyCap!;
+    const monthlyCap = cap.monthlyCap;
+    const pricePerDay = cap.dayPriceOf(organization);
+    const stored = cap.breakdownOf(event, organization, pricePerDay);
+    // Altfall ohne Deckel beim Kauf: bezahlt ist Tage × Tagespreis.
+    const previous: BillingBreakdown = {
+      ...stored,
+      pricePerDay: stored.pricePerDay || pricePerDay,
+      monthlyCap: stored.monthlyCap || monthlyCap,
+    };
+    const monthDays = cap.monthDaysOf(organization, nextStart, nextEnd);
+    const unchanged =
+      monthDays.length === previous.months.length &&
+      monthDays.every(
+        (m, i) =>
+          m.month === previous.months[i].month &&
+          m.days <= previous.months[i].days,
+      );
+    if (unchanged) return null;
+
+    const months = [
+      ...new Set([
+        ...monthDays.map((m) => m.month),
+        ...previous.months.map((m) => m.month),
+      ]),
+    ];
+    const usage = await cap.usage(organization, months, {
+      excludeEventId: event.id,
+      pricePerDay,
+    });
+    const result = reallocateForNewDates({ previous, monthDays, usage });
+    const nextDays = monthDays.reduce((sum, m) => sum + m.days, 0);
+    const paidDays = previous.months.reduce((sum, m) => sum + m.days, 0);
+    if (result.extra > 0 || result.stranded.length > 0) {
+      const currency = organization.settings?.currency || 'EUR';
+      const money = new Intl.NumberFormat('de-DE', {
+        style: 'currency',
+        currency,
+      });
+      const extra =
+        result.extra > 0
+          ? result.extra
+          : result.stranded.reduce((sum, m) => sum + m.shortfall, 0);
+      throw new BadRequestException({
+        code: ErrorCodes.VALIDATION_ERROR,
+        reason: ErrorReasons.EVENT_PAID_PERIOD_COSTS_MORE,
+        message:
+          result.stranded.length > 0 && result.extra === 0
+            ? 'Andere Veranstaltungen im selben Monat sind nur dank dieser Freischaltung im Monatsdeckel. Verschieben in einen anderen Monat geht deshalb nicht – wende dich bei Fragen an den Support.'
+            : `Mit dem neuen Zeitraum kostet die Freischaltung ${money.format(extra)} mehr (vor Nachlass), als bezahlt ist. Wähle einen Zeitraum innerhalb dessen, was bezahlt ist, oder wende dich an den Support.`,
+        params: {
+          extra: Math.round(extra * 100) / 100,
+          currency,
+          paidDays,
+          requestedDays: nextDays,
+          monthlyCap,
+        },
+      });
+    }
+    return {
+      billingBreakdown: { ...previous, months: result.months },
+      billedDays: Math.max(event.billedDays ?? 0, nextDays),
+    };
   }
 
   async create(
@@ -712,7 +814,15 @@ export class EventsService {
           organization,
         );
       }
-      await this.assertPaidDurationNotExtended(event, nextStart, nextEnd);
+      const rebilled = await this.assertPaidDurationNotExtended(
+        event,
+        nextStart,
+        nextEnd,
+      );
+      if (rebilled) {
+        event.billingBreakdown = rebilled.billingBreakdown;
+        event.billedDays = rebilled.billedDays;
+      }
       event.startDate = nextStart;
       event.endDate = nextEnd;
       event.isPermanent = nextPermanent;

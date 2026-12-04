@@ -271,6 +271,48 @@ export function countBillableDays(
 }
 
 /**
+ * Die abgerechneten Veranstaltungstage (siehe countBillableDays) nach
+ * Kalendermonat: `[{ month: 'YYYY-MM', days }]`, aufsteigend, nur Monate
+ * mit Tagen. Die Summe ist immer countBillableDays.
+ *
+ * Zugeordnet wird nach Geschaeftstag: die Nacht vom 31. auf den 1. bis
+ * 6 Uhr gehoert zum alten Monat. Ausnahme reine Daten: das Formular
+ * schickt Mitternacht, und countBillableDays zaehlt sie zwar richtig, aber
+ * um einen Tag nach vorn verschoben (Beginn 0 Uhr = Vortag). Fuer die
+ * Monate zaehlt dann der Kalendertag des Beginns — ein Markt vom 1. bis
+ * 31. Dezember liegt ganz im Dezember, nicht mit einem Tag im November.
+ * Gerechnet wird ueber die Wanduhrzeit, die Zeitumstellung verschiebt
+ * nichts.
+ */
+export function countBillableDaysByMonth(
+  startDate: Date | string | null | undefined,
+  endDate: Date | string | null | undefined,
+  timeZone: string,
+  dayStartHour: number = DEFAULT_BUSINESS_DAY_START_HOUR,
+): { month: string; days: number }[] {
+  const range = readRange(startDate, endDate);
+  if (!range) return [];
+  const hour = normalizeBusinessDayStartHour(dayStartHour);
+  const days = countBillableDays(range.start, range.end, timeZone, hour);
+  const wall = toWallClock(range.start, timeZone);
+  const pureDate =
+    wall.hour === 0 && wall.minute === 0 && range.start.getSeconds() === 0;
+  const firstDay = pureDate
+    ? dayNumber(wall)
+    : businessDayNumber(range.start, timeZone, hour);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const result: { month: string; days: number }[] = [];
+  for (let day = firstDay; day < firstDay + days; day++) {
+    const date = dayToWallClock(day, 0, 0);
+    const month = `${date.year}-${pad(date.month)}`;
+    const last = result[result.length - 1];
+    if (last && last.month === month) last.days += 1;
+    else result.push({ month, days: 1 });
+  }
+  return result;
+}
+
+/**
  * Anzahl der Kalendertage einschliesslich beider Enden: Freitag bis
  * Sonntag sind drei, egal zu welcher Uhrzeit. Das ist die Tagesliste des
  * Shops und des Formulars — und die Regel, nach der vor der Umstellung auf
