@@ -370,11 +370,12 @@ export class TseUnitService {
     if (!isIntegrationEnabled(organization.settings, 'tse')) {
       return result(ErrorCodes.INTEGRATION_DISABLED);
     }
-    // Steuernummer/USt-IdNr. und Anschrift braucht der DSFinV-K-Export
+    // Steuernummer (DE; sonst auch USt-IdNr.) und Anschrift braucht der DSFinV-K-Export
     // (Stamm_Abschluss, § 14 Abs. 4 Nr. 2 UStG) — vor der ersten Signatur.
     const missing = missingMasterData({
       name: '',
       settings: organization.settings,
+      country: organization.country,
     });
     if (missing.length > 0) {
       return result(ErrorCodes.TSE_MASTER_DATA_REQUIRED, { missing });
@@ -967,12 +968,15 @@ export class TseUnitService {
       try {
         const organization = await this.organizationRepository.findOne({
           where: { id: row.organization_id },
-          select: { id: true, settings: true },
+          select: { id: true, settings: true, country: true },
         });
         if (
           organization &&
-          missingMasterData({ name: '', settings: organization.settings })
-            .length > 0
+          missingMasterData({
+            name: '',
+            settings: organization.settings,
+            country: organization.country,
+          }).length > 0
         ) {
           this.logger.warn(
             `Automatic TSE creation for org ${row.organization_id} skipped: tax number/address missing`,

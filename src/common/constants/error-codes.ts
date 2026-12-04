@@ -129,7 +129,7 @@ export const ErrorCodes = {
   // Export noch nicht heruntergeladen oder Datei fehlt — 409
   TSE_EXPORT_NOT_READY: 'TSE_EXPORT_NOT_READY',
   // DSFinV-K / Kassenbuch (openeos-api#102)
-  // Steuernummer/USt-IdNr oder Anschrift fehlt (Stamm_Abschluss) — 409
+  // Steuernummer (DE Pflicht, sonst auch USt-IdNr.) oder Anschrift fehlt (Stamm_Abschluss) — 409
   TSE_MASTER_DATA_REQUIRED: 'TSE_MASTER_DATA_REQUIRED',
   // Kauf/Freischaltung: offizieller Name, Rechnungsanschrift (und bei
   // Cloud-TSE Steuernummer/USt-IdNr.) fehlen — 400, `params.missing`
