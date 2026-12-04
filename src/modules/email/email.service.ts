@@ -1365,6 +1365,29 @@ export class EmailService {
     return this.sendEmail({ to: options.to, subject: options.subject, html });
   }
 
+  /** Warnung an den Betreiber: Kassenmeldung fehlgeschlagen oder ueberfaellig. */
+  async sendTaxOfficeNotificationAlertEmail(options: {
+    to: string;
+    subject: string;
+    intro: string;
+    rows: [string, string][];
+  }): Promise<boolean> {
+    const html = rahmen({
+      kontext: 'Betrieb',
+      titel: `OpenEOS — ${options.subject}`,
+      preheader: options.intro,
+      empfaenger: options.to,
+      appUrl: this.appUrl,
+      inhalt: stapeln(
+        ueberschrift(options.subject),
+        absatz(options.intro),
+        datenblock('Details', options.rows),
+        knopf(`${this.appUrl}/admin/kassenmeldung`, 'Kassenmeldungen öffnen'),
+      ),
+    });
+    return this.sendEmail({ to: options.to, subject: options.subject, html });
+  }
+
   /** Hinweis an den Betreiber: eine Storno-Erstattung ist gescheitert. */
   async sendAdminEventRefundFailedNotification(options: {
     to: string;

@@ -37,6 +37,8 @@ const REVIEWED_PUBLIC: Record<string, string> = {
   'Payment.tokenLines': 'Wertmarken (Positionen)',
   'TseTransaction.tokenTransactionId': 'Wertmarken',
   'Device.verificationCodeExpiresAt': 'nur ein Zeitpunkt',
+  'TaxOfficeNotification.payloadHash': 'Pruefsumme der Mitteilung',
+  'TaxOfficeNotification.semanticHash': 'Pruefsumme der Mitteilung',
 };
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type -- Entity-Klassen jeder Signatur
