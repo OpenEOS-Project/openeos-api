@@ -1422,7 +1422,7 @@ describe('EventUnlockCancellationService', () => {
     });
 
     it('a TSE failure never undoes the refund', async () => {
-      const cycle = tseCycle(() => Promise.reject(new Error('swissbit down')));
+      const cycle = tseCycle(() => Promise.reject(new Error('provider down')));
       const { service, event, saved, stripe } = setup({ tseCycle: cycle });
       const result = await service.cancelForOrganization(
         ORG,

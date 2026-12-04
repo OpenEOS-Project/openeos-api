@@ -779,7 +779,7 @@ export class PaymentsBatchService {
    * Nach dem Commit: zuerst die Kassenbelege ueber die Cloud-TSE
    * signieren (falls aktiv; parallel, mit Zeitbudget, nie blockierend),
    * dann Echtzeit-Events und Bondruck mit den TSE-Daten. Die Zahlungen im
-   * Ergebnis bekommen `tse` (Vertrag: tse-swissbit-plan.md §8).
+   * Ergebnis bekommen `tse` (Vertrag: Cloud-TSE-Plan §8).
    */
   async afterCommit(
     organizationId: string,

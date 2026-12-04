@@ -260,7 +260,7 @@ describe('TseMonthlyCycleService', () => {
     ).toBe('deactivated');
   });
 
-  it('records a failed attempt with backoff and the Swissbit error code', async () => {
+  it('records a failed attempt with backoff and the provider error code', async () => {
     const f = setup();
     f.units.deactivate.mockRejectedValue(
       new ServiceUnavailableException({
@@ -693,9 +693,9 @@ describe('TseMonthlyCycleService — Storno einer Freischaltung', () => {
     );
   });
 
-  it('a Swissbit failure during the deactivation leaves the retry to the cycle', async () => {
+  it('a provider failure during the deactivation leaves the retry to the cycle', async () => {
     const f = setup({ unit: activeUnit });
-    f.units.deactivate.mockRejectedValue(new Error('swissbit down'));
+    f.units.deactivate.mockRejectedValue(new Error('provider down'));
     await expect(
       f.service.onEventUnlockCancelled(cancelled, NOW),
     ).resolves.toBe('deactivating');

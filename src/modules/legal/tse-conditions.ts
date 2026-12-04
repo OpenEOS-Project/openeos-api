@@ -4,7 +4,7 @@ import { TseConfig } from '../tse/tse.config';
 
 /**
  * Einsatzbedingungen der Cloud-TSE (Umgebungsschutzkonzept des
- * TSE-Herstellers), die der Kunde einhalten muss. Den Text liefert Swissbit;
+ * TSE-Herstellers), die der Kunde einhalten muss. Den Text liefert der TSE-Anbieter;
  * bis dahin zeigt „Rechtliches“ einen Platzhalter.
  *
  * Nur bei verfuegbarer Cloud-TSE (`available`) — im Modus „bald

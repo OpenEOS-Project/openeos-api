@@ -15,7 +15,7 @@ import { TseUnitService } from './tse-unit.service';
  * Cloud-TSE „All inclusive“ gegen ein echtes Postgres: das SQL zum
  * Einschalten der Integration (jsonb), Bestand → „Alle Funktionen“ mit
  * Verlauf und Protokoll, und die Automatik fuer genau eine Organisation.
- * Swissbit wird nie gerufen (`createUnit` ist ersetzt).
+ * Der TSE-Anbieter wird nie gerufen (`createUnit` ist ersetzt).
  *
  *   TEST_ORDERS_DATABASE_URL=postgres://openeos:openeos@127.0.0.1:5561/openeos_tseauto_scratch pnpm test -- tse-auto-activation.db
  *

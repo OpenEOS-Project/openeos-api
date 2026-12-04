@@ -22,16 +22,19 @@ import {
 } from '../../database/entities/tse-export.entity';
 import { TseUnit } from '../../database/entities/tse-unit.entity';
 import type { User } from '../../database/entities/user.entity';
-import { errorCodeOf, errorMessageOf } from './swissbit/swissbit.errors';
-import { SwissbitClientProvider } from './swissbit/swissbit-client.provider';
-import type { ExportStatus, TseCredentials } from './swissbit/swissbit.types';
+import { errorCodeOf, errorMessageOf } from './provider/tse-provider.errors';
+import { TseProvider } from './provider/tse-provider';
+import type {
+  ExportStatus,
+  TseCredentials,
+} from './provider/tse-provider.types';
 import { createZip } from '../dsfinvk/dsfinvk-zip';
 import { TseConfig } from './tse.config';
 import { TseCryptoService } from './tse-crypto.service';
 import { TseNotifyService } from './tse-notify.service';
 import { TseUnitService, type RequestMeta } from './tse-unit.service';
 
-const POLL_MS = 5_000; // Swissbit: mindestens 5 s zwischen Abfragen
+const POLL_MS = 5_000; // Anbieter: mindestens 5 s zwischen Abfragen
 const DEFAULT_WAIT_MS = 10 * 60_000;
 /** Deaktivierte TSE: Abschlussexporte bis zu 30 Tage abholbar (+ Puffer). */
 const DEACTIVATED_COLLECT_DAYS = 35;
@@ -41,6 +44,9 @@ export interface TseExportView {
   status: TseExport['status'];
   trigger: TseExport['trigger'];
   serialNumber: string;
+  /** ID des Exports beim TSE-Anbieter. */
+  providerExportId: string;
+  /** @deprecated Alter Name von `providerExportId`, gleicher Wert. */
   swissbitExportId: string;
   filename: string | null;
   sha256: string | null;
@@ -67,11 +73,11 @@ function compact(date: Date): string {
 /**
  * TAR-Exporte der Cloud-TSE (TR-03153) ins eigene Archiv holen.
  *
- * Swissbit-Regeln (api-pos.json „Data Export“): Exporte sind inkrementell
+ * Regeln des Anbieters (Export-Schnittstelle): Exporte sind inkrementell
  * und loeschen die Daten auf der TSE; das TAR bleibt abrufbar, bis wir den
  * Export loeschen. Neue Exporte gehen erst, wenn alle erfolgreichen
  * geloescht sind — deshalb: herunterladen, SHA-256 bilden, ablegen, **erst
- * dann** bei Swissbit loeschen (ausdruecklich so vorgesehen). Swissbit
+ * dann** beim Anbieter loeschen (ausdruecklich so vorgesehen). Der Anbieter
  * exportiert nachts (01:30–05:30) auch selbst; der Lauf um 06:15 holt
  * diese mit ab. Nur der Server exportiert (eine Stelle je TSE).
  */
@@ -86,14 +92,14 @@ export class TseExportService {
     @InjectRepository(TseUnit)
     private readonly unitRepository: Repository<TseUnit>,
     private readonly config: TseConfig,
-    private readonly swissbit: SwissbitClientProvider,
+    private readonly provider: TseProvider,
     private readonly crypto: TseCryptoService,
     private readonly units: TseUnitService,
     private readonly notify: TseNotifyService,
     private readonly cronLock: CronLockService,
   ) {}
 
-  /** Taeglich 06:15 (Berlin), nach den automatischen Swissbit-Exporten. */
+  /** Taeglich 06:15 (Berlin), nach den automatischen Exporten des Anbieters. */
   @Cron('15 6 * * *', { name: 'tse-exports', timeZone: 'Europe/Berlin' })
   async nightlyJob(): Promise<void> {
     if (!this.config.enabled) return;
@@ -175,7 +181,7 @@ export class TseExportService {
     this.running.add(unit.id);
     try {
       const credentials = this.credentials(unit);
-      const client = this.swissbit.client;
+      const client = this.provider;
       const downloaded: TseExport[] = [];
 
       const process = async (list: ExportStatus[]) => {
@@ -185,7 +191,7 @@ export class TseExportService {
             if (!row.remoteDeletedAt) await this.deleteRemote(credentials, row);
             continue;
           }
-          if (status.status === 'success' && status.downloadUrl) {
+          if (status.status === 'success' && status.downloadable) {
             const done = await this.download(unit, row, status);
             if (done) {
               downloaded.push(done);
@@ -227,7 +233,7 @@ export class TseExportService {
           id: exportId,
           status: 'pending',
           createdAt: Math.floor(Date.now() / 1000),
-          downloadUrl: null,
+          downloadable: false,
           filename: null,
           errorCode: null,
           errorMessage: null,
@@ -259,10 +265,10 @@ export class TseExportService {
     },
   ): Promise<TseExport> {
     const existing = await this.exportRepository.findOne({
-      where: { tseUnitId: unit.id, swissbitExportId: status.id },
+      where: { tseUnitId: unit.id, providerExportId: status.id },
     });
     if (existing) return existing;
-    // Exporte, die wir nicht gestartet haben, stammen von Swissbit selbst
+    // Exporte, die wir nicht gestartet haben, stammen vom Anbieter selbst
     // (automatischer Export) bzw. aus der Deaktivierung.
     const trigger: TseExportTrigger =
       options.trigger === 'deactivation' || unit.state === 'deactivated'
@@ -276,10 +282,10 @@ export class TseExportService {
           organizationId: unit.organizationId,
           tseUnitId: unit.id,
           serialNumber: unit.serialNumber ?? '',
-          swissbitExportId: status.id,
+          providerExportId: status.id,
           status: 'pending',
           trigger,
-          swissbitCreatedAt: status.createdAt
+          providerCreatedAt: status.createdAt
             ? new Date(status.createdAt * 1000)
             : null,
           requestedByUserId: options.userId ?? null,
@@ -288,7 +294,7 @@ export class TseExportService {
     } catch (error) {
       if ((error as { code?: string }).code === '23505') {
         const row = await this.exportRepository.findOne({
-          where: { tseUnitId: unit.id, swissbitExportId: status.id },
+          where: { tseUnitId: unit.id, providerExportId: status.id },
         });
         if (row) return row;
       }
@@ -330,8 +336,9 @@ export class TseExportService {
     );
 
     try {
-      const result = await this.swissbit.client.downloadExport(
-        status.downloadUrl!,
+      const result = await this.provider.downloadExport(
+        this.credentials(unit),
+        status.id,
         target,
       );
       if (result.sizeBytes === 0) throw new Error('export file is empty');
@@ -369,7 +376,7 @@ export class TseExportService {
     }
   }
 
-  /** Erst nach erfolgreicher Ablage (Datei + Pruefsumme) bei Swissbit loeschen. */
+  /** Erst nach erfolgreicher Ablage (Datei + Pruefsumme) beim Anbieter loeschen. */
   private async deleteRemote(
     credentials: TseCredentials,
     row: TseExport,
@@ -380,25 +387,22 @@ export class TseExportService {
       const info = await stat(full);
       if (String(info.size) !== String(row.sizeBytes)) {
         this.logger.error(
-          `Export file ${row.filePath} size mismatch – not deleting at Swissbit`,
+          `Export file ${row.filePath} size mismatch – not deleting at the provider`,
         );
         return;
       }
     } catch {
       this.logger.error(
-        `Export file ${row.filePath} missing – not deleting at Swissbit`,
+        `Export file ${row.filePath} missing – not deleting at the provider`,
       );
       return;
     }
     try {
-      await this.swissbit.client.deleteExport(
-        credentials,
-        row.swissbitExportId,
-      );
+      await this.provider.deleteExport(credentials, row.providerExportId);
     } catch (error) {
       if (errorCodeOf(error) !== 'E_JOB_NOT_FOUND') {
         this.logger.warn(
-          `Deleting export ${row.swissbitExportId} at Swissbit failed: ${errorCodeOf(error)} – retry next run`,
+          `Deleting export ${row.providerExportId} at the provider failed: ${errorCodeOf(error)} – retry next run`,
         );
         return;
       }
@@ -599,7 +603,8 @@ export function exportView(row: TseExport, exportDir: string): TseExportView {
     status: row.status,
     trigger: row.trigger,
     serialNumber: row.serialNumber,
-    swissbitExportId: row.swissbitExportId,
+    providerExportId: row.providerExportId,
+    swissbitExportId: row.providerExportId,
     filename: row.filename,
     sha256: row.sha256,
     sizeBytes: row.sizeBytes === null ? null : Number(row.sizeBytes),
