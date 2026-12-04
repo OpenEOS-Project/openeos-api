@@ -134,6 +134,11 @@ services:
       # Zeitzone für stundenbasierte Auswertungen
       REPORT_TIMEZONE: ${REPORT_TIMEZONE:-Europe/Berlin}
 
+      # Kassenmeldung über ein Plugin (docs/plugins.md). Leer = selbst melden.
+      KASSENMELDUNG_PLUGIN_URL: ${KASSENMELDUNG_PLUGIN_URL:-}
+      KASSENMELDUNG_PLUGIN_SECRET: ${KASSENMELDUNG_PLUGIN_SECRET:-}
+      KASSENMELDUNG_ENABLED: ${KASSENMELDUNG_ENABLED:-}
+
       # Cloud-TSE (Swissbit), README „Cloud-TSE“. Leer = nicht gesetzt.
       TSE_PROVIDER: ${TSE_PROVIDER:-none}
       # Gehostet ohne Swissbit-Vertrag: true = „Bald verfuegbar“

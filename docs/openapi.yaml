@@ -11528,6 +11528,173 @@ paths:
       security: *a108
       summary: Ausgewählte Kategorien und Produkte anlegen
       tags: *a109
+  /api/organizations/{id}/tax-office-notifications:
+    get:
+      description: "Mitteilungen über elektronische Aufzeichnungssysteme (§ 146a Abs. 4 AO): `mode` (`automatic` mit Plugin, sonst `manual` = selbst melden), Verfügbarkeit und Testbetrieb des Plugins, Auftrag (`mandate`), Rechtsform, fehlende Angaben, Hinweise des Plugins mit Kenntnisnahme, Soll-Stand je Betriebsstätte (`planned`, mit Vorschau der Angaben) und Verlauf (`notifications`: geplant/gesperrt/übermittelt/fehlgeschlagen, Frist, Transferticket, Übertragungsprotokoll)."
+      operationId: taxOfficeNotifications_overview
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: locale
+          required: false
+          in: query
+          schema:
+            enum:
+              - de
+              - en
+            type: string
+      responses:
+        "200":
+          description: ""
+      security: &a110
+        - JWT-auth: []
+      summary: Kassenmeldung overview (admins)
+      tags: &a111
+        - Tax office notifications
+  /api/organizations/{id}/tax-office-notifications/notices/acknowledge:
+    post:
+      description: Bestätigt die Kenntnisnahme der Hinweise (z. B. Datenschutz-Informationen der Steuerverwaltung) in der angezeigten Fassung. Gespeichert werden Benutzer, Zeitpunkt, IP-Adresse, Browser, Fassung und Prüfsumme. 400 `TAX_OFFICE_NOTICE_OUTDATED`, wenn sich der Text geändert hat.
+      operationId: taxOfficeNotifications_acknowledge
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcknowledgeNoticesDto"
+      responses:
+        "201":
+          description: ""
+      security: *a110
+      summary: Acknowledge the plugin notices (admins)
+      tags: *a111
+  /api/organizations/{id}/tax-office-notifications/legal-form:
+    put:
+      operationId: taxOfficeNotifications_legalForm
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LegalFormDto"
+      responses:
+        "200":
+          description: ""
+      security: *a110
+      summary: Set the legal form used in the notification (admins)
+      tags: *a111
+  /api/organizations/{id}/tax-office-notifications/validate:
+    post:
+      description: Prüft den Soll-Stand je Betriebsstätte beim Plugin, ohne etwas zu übermitteln.
+      operationId: taxOfficeNotifications_validate
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "201":
+          description: ""
+      security: *a110
+      summary: Check the planned notifications with the plugin (admins)
+      tags: *a111
+  /api/organizations/{id}/tax-office-notifications/preview:
+    get:
+      operationId: taxOfficeNotifications_preview
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: establishment
+          required: true
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+      security: *a110
+      summary: Print preview (PDF) of a planned notification (admins)
+      tags: *a111
+  /api/organizations/{id}/tax-office-notifications/{notificationId}/retry:
+    post:
+      operationId: taxOfficeNotifications_retry
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: notificationId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "201":
+          description: ""
+      security: *a110
+      summary: Submit a blocked or failed notification again (admins)
+      tags: *a111
+  /api/organizations/{id}/tax-office-notifications/{notificationId}/receipt:
+    get:
+      operationId: taxOfficeNotifications_receipt
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+        - name: notificationId
+          required: true
+          in: path
+          schema:
+            format: uuid
+            type: string
+      responses:
+        "200":
+          description: ""
+      security: *a110
+      summary: Transmission protocol (PDF) of a submitted notification (admins)
+      tags: *a111
+  /api/admin/tax-office-notifications:
+    get:
+      description: Plugin-Zustand (`/v1/health`) und alle nicht übermittelten Mitteilungen aller Organisationen mit Frist (`overdue`), Fehler und Sperrgrund.
+      operationId: taxOfficeNotificationsAdmin_list
+      parameters: []
+      responses:
+        "200":
+          description: ""
+      security:
+        - JWT-auth: []
+      summary: Open, failed and overdue Kassenmeldungen (super admin)
+      tags:
+        - Admin
   /api/organizations/{id}/dsfinvk:
     get:
       description: "Export nach DSFinV-K 2.4 für Kassen-Nachschau (§ 146b AO) und Außenprüfung: 20 CSV-Dateien, `index.xml` und `gdpdu-01-09-2004.dtd` als ZIP. Zeitraum nach Geschäftstagen (`from`/`to`, 6–6 Uhr) oder Z-Nummern (`zFrom`/`zTo`). Enthält nur abgeschlossene Tage — für den laufenden Tag vorher `POST …/dsfinvk/closings`. Header `X-Checksum-SHA256`. Fehler: 400 DSFINVK_RANGE_INVALID, 404 DSFINVK_NO_CLOSINGS."
@@ -11569,10 +11736,10 @@ paths:
       responses:
         "200":
           description: ""
-      security: &a110
+      security: &a112
         - JWT-auth: []
       summary: DSFinV-K export as ZIP (admins)
-      tags: &a111
+      tags: &a113
         - DSFinV-K
   /api/organizations/{id}/dsfinvk/closings:
     get:
@@ -11606,9 +11773,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a110
+      security: *a112
       summary: Cash point closings (admins)
-      tags: *a111
+      tags: *a113
     post:
       description: "Schließt alle offenen Vorgänge bis jetzt ab (je Geschäftstag ein Abschluss, fortlaufende Z-Nr.). Abschlüsse sind unveränderlich. Fehler: 409 DSFINVK_NOTHING_TO_CLOSE, 409 DSFINVK_PENDING_TRANSACTIONS."
       operationId: dsfinvk_createClosing
@@ -11621,9 +11788,9 @@ paths:
       responses:
         "201":
           description: ""
-      security: *a110
+      security: *a112
       summary: Create a cash point closing now (admins)
-      tags: *a111
+      tags: *a113
   /api/organizations/{id}/vat-status:
     post:
       description: "Kleinunternehmer (`vatExempt: true`) ↔ umsatzsteuerpflichtig (`vatExempt: false`), z. B. „ab sofort umsatzsteuerpflichtig“ beim Überschreiten der Grenzen des § 19 UStG. Schließt vorher alle offenen Vorgänge ab (Kassenabschluss, DSFinV-K Tz. 3), dann Stammdatenwechsel, Protokoll `vat_status_changed`, Verlauf `settings.vatStatusHistory`. Fehler: 409 DSFINVK_PENDING_TRANSACTIONS."
@@ -11643,9 +11810,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a110
+      security: *a112
       summary: Change the VAT status after a cash point closing (admins)
-      tags: *a111
+      tags: *a113
   /api/organizations/{id}/dsfinvk/closings/{closingId}/download:
     get:
       description: ZIP des Abschlusses aus dem Archiv (`TSE_EXPORT_DIR/<org>/dsfinvk/`), Header `X-Checksum-SHA256`.
@@ -11664,9 +11831,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a110
+      security: *a112
       summary: Download the DSFinV-K export of one closing (admins)
-      tags: *a111
+      tags: *a113
   /api/organizations/{id}/cashbook:
     get:
       description: "Kassenbuch eines Geschäftstags (6–6 Uhr): Buchungen (Anfangsbestand, Einlage, Entnahme, Kassensturz) und Soll-Bestand gesamt und je Gerät (Kassenbuch + Barzahlungen − Bar-Erstattungen − Pfand-Auszahlungen)."
@@ -11693,9 +11860,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a110
+      security: *a112
       summary: Cash book of a business day (admins)
-      tags: *a111
+      tags: *a113
     post:
       description: Wie an der Kasse, aber für die ganze Kasse (ohne Gerät). Jede Bargeldbewegung ist ein eigener TSE-gesicherter Beleg. Nur wenn Bargeld erlaubt ist (sonst 403 wie bei Barzahlungen).
       operationId: dsfinvk_createCashbookEntry
@@ -11714,15 +11881,15 @@ paths:
       responses:
         "201":
           description: ""
-      security: *a110
+      security: *a112
       summary: Book a cash book entry for the whole register (admins)
-      tags: *a111
+      tags: *a113
   /api/device-api/cashbook:
     get:
       description: "Heutiger Geschäftstag (6–6 Uhr): Buchungen dieses Geräts und Soll-Bestand seiner Schublade; `cashAllowed` = Bargeld erlaubt (sonst kein Kassenbuch)."
       operationId: deviceCashbook_today
       parameters:
-        - &a112
+        - &a114
           name: X-Device-Token
           in: header
           description: Device authentication token
@@ -11733,13 +11900,13 @@ paths:
         "200":
           description: ""
       summary: Cash book of today for this device
-      tags: &a113
+      tags: &a115
         - Device API
     post:
       description: Anfangsbestand (Wechselgeld), Einlage, Entnahme/Abschöpfung (Geldtransit) oder Kassensturz (gezählter Bestand → Differenz Soll/Ist). Jede Bargeldbewegung ist ein eigener TSE-gesicherter Beleg (Kassenbeleg-V1, `tse` in der Antwort). Nur wenn Bargeld erlaubt ist.
       operationId: deviceCashbook_create
       parameters:
-        - *a112
+        - *a114
         - name: X-Waiter-Session
           in: header
           description: "Token der Bedienungs-Sitzung (POST /device-api/waiter-session). Pflicht, wenn das Gerät im Modus „gemeinsame Kasse“ (`waiterMode: shared`) läuft; sonst 403 WAITER_SESSION_REQUIRED."
@@ -11756,7 +11923,7 @@ paths:
         "201":
           description: ""
       summary: Book a cash book entry at the till
-      tags: *a113
+      tags: *a115
   /api/admin/retention/config:
     get:
       operationId: retentionAdmin_config
@@ -11764,10 +11931,10 @@ paths:
       responses:
         "200":
           description: ""
-      security: &a114
+      security: &a116
         - JWT-auth: []
       summary: Effective retention periods and run mode
-      tags: &a115
+      tags: &a117
         - Admin — Aufbewahrung und Löschung
   /api/admin/retention/runs:
     get:
@@ -11834,9 +12001,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a114
+      security: *a116
       summary: Protocol of deletion runs, newest first
-      tags: *a115
+      tags: *a117
     post:
       operationId: retentionAdmin_start
       parameters: []
@@ -11849,9 +12016,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a114
+      security: *a116
       summary: Run the deletion jobs now (dry run unless dryRun=false or RETENTION_DRY_RUN=false)
-      tags: *a115
+      tags: *a117
   /api/admin/retention/notices:
     get:
       operationId: retentionAdmin_notices
@@ -11873,9 +12040,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a114
+      security: *a116
       summary: Announced closures and deletions of organizations and accounts
-      tags: *a115
+      tags: *a117
   /api/admin/retention/organizations/{organizationId}/keep:
     post:
       operationId: retentionAdmin_keepOrganization
@@ -11888,9 +12055,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a114
+      security: *a116
       summary: Cancel an announced closure for inactivity (counts as activity, period restarts)
-      tags: *a115
+      tags: *a117
   /api/admin/retention/users/{userId}/keep:
     post:
       operationId: retentionAdmin_keepUser
@@ -11903,9 +12070,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a114
+      security: *a116
       summary: Cancel an announced account deletion for inactivity (period restarts)
-      tags: *a115
+      tags: *a117
   /api/admin/retention/organizations/{organizationId}/erasures:
     post:
       operationId: retentionAdmin_erase
@@ -11924,9 +12091,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a114
+      security: *a116
       summary: Erase a specific guest or helper record on the customer’s instruction (logged with reason and executing admin)
-      tags: *a115
+      tags: *a117
   /api/admin/retention/organizations/{organizationId}/purge:
     post:
       operationId: retentionAdmin_purgeOrganization
@@ -11945,9 +12112,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a114
+      security: *a116
       summary: Finally delete an organization now, on the customer’s request (AVV 10.2, AGB 20.5). Requires the exact organization name and a reason; fiscal archive stays; logged as instruction
-      tags: *a115
+      tags: *a117
   /api/users/me/deletion:
     get:
       operationId: accountDeletion_status
@@ -11955,10 +12122,10 @@ paths:
       responses:
         "200":
           description: ""
-      security: &a116
+      security: &a118
         - JWT-auth: []
       summary: What deleting the own account would do (blocking organizations, organizations closed with it, confirmation method)
-      tags: &a117
+      tags: &a119
         - Users
     post:
       operationId: accountDeletion_delete
@@ -11972,9 +12139,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a116
+      security: *a118
       summary: Delete (anonymise) the own account after confirming with password or e-mail code; logs out
-      tags: *a117
+      tags: *a119
   /api/users/me/deletion/code:
     post:
       operationId: accountDeletion_sendCode
@@ -11982,9 +12149,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a116
+      security: *a118
       summary: Send a confirmation code by e-mail
-      tags: *a117
+      tags: *a119
   /api/users/me/deletion/cancel:
     post:
       operationId: accountDeletion_cancel
@@ -11992,9 +12159,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a116
+      security: *a118
       summary: Cancel a scheduled account deletion (restores the account and the organizations deleted with it, until the final deletion)
-      tags: *a117
+      tags: *a119
   /api/organizations/{organizationId}/webhooks/info:
     get:
       description: Ob Webhooks auf diesem Server eingeschaltet sind, Grenzen (Endpunkte je Organisation, Versuche, Aufbewahrung des Protokolls), die aktuelle `apiVersion` der Nutzlast und alle abonnierbaren Ereignisse mit Beschreibung. Scope `webhooks:read`.
@@ -12010,11 +12177,11 @@ paths:
         "200":
           description: ""
       security:
-        - &a118
+        - &a120
           JWT-auth: []
         - API-token: []
       summary: Webhook-Einstellungen des Servers
-      tags: &a119
+      tags: &a121
         - Webhooks
       x-api-token-scope: webhooks:read
   /api/organizations/{organizationId}/webhooks:
@@ -12062,10 +12229,10 @@ paths:
                     createdAt: 2026-11-10T17:55:02.000Z
                     updatedAt: 2026-11-10T18:04:13.511Z
       security:
-        - *a118
+        - *a120
         - API-token: []
       summary: Webhooks auflisten
-      tags: *a119
+      tags: *a121
       x-api-token-scope: webhooks:read
     post:
       description: Legt einen Endpunkt an. Die Adresse muss mit `https://` beginnen und auf öffentliche Adressen zeigen (`400 WEBHOOK_URL_INVALID`, `params.reason`). Das Signatur-Geheimnis (`data.secret`, `whsec_…`) kommt genau einmal in dieser Antwort. Höchstens 10 Endpunkte je Organisation (`409 WEBHOOK_LIMIT_REACHED`). Scope `webhooks:write`.
@@ -12124,10 +12291,10 @@ paths:
         "503":
           description: WEBHOOKS_DISABLED
       security:
-        - *a118
+        - *a120
         - API-token: []
       summary: Webhook anlegen
-      tags: *a119
+      tags: *a121
       x-api-token-scope: webhooks:write
   /api/organizations/{organizationId}/webhooks/{webhookId}:
     get:
@@ -12152,10 +12319,10 @@ paths:
         "200":
           description: ""
       security:
-        - *a118
+        - *a120
         - API-token: []
       summary: Webhook abrufen
-      tags: *a119
+      tags: *a121
       x-api-token-scope: webhooks:read
     patch:
       description: "Ändert Adresse, Beschreibung, Ereignisse oder Schalter. `active: true` schaltet einen automatisch abgeschalteten Endpunkt wieder ein und setzt die Fehlerserie zurück; `active: false` beendet offene Zustellungen. Scope `webhooks:write`."
@@ -12185,10 +12352,10 @@ paths:
         "200":
           description: ""
       security:
-        - *a118
+        - *a120
         - API-token: []
       summary: Webhook ändern
-      tags: *a119
+      tags: *a121
       x-api-token-scope: webhooks:write
     delete:
       description: Löscht den Endpunkt samt Zustellprotokoll. Nur mit Anmeldung (JWT) als Administrator — nicht per Token.
@@ -12212,9 +12379,9 @@ paths:
         "200":
           description: ""
       security:
-        - *a118
+        - *a120
       summary: Webhook löschen
-      tags: *a119
+      tags: *a121
   /api/organizations/{organizationId}/webhooks/{webhookId}/rotate-secret:
     post:
       description: Erzeugt ein neues Geheimnis (`data.secret`, genau einmal). Das alte signiert noch 24 Stunden mit (zweites `v1=` in `OpenEOS-Signature`, bis `previousSecretExpiresAt`), damit du den Empfänger ohne Ausfall umstellen kannst. Scope `webhooks:write`.
@@ -12238,10 +12405,10 @@ paths:
         "200":
           description: ""
       security:
-        - *a118
+        - *a120
         - API-token: []
       summary: Signatur-Geheimnis erneuern
-      tags: *a119
+      tags: *a121
       x-api-token-scope: webhooks:write
   /api/organizations/{organizationId}/webhooks/{webhookId}/test:
     post:
@@ -12285,10 +12452,10 @@ paths:
                   redeliveryOf: null
                   createdAt: 2026-11-10T18:04:13.250Z
       security:
-        - *a118
+        - *a120
         - API-token: []
       summary: Test senden
-      tags: *a119
+      tags: *a121
       x-api-token-scope: webhooks:write
   /api/organizations/{organizationId}/webhooks/{webhookId}/deliveries:
     get:
@@ -12374,10 +12541,10 @@ paths:
                   hasNext: false
                   hasPrev: false
       security:
-        - *a118
+        - *a120
         - API-token: []
       summary: Zustellprotokoll
-      tags: *a119
+      tags: *a121
       x-api-token-scope: webhooks:read
   /api/organizations/{organizationId}/webhooks/{webhookId}/deliveries/{deliveryId}:
     get:
@@ -12409,10 +12576,10 @@ paths:
         "200":
           description: ""
       security:
-        - *a118
+        - *a120
         - API-token: []
       summary: Zustellung abrufen
-      tags: *a119
+      tags: *a121
       x-api-token-scope: webhooks:read
   /api/organizations/{organizationId}/webhooks/{webhookId}/deliveries/{deliveryId}/redeliver:
     post:
@@ -12444,10 +12611,10 @@ paths:
         "202":
           description: ""
       security:
-        - *a118
+        - *a120
         - API-token: []
       summary: Erneut senden
-      tags: *a119
+      tags: *a121
       x-api-token-scope: webhooks:write
   /api/organizations/{id}/waiters:
     get:
@@ -12475,10 +12642,10 @@ paths:
       responses:
         "200":
           description: ""
-      security: &a120
+      security: &a122
         - JWT-auth: []
       summary: Bedienungen der Organisation (ohne PIN)
-      tags: &a121
+      tags: &a123
         - Waiters
     post:
       description: "Ohne `pin` erzeugt das System eine eindeutige PIN (Länge laut `settings.waiters.pinLength`, Standard 4). Die Antwort enthält die PIN **einmalig**; gespeichert wird nur ein Prüfwert. Eigene PIN: einfache Folgen und vergebene PINs → 400 PIN_NOT_AVAILABLE. Obergrenze: 400 WAITER_LIMIT_REACHED."
@@ -12498,9 +12665,9 @@ paths:
       responses:
         "201":
           description: ""
-      security: *a120
+      security: *a122
       summary: Bedienung anlegen
-      tags: *a121
+      tags: *a123
   /api/organizations/{id}/waiters/bulk:
     post:
       description: Namensliste je Veranstaltung (`eventId`) oder organisationsweit. Alle bekommen eine erzeugte PIN; die Antwort enthält sie **einmalig** (PIN-Zettel). Alles oder nichts.
@@ -12520,9 +12687,9 @@ paths:
       responses:
         "201":
           description: ""
-      security: *a120
+      security: *a122
       summary: Bedienungen in einem Schritt anlegen (bis 200)
-      tags: *a121
+      tags: *a123
   /api/organizations/{id}/waiters/{waiterId}:
     get:
       operationId: waiters_findOne
@@ -12540,9 +12707,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a120
+      security: *a122
       summary: Eine Bedienung (ohne PIN)
-      tags: *a121
+      tags: *a123
     patch:
       description: Name, Kurzname, Farbe, Rolle, Rechte, Veranstaltung, aktiv. Deaktivieren löscht die PIN und beendet offene Sitzungen (Kasse sperrt).
       operationId: waiters_update
@@ -12566,9 +12733,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a120
+      security: *a122
       summary: Bedienung ändern
-      tags: *a121
+      tags: *a123
     delete:
       description: "Ohne Buchungen wird sie gelöscht (`deleted: true`). Mit Buchungen wird sie deaktiviert und anonymisiert (`anonymized: true`, Name „Bedienung N“); das Steuerarchiv behält den Namen beim Signieren."
       operationId: waiters_remove
@@ -12586,9 +12753,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a120
+      security: *a122
       summary: Bedienung löschen
-      tags: *a121
+      tags: *a123
   /api/organizations/{id}/waiters/{waiterId}/pin:
     post:
       description: Erzeugt eine neue PIN (oder setzt die gewählte) und beendet offene Sitzungen. Die Antwort enthält die PIN **einmalig**.
@@ -12613,9 +12780,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a120
+      security: *a122
       summary: Neue PIN vergeben
-      tags: *a121
+      tags: *a123
   /api/organizations/{id}/waiters/{waiterId}/summary:
     get:
       description: "Zahlen seit der letzten Abrechnung dieser Bedienung in der Veranstaltung (sonst ab Beginn): kassiert je Zahlart mit Trinkgeld, Storno/Erstattungen, Pfand-Auszahlungen, aufgenommen, Soll bar (informativ, Schublade je Gerät), offene Tische, Training getrennt. In „Nur Bons“ nur Mengen. `eventId` ohne Angabe: Veranstaltung der Bedienung bzw. die laufende."
@@ -12639,9 +12806,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a120
+      security: *a122
       summary: Zwischenstand einer Bedienung
-      tags: *a121
+      tags: *a123
   /api/organizations/{id}/waiters/{waiterId}/settlements:
     post:
       description: "Schließt den Zeitraum seit der letzten Abrechnung ab (unveränderlich, fortlaufende Nummer je Organisation; nur Testbuchungen → Training ohne Nummer). Offene Tische: 409 WAITER_OPEN_TABLES (`params.openTables`) — übergeben oder mit `force` + `note` trotzdem abrechnen. Nichts abzurechnen: 400 WAITER_SETTLEMENT_EMPTY. Mit `printerId` wird der Abrechnungsbon gedruckt."
@@ -12666,9 +12833,9 @@ paths:
       responses:
         "201":
           description: ""
-      security: *a120
+      security: *a122
       summary: Bedienung abrechnen
-      tags: *a121
+      tags: *a123
   /api/organizations/{id}/waiters/{waiterId}/tip-payouts:
     get:
       description: Arbeitnehmer (Lohnkonto)? Offenes Kartentrinkgeld (unbare Zahlungen dieser Bedienung abzüglich Erstattungen und Auszahlungen) und bisherige Auszahlungen mit TSE-Beleg.
@@ -12687,9 +12854,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a120
+      security: *a122
       summary: Kartentrinkgeld einer Bedienung
-      tags: *a121
+      tags: *a123
     post:
       description: "Nur für Bedienungen mit „Arbeitnehmer (Lohnkonto)“ (sonst 409 TIP_PAYOUT_NOT_EMPLOYEE: bei Ehrenamtlichen gehört das Trinkgeld dem Verein). Eigener Kassenbeleg TrinkgeldAN −x / Bar −x (Cloud-TSE), Empfänger, Quittung mit Unterschrift; mindert den Soll-Bestand. Bargeld muss erlaubt sein. Betrag höchstens das offene Kartentrinkgeld (400 TIP_PAYOUT_AMOUNT_INVALID)."
       operationId: waiters_payOutTips
@@ -12713,9 +12880,9 @@ paths:
       responses:
         "201":
           description: ""
-      security: *a120
+      security: *a122
       summary: Kartentrinkgeld bar auszahlen
-      tags: *a121
+      tags: *a123
   /api/organizations/{id}/waiters/{waiterId}/transfer-tables:
     post:
       description: Alle offenen Bestellungen der Bedienung (optional nur einer Veranstaltung) bekommen eine neue verantwortliche Bedienung. Jede Übergabe steht im Bestellverlauf; die Kassen bekommen `orderTransferred`.
@@ -12740,9 +12907,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a120
+      security: *a122
       summary: Offene Tische einer Bedienung übergeben
-      tags: *a121
+      tags: *a123
   /api/organizations/{id}/waiters/{waiterId}/export:
     get:
       description: Stammdaten (ohne PIN), Anmeldungen an Geräten, Abrechnungen und Anzahl der zugeordneten Buchungen. `format=csv` (Standard) oder `json`.
@@ -12769,9 +12936,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a120
+      security: *a122
       summary: Auskunft über eine Bedienung (Art. 15 DSGVO)
-      tags: *a121
+      tags: *a123
   /api/organizations/{id}/waiter-settlements/live:
     get:
       description: "Für eine Kassen-Nachschau (§ 146b AO): je Bedienung bzw. Mitglied mit Buchungen seit der letzten Abrechnung in der Veranstaltung (ohne Angabe: die laufende) das Soll bar, wo das Bargeld liegt (Schublade je Gerät), kassiert je Zahlart, Trinkgeld, Erstattungen, Pfand-Auszahlungen, offene Tische und bei Arbeitnehmern das offene Kartentrinkgeld. Zeitpunkt `generatedAt`."
@@ -12790,10 +12957,10 @@ paths:
       responses:
         "200":
           description: ""
-      security: &a122
+      security: &a124
         - JWT-auth: []
       summary: Live-Kassensturz je Bedienung
-      tags: &a123
+      tags: &a125
         - Waiters
   /api/organizations/{id}/waiter-settlements:
     get:
@@ -12818,9 +12985,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a122
+      security: *a124
       summary: Kellnerabrechnungen
-      tags: *a123
+      tags: *a125
   /api/organizations/{id}/waiter-settlements/{settlementId}:
     get:
       operationId: waiterSettlements_findOne
@@ -12838,9 +13005,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a122
+      security: *a124
       summary: Eine Kellnerabrechnung
-      tags: *a123
+      tags: *a125
   /api/organizations/{id}/waiter-settlements/{settlementId}/reprint:
     post:
       description: "Druckt den Bon „ABRECHNUNG Nr. N“ mit Vermerk „Nachdruck“ auf dem gewählten Drucker (sonst dem Bondrucker des Geräts der Abrechnung). `printed: false`, wenn kein Drucker erreichbar ist."
@@ -12865,15 +13032,15 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a122
+      security: *a124
       summary: Abrechnungsbon nachdrucken
-      tags: *a123
+      tags: *a125
   /api/device-api/waiter-session:
     post:
       description: "Die PIN allein identifiziert die Bedienung bzw. das Mitglied. Antwort: `token` (Header `X-Waiter-Session` bei jeder Buchung, nur im Speicher halten), `expiresAt`, `kind` (`waiter`|`member`), `waiter` (id, name, shortName, color, role, permissions). Eine vorige Sitzung an diesem Gerät endet (Wechsel). Fehler: 403 PIN_INVALID (`params.remainingAttempts`), 429 PIN_LOCKED (`params.retryAfterSeconds`), 429 PIN_DEVICE_LOCKED (Freigabe durch Admin), 403 WAITER_NOT_FOR_EVENT."
       operationId: deviceWaiters_login
       parameters:
-        - &a124
+        - &a126
           name: X-Device-Token
           in: header
           description: Device authentication token
@@ -12890,23 +13057,23 @@ paths:
         "200":
           description: ""
       summary: Bedienung per PIN anmelden („Wer bedient?“)
-      tags: &a125
+      tags: &a127
         - Device API
     get:
       description: "`data: null` ohne gültige Sitzung (dann PIN-Bildschirm). Bei fester Bedienung (`personal`) die Bedienung des Geräts. `mode`: Gerätemodus."
       operationId: deviceWaiters_current
       parameters:
-        - *a124
+        - *a126
       responses:
         "200":
           description: ""
       summary: Aktuelle Bedienungs-Sitzung
-      tags: *a125
+      tags: *a127
     delete:
       description: "Beendet die Sitzung des Tokens (`reason`: lock, switch, timeout, logout). Ohne gültiges Token passiert nichts."
       operationId: deviceWaiters_end
       parameters:
-        - *a124
+        - *a126
       requestBody:
         required: true
         content:
@@ -12917,24 +13084,24 @@ paths:
         "200":
           description: ""
       summary: Sperren bzw. abmelden
-      tags: *a125
+      tags: *a127
   /api/device-api/waiters:
     get:
       description: "Aktive Bedienungen der laufenden Veranstaltung plus organisationsweite: nur `id`, `shortName` (sonst Vorname) und `color`."
       operationId: deviceWaiters_list
       parameters:
-        - *a124
+        - *a126
       responses:
         "200":
           description: ""
       summary: Kurzliste der Bedienungen (Kacheln, Tischfarben)
-      tags: *a125
+      tags: *a127
   /api/device-api/waiter/summary:
     get:
       description: "Zahlen der angemeldeten Bedienung (bzw. des Mitglieds) seit ihrer letzten Abrechnung in der laufenden Veranstaltung: kassiert je Zahlart mit Trinkgeld, Storno/Erstattungen, Pfand, aufgenommen, Soll bar (informativ, Schublade je Gerät), offene Tische. `waiterId`: andere Bedienung (nur Schichtleitung/Admin). `meta.canSettle`: darf abrechnen; `meta.canForce`: darf trotz offener Tische abrechnen."
       operationId: deviceWaiters_summary
       parameters:
-        - *a124
+        - *a126
         - name: waiterId
           required: true
           in: query
@@ -12950,13 +13117,13 @@ paths:
         "200":
           description: ""
       summary: Mein Zwischenstand
-      tags: *a125
+      tags: *a127
   /api/device-api/waiter/summary/print:
     post:
       description: "Druckt den unverbindlichen Zwischenstand auf dem Bondrucker des Geräts (`printed: false`, wenn keiner eingerichtet ist)."
       operationId: deviceWaiters_printSummary
       parameters:
-        - *a124
+        - *a126
         - name: X-Waiter-Session
           in: header
           description: "Token der Bedienungs-Sitzung (POST /device-api/waiter-session). Pflicht, wenn das Gerät im Modus „gemeinsame Kasse“ (`waiterMode: shared`) läuft; sonst 403 WAITER_SESSION_REQUIRED."
@@ -12973,13 +13140,13 @@ paths:
         "200":
           description: ""
       summary: Zwischenstand drucken
-      tags: *a125
+      tags: *a127
   /api/device-api/waiter/settlements:
     post:
       description: "Schichtleitung bzw. Admin-Mitglied rechnet eine Bedienung ab (`waiterId`, sonst sich selbst). Sich selbst abrechnen darf eine Bedienung nur mit der Organisations-Einstellung `selfSettlement`; sonst 403 WAITER_NOT_PERMITTED. Offene Tische: 409 WAITER_OPEN_TABLES, außer `force` + `note` (Schichtleitung). Der Bon geht an den Bondrucker des Geräts (`print: false` unterdrückt ihn)."
       operationId: deviceWaiters_settle
       parameters:
-        - *a124
+        - *a126
         - name: X-Waiter-Session
           in: header
           description: "Token der Bedienungs-Sitzung (POST /device-api/waiter-session). Pflicht, wenn das Gerät im Modus „gemeinsame Kasse“ (`waiterMode: shared`) läuft; sonst 403 WAITER_SESSION_REQUIRED."
@@ -12996,13 +13163,13 @@ paths:
         "201":
           description: ""
       summary: Abrechnen an der Kasse
-      tags: *a125
+      tags: *a127
   /api/device-api/waiter/live-cash-audit:
     get:
       description: Soll bar jeder Bedienung seit ihrer letzten Abrechnung in der laufenden Veranstaltung, für eine Kassen-Nachschau. Nur Schichtleitung bzw. Admin-Mitglied (sonst 403 WAITER_NOT_PERMITTED).
       operationId: deviceWaiters_liveCashAudit
       parameters:
-        - *a124
+        - *a126
         - name: X-Waiter-Session
           in: header
           description: "Token der Bedienungs-Sitzung (POST /device-api/waiter-session). Pflicht, wenn das Gerät im Modus „gemeinsame Kasse“ (`waiterMode: shared`) läuft; sonst 403 WAITER_SESSION_REQUIRED."
@@ -13013,13 +13180,13 @@ paths:
         "200":
           description: ""
       summary: Live-Kassensturz (Schichtleitung)
-      tags: *a125
+      tags: *a127
   /api/device-api/waiter/tip-payouts:
     post:
       description: "Wie die Verwaltung: nur für Bedienungen mit „Arbeitnehmer (Lohnkonto)“, eigener TSE-Beleg TrinkgeldAN −x / Bar −x, Quittung auf dem Bondrucker des Geräts. Nur Schichtleitung bzw. Admin-Mitglied."
       operationId: deviceWaiters_payOutTips
       parameters:
-        - *a124
+        - *a126
         - name: X-Waiter-Session
           in: header
           description: "Token der Bedienungs-Sitzung (POST /device-api/waiter-session). Pflicht, wenn das Gerät im Modus „gemeinsame Kasse“ (`waiterMode: shared`) läuft; sonst 403 WAITER_SESSION_REQUIRED."
@@ -13036,13 +13203,13 @@ paths:
         "201":
           description: ""
       summary: Kartentrinkgeld bar auszahlen (Schichtleitung)
-      tags: *a125
+      tags: *a127
   /api/device-api/orders/{orderId}/transfer:
     post:
       description: Neue verantwortliche Bedienung für eine offene Bestellung; mit `wholeTable` (Standard) alle offenen Bestellungen desselben Tisches dieser Bedienung. Eigene Tische übergibt jede Bedienung, fremde nur Schichtleitung/Admin (403 WAITER_NOT_PERMITTED). Eintrag im Bestellverlauf, Echtzeit `orderTransferred`.
       operationId: deviceWaiters_transfer
       parameters:
-        - *a124
+        - *a126
         - name: orderId
           required: true
           in: path
@@ -13064,13 +13231,13 @@ paths:
         "200":
           description: ""
       summary: Tisch bzw. Bestellung übergeben
-      tags: *a125
+      tags: *a127
   /api/device-api/receipts/link:
     post:
       description: Erzeugt einen Link auf den Kassenbeleg der Bestellungen (gleicher Inhalt wie der gedruckte Bon, ohne Gästeangaben). Der Link enthält ein zufälliges 128-Bit-Token, gespeichert wird nur dessen SHA-256. Gültig `RECEIPT_LINK_DAYS` Tage (Standard 90). 409 `RECEIPT_NOT_AVAILABLE` in der Betriebsart „Nur Bons“ oder ohne Zahlung.
       operationId: receiptsDevice_link
       parameters:
-        - &a126
+        - &a128
           name: X-Device-Token
           in: header
           description: Device authentication token
@@ -13093,14 +13260,14 @@ paths:
         "200":
           description: ""
       summary: Digitalen Beleg als Link (QR-Code) ausgeben
-      tags: &a127
+      tags: &a129
         - Device API
   /api/device-api/receipts/email:
     post:
       description: "Schickt den Kassenbeleg als HTML mit PDF-Anhang. Absendername ist der Verein, Antworten gehen an seine Kontaktadresse. Die Adresse wird nicht gespeichert und nicht protokolliert; im Verlauf der Bestellung steht nur „Beleg per E-Mail“. Grenzen: `RECEIPT_EMAIL_DEVICE_LIMIT_PER_HOUR` je Gerät (Standard 30) und `RECEIPT_EMAIL_ORDER_LIMIT` je Bestellung (Standard 5), sonst 429 `RECEIPT_EMAIL_RATE_LIMITED`."
       operationId: receiptsDevice_email
       parameters:
-        - *a126
+        - *a128
         - name: X-Waiter-Session
           in: header
           description: "Token der Bedienungs-Sitzung (POST /device-api/waiter-session). Pflicht, wenn das Gerät im Modus „gemeinsame Kasse“ (`waiterMode: shared`) läuft; sonst 403 WAITER_SESSION_REQUIRED."
@@ -13117,7 +13284,7 @@ paths:
         "200":
           description: ""
       summary: Digitalen Beleg per E-Mail schicken
-      tags: *a127
+      tags: *a129
   /api/public/receipts/{token}:
     get:
       description: Beleg-Bausteine (wie gedruckter Bon) und die rechtlichen Angaben des Vereins. 404 `RECEIPT_LINK_NOT_FOUND`, wenn der Link abgelaufen oder unbekannt ist.
@@ -13132,7 +13299,7 @@ paths:
         "200":
           description: ""
       summary: Digitalen Beleg anzeigen
-      tags: &a128
+      tags: &a130
         - Public Receipts
   /api/public/receipts/{token}/pdf:
     get:
@@ -13147,13 +13314,13 @@ paths:
         "200":
           description: ""
       summary: Digitalen Beleg als PDF herunterladen
-      tags: *a128
+      tags: *a130
   /api/device-api/hospitality-receipts/check:
     get:
       description: Vorhandener Beleg zu den Bestellungen, Betrag, ob der Name des Bewirtenden Pflicht ist (über 250 €), fehlende Stammdaten des Vereins, Sammelbezeichnungen unter den Artikeln und der erlaubte Tag der Bewirtung.
       operationId: hospitalityDevice_check
       parameters:
-        - &a129
+        - &a131
           name: X-Device-Token
           in: header
           description: Device authentication token
@@ -13170,14 +13337,14 @@ paths:
         "200":
           description: ""
       summary: Bewirtungsbeleg vorbereiten
-      tags: &a130
+      tags: &a132
         - Device API
   /api/device-api/hospitality-receipts:
     post:
       description: "Vergibt die nächste Nummer (B-JJJJ-NNNN, lückenlos je Organisation und Jahr) und speichert den Beleg unveränderlich. 409 `HOSPITALITY_MASTER_DATA_REQUIRED` (`params.missing`), 409 `HOSPITALITY_ITEMS_NOT_SPECIFIC`, 400 `HOSPITALITY_RECIPIENT_REQUIRED` über 250 €, 409 `HOSPITALITY_RECEIPT_EXISTS`. Gibt es für genau diese Bestellungen schon einen Beleg, kommt er zurück (`existing: true`)."
       operationId: hospitalityDevice_issue
       parameters:
-        - *a129
+        - *a131
         - name: X-Waiter-Session
           in: header
           description: "Token der Bedienungs-Sitzung (POST /device-api/waiter-session). Pflicht, wenn das Gerät im Modus „gemeinsame Kasse“ (`waiterMode: shared`) läuft; sonst 403 WAITER_SESSION_REQUIRED."
@@ -13194,13 +13361,13 @@ paths:
         "200":
           description: ""
       summary: Bewirtungsbeleg ausstellen
-      tags: *a130
+      tags: *a132
   /api/device-api/hospitality-receipts/{id}/print:
     post:
       description: "Bon-Drucker dieser Kasse (sonst der Organisation). Ab der zweiten Ausgabe mit „KOPIE“. `printed: false`, wenn kein Drucker gefunden wurde."
       operationId: hospitalityDevice_print
       parameters:
-        - *a129
+        - *a131
         - name: id
           required: true
           in: path
@@ -13216,12 +13383,12 @@ paths:
         "200":
           description: ""
       summary: Bewirtungsbeleg drucken
-      tags: *a130
+      tags: *a132
   /api/device-api/hospitality-receipts/{id}/link:
     post:
       operationId: hospitalityDevice_link
       parameters:
-        - *a129
+        - *a131
         - name: id
           required: true
           in: path
@@ -13237,13 +13404,13 @@ paths:
         "200":
           description: ""
       summary: Bewirtungsbeleg als Link (QR-Code)
-      tags: *a130
+      tags: *a132
   /api/device-api/hospitality-receipts/{id}/email:
     post:
       description: HTML + PDF. Die Adresse wird nicht gespeichert; gleiche Grenzen wie beim Kassenbeleg.
       operationId: hospitalityDevice_email
       parameters:
-        - *a129
+        - *a131
         - name: id
           required: true
           in: path
@@ -13265,7 +13432,7 @@ paths:
         "200":
           description: ""
       summary: Bewirtungsbeleg per E-Mail
-      tags: *a130
+      tags: *a132
 info:
   title: OpenEOS API
   description: |-
@@ -14657,7 +14824,7 @@ components:
           description: "Sind die Marken mehr wert als offen ist, wird der Rest als Trinkgeld gebucht (der Gast verzichtet auf Wechselgeld). Ohne diese Bestätigung: 400 TOKEN_OVERPAYMENT."
         paymentMethod:
           type: string
-          enum: &a132
+          enum: &a134
             - cash
             - card
             - sumup_terminal
@@ -14731,7 +14898,7 @@ components:
           type: string
           example: normal
           description: Priorität der Bestellung
-          enum: &a133
+          enum: &a135
             - normal
             - high
             - rush
@@ -14739,7 +14906,7 @@ components:
           type: string
           example: pos
           description: Quelle der Bestellung
-          enum: &a134
+          enum: &a136
             - pos
             - online
             - qr_order
@@ -14747,7 +14914,7 @@ components:
           type: string
           example: counter_pickup
           description: "Erfüllungstyp der Bestellung. Geräte-API: nur `counter_pickup` wirkt (Theke/To-go an einem Tisch-Gerät), sonst ergibt er sich aus dem Gerät."
-          enum: &a135
+          enum: &a137
             - table_service
             - counter_pickup
         items:
@@ -14786,7 +14953,7 @@ components:
           type: string
           example: cash
           description: "Zahlungsmethode (Wertmarken nur über die Kasse: `POST /device-api/payments/batch` bzw. Bestellung mit Zahlung)"
-          enum: &a138
+          enum: &a140
             - cash
             - card
             - sumup_terminal
@@ -14892,7 +15059,7 @@ components:
           type: string
         reasonCode:
           type: string
-          enum: &a131
+          enum: &a133
             - wrong_order
             - quality
             - not_delivered
@@ -14929,7 +15096,7 @@ components:
             $ref: "#/components/schemas/RefundItemSelectionDto"
         reasonCode:
           type: string
-          enum: *a131
+          enum: *a133
         reasonText:
           type: string
           example: Gast hat es sich anders überlegt
@@ -14974,7 +15141,7 @@ components:
           description: "Zahlung, über die erstattet wird. Ohne: von der jüngsten Zahlung rückwärts."
         reasonCode:
           type: string
-          enum: *a131
+          enum: *a133
         reasonText:
           type: string
           example: Burger kalt
@@ -15056,7 +15223,7 @@ components:
             type: string
         paymentMethod:
           type: string
-          enum: *a132
+          enum: *a134
           example: cash
           description: "`test_cash`/`test_card` („Bar (Test)“, „Karte (Test)“): simulierte Testzahlung ohne Geld, nur für Testbestellungen (sonst 403 TEST_PAYMENT_REQUIRES_TEST_ORDER); nie in Kassenlade, Kassenbuch, TSE oder DSFinV-K."
         amountReceived:
@@ -15287,17 +15454,17 @@ components:
           type: string
           example: normal
           description: Priorität der Bestellung
-          enum: *a133
+          enum: *a135
         source:
           type: string
           example: pos
           description: Quelle der Bestellung
-          enum: *a134
+          enum: *a136
         fulfillmentType:
           type: string
           example: counter_pickup
           description: "Erfüllungstyp der Bestellung. Geräte-API: nur `counter_pickup` wirkt (Theke/To-go an einem Tisch-Gerät), sonst ergibt er sich aus dem Gerät."
-          enum: *a135
+          enum: *a137
         items:
           description: Liste der Bestellpositionen
           type: array
@@ -15457,7 +15624,7 @@ components:
         type:
           type: string
           example: fixed
-          enum: &a136
+          enum: &a138
             - fixed
             - manual
           description: "Art des Bons: fester Betrag oder bei Einlösung eingegebener Betrag"
@@ -15494,7 +15661,7 @@ components:
         type:
           type: string
           example: fixed
-          enum: *a136
+          enum: *a138
           description: "Art des Bons: fester Betrag oder bei Einlösung eingegebener Betrag"
         amount:
           type: number
@@ -15748,7 +15915,7 @@ components:
           nullable: true
         shape:
           type: string
-          enum: &a137
+          enum: &a139
             - rect
             - round
         x:
@@ -15832,7 +15999,7 @@ components:
           nullable: true
         shape:
           type: string
-          enum: *a137
+          enum: *a139
         x:
           type: number
         y:
@@ -16599,7 +16766,7 @@ components:
           type: string
           example: card
           description: "Zahlungsmethode (Wertmarken nur über die Kasse: `POST /device-api/payments/batch` bzw. Bestellung mit Zahlung)"
-          enum: *a138
+          enum: *a140
         items:
           description: Liste der zu bezahlenden Positionen
           type: array
@@ -17535,7 +17702,7 @@ components:
           description: Nennwert in Euro (Verkaufspreis = Einlösewert)
         kind:
           type: string
-          enum: &a139
+          enum: &a141
             - multi_purpose
             - single_purpose
           default: multi_purpose
@@ -17585,7 +17752,7 @@ components:
           description: Nennwert in Euro (Verkaufspreis = Einlösewert)
         kind:
           type: string
-          enum: *a139
+          enum: *a141
           default: multi_purpose
           description: "`multi_purpose` = Mehrzweckgutschein (Standard, § 3 Abs. 15 UStG: Steuer bei Einlösung); `single_purpose` = Einzweckgutschein (§ 3 Abs. 14 UStG: nur für Artikel mit genau einem Steuersatz, Steuer beim Verkauf)."
         vatRate:
@@ -17980,6 +18147,53 @@ components:
       required:
         - categories
         - products
+    NoticeAcknowledgementItemDto:
+      type: object
+      properties:
+        id:
+          type: string
+          example: tax-administration-privacy
+        version:
+          type: string
+          example: 2021-07-01
+          description: Angezeigte Fassung
+      required:
+        - id
+        - version
+    AcknowledgeNoticesDto:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NoticeAcknowledgementItemDto"
+      required:
+        - items
+    LegalFormDto:
+      type: object
+      properties:
+        legalForm:
+          type: string
+          enum:
+            - registered_association
+            - unregistered_association
+            - foundation
+            - gmbh
+            - ggmbh
+            - ug
+            - ag
+            - cooperative
+            - gbr
+            - ohg
+            - kg
+            - gmbh_co_kg
+            - public_body
+            - religious_body
+            - municipality
+            - other_private_legal_person
+          example: registered_association
+      required:
+        - legalForm
     ChangeVatStatusDto:
       type: object
       properties:
@@ -18122,7 +18336,7 @@ components:
           description: Abonnierte Ereignisse (mindestens eines)
           items:
             type: string
-            enum: &a140
+            enum: &a142
               - order.created
               - order.paid
               - order.completed
@@ -18163,7 +18377,7 @@ components:
           type: array
           items:
             type: string
-            enum: *a140
+            enum: *a142
         active:
           type: boolean
           description: Ein- oder ausschalten. Einschalten setzt eine automatische Abschaltung und die Fehlerserie zurück.
@@ -18189,7 +18403,7 @@ components:
           nullable: true
         role:
           type: string
-          enum: &a141
+          enum: &a143
             - service
             - lead
           default: service
@@ -18223,7 +18437,7 @@ components:
           example: Ben
         role:
           type: string
-          enum: *a141
+          enum: *a143
       required:
         - name
     BulkCreateWaitersDto:
@@ -18235,7 +18449,7 @@ components:
           nullable: true
         role:
           type: string
-          enum: *a141
+          enum: *a143
           default: service
         items:
           maxItems: 200
@@ -18259,7 +18473,7 @@ components:
           nullable: true
         role:
           type: string
-          enum: *a141
+          enum: *a143
         permissions:
           type: object
         eventId:
