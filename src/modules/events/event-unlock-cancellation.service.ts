@@ -38,6 +38,27 @@ import type { FreeCancellationPolicy } from '../tse/tse-free-cancellation';
 import { TseMonthlyCycleService } from '../tse/tse-monthly-cycle.service';
 import { AuditActor, BillingAuditService } from './billing-audit.service';
 import { MonthlyPriceCapService } from './monthly-price-cap.service';
+import { monthLabelDe, type CapRetention } from './monthly-price-cap';
+
+/** Betrag fuer Texte (Gutschrift, Erstattung): „74,00 €“. */
+function formatEuro(amount: number, organization: Organization | null): string {
+  return new Intl.NumberFormat('de-DE', {
+    style: 'currency',
+    currency: organization?.settings?.currency || 'EUR',
+  }).format(amount);
+}
+
+/** „„Kinderfest“ (Dezember 2026)“ fuer die Gutschrift. */
+function capTransferNames(retention: CapRetention | null): string {
+  const parts = (retention?.months ?? []).flatMap((m) =>
+    [...new Set(m.transfers.map((t) => t.name))].map(
+      (name) => `„${name}“ (${monthLabelDe(m.month)})`,
+    ),
+  );
+  return parts.length > 0
+    ? parts.join(', ')
+    : 'andere Veranstaltungen im Monat';
+}
 import {
   EventInvoiceSummary,
   invoiceSummaryOf,
@@ -51,10 +72,29 @@ export type CancellationBlock =
   | 'not_paid'
   | 'deadline_passed'
   | 'has_orders'
-  | 'online_refund_unavailable'
-  /* Monatsdeckel: andere Freischaltungen im selben Monat waren nur wegen
-     dieser so guenstig — erst die spaeteren stornieren (siehe capDependents). */
-  | 'month_cap_dependency';
+  | 'online_refund_unavailable';
+
+/**
+ * Was ein Storno jetzt erstatten wuerde. Monatsdeckel (Entscheidung
+ * 2026-12-04): erstattet wird, um wie viel die Monatsbetraege der
+ * Organisation ohne diese Freischaltung sinken — was die uebrigen
+ * Freischaltungen im Monat ohne sie zusaetzlich schulden wuerden, bleibt
+ * einbehalten (`capRetained`); sie selbst zahlen nichts nach.
+ */
+export interface CancellationRefund {
+  /** Noch nicht erstatteter Betrag dieser Freischaltung. */
+  charged: number;
+  /** Was der Storno erstattet. */
+  refund: number;
+  /** Im Monatsdeckel einbehalten (0 = volle Erstattung). */
+  capRetained: number;
+  months: {
+    month: string;
+    retained: number;
+    /** Die Veranstaltungen, denen der Anteil angerechnet wird. */
+    events: string[];
+  }[];
+}
 
 export interface CancellationInfo {
   allowed: boolean;
@@ -69,11 +109,8 @@ export interface CancellationInfo {
    * gesetzt, sonst fehlt die Angabe.
    */
   tseWillBeDeactivated?: boolean;
-  /**
-   * Bei `month_cap_dependency`: die Veranstaltungen, die am Monatsdeckel
-   * dieser Freischaltung haengen.
-   */
-  capDependents?: { id: string; name: string; month: string }[];
+  /** Nur wenn stornierbar: was der Storno erstatten wuerde. */
+  refund?: CancellationRefund;
 }
 
 /** Was Oberflaeche und Antworten von einer Stornierung zu sehen bekommen. */
@@ -92,6 +129,8 @@ export interface CancellationSummary {
   invoiceVoided: boolean;
   /** Wie das Geld zurueckgeht (siehe EventRefundVia); null bei Altfaellen. */
   refundVia: EventRefundVia | null;
+  /** Monatsdeckel: einbehalten statt erstattet (null ohne Einbehalt). */
+  capRetained: number | null;
   /**
    * Die Rueckzahlung braucht noch jemanden: Stripe fragt die Bankverbindung
    * ab (Ueberweisung) oder der Betreiber ueberweist selbst zurueck.
@@ -113,6 +152,15 @@ export interface PlatformCancellationPreview {
   refundedSoFar: number;
   /** Hoechstens noch erstattbar. */
   refundable: number;
+  /**
+   * Was ein Storno ohne Betrag erstattet (Monatsdeckel: anteilig, siehe
+   * CancellationRefund). Mit Betrag bis `refundable` (Begruendung Pflicht).
+   */
+  suggestedRefund: number;
+  /** Davon im Monatsdeckel einbehalten. */
+  capRetained: number;
+  /** Je Monat: einbehaltener Anteil und die Veranstaltungen, denen er bleibt. */
+  capMonths: CancellationRefund['months'];
   /** Echte Bestellungen (ohne Testbestellungen). */
   realOrders: number;
   deadline: string | null;
@@ -189,6 +237,10 @@ export function toCancellationSummary(
     reason: record.reason ?? null,
     invoiceVoided: !!record.invoiceVoided,
     refundVia: record.refundVia ?? null,
+    capRetained:
+      record.capRetained !== null && record.capRetained !== undefined
+        ? Number(record.capRetained)
+        : null,
     manualRefundRequired:
       record.refundVia === 'credit_note_out_of_band' ||
       record.refundStatus === 'requires_action',
@@ -287,18 +339,45 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
   ) {}
 
   /**
-   * Monatsdeckel: haengen andere Freischaltungen am Deckel dieser? Dann
-   * waeren sie nach dem Storno zu billig gewesen (kaufen, eine zweite im
-   * Deckel gratis dazu, die erste kostenlos stornieren). Die Organisation
-   * storniert erst die spaeteren; die Plattform darf trotzdem.
+   * Monatsdeckel: was ein Storno dieser Freischaltung einbehalten muesste
+   * (siehe capRetention). Ohne Dienst oder Organisation: nichts.
    */
-  private async capDependentsOf(
+  private async capRetentionOf(
     event: Event,
     organization: Organization | null,
     manager?: EntityManager,
-  ): Promise<{ id: string; name: string; month: string }[]> {
-    if (!this.monthlyCap || !organization) return [];
-    return this.monthlyCap.dependentsOf(event, organization, manager);
+  ): Promise<CapRetention | null> {
+    if (!this.monthlyCap || !organization) return null;
+    return this.monthlyCap.retentionOf(event, organization, manager);
+  }
+
+  /** Was ein Storno jetzt erstatten wuerde (fuer Dialog und Abrechnungsansicht). */
+  async refundPreview(
+    event: Event,
+    organization: Organization | null,
+  ): Promise<CancellationRefund> {
+    const history = await this.cancellationRepository.find({
+      where: { eventId: event.id },
+      order: { createdAt: 'DESC' },
+    });
+    const remainingCents =
+      toCents(Number(event.priceCharged ?? 0)) -
+      toCents(refundedSinceUnlock(history).amount);
+    const retention = await this.capRetentionOf(event, organization);
+    const retainedCents = Math.min(
+      Math.max(0, remainingCents),
+      toCents(retention?.retained ?? 0),
+    );
+    return {
+      charged: Math.max(0, remainingCents) / 100,
+      refund: Math.max(0, remainingCents - retainedCents) / 100,
+      capRetained: retainedCents / 100,
+      months: (retention?.months ?? []).map((m) => ({
+        month: m.month,
+        retained: m.retained,
+        events: [...new Set(m.transfers.map((t) => t.name))],
+      })),
+    };
   }
 
   /** Mit 0 € freigeschaltet (im Monatsdeckel enthalten): nichts zu erstatten. */
@@ -348,15 +427,14 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
     ) {
       return info('online_refund_unavailable');
     }
-    const dependents = await this.capDependentsOf(event, organization);
-    if (dependents.length > 0) {
-      return { ...info('month_cap_dependency'), capDependents: dependents };
-    }
     // Stripe-Rechnung: stornieren bzw. gutschreiben geht nur ueber Stripe.
     if (event.stripeInvoiceId && !this.stripeService.isConfigured) {
       return info('online_refund_unavailable');
     }
-    return info(null);
+    return {
+      ...info(null),
+      refund: await this.refundPreview(event, organization),
+    };
   }
 
   /**
@@ -530,6 +608,7 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
       0,
       (toCents(amountCharged) - toCents(refunded.amount)) / 100,
     );
+    const cap = paid ? await this.refundPreview(event, organization) : null;
     return {
       eventId: event.id,
       billingStatus: event.billingStatus,
@@ -542,6 +621,9 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
       amountCharged,
       refundedSoFar: refunded.amount,
       refundable,
+      suggestedRefund: cap ? cap.refund : refundable,
+      capRetained: cap ? cap.capRetained : 0,
+      capMonths: cap ? cap.months : [],
       realOrders,
       deadline: deadline ? deadline.toISOString() : null,
       timezone,
@@ -690,27 +772,6 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
           });
         }
 
-        if (!platform) {
-          const dependents = await this.capDependentsOf(
-            event,
-            organization,
-            manager,
-          );
-          if (dependents.length > 0) {
-            const names = [...new Set(dependents.map((d) => d.name))];
-            throw new BadRequestException({
-              code: ErrorCodes.VALIDATION_ERROR,
-              reason: ErrorReasons.EVENT_CANCELLATION_CAP_DEPENDENCY,
-              message: `Diese Freischaltung trägt den Monatsdeckel für ${names
-                .map((n) => `„${n}“`)
-                .join(
-                  ', ',
-                )}. Storniere zuerst ${names.length === 1 ? 'diese Veranstaltung' : 'diese Veranstaltungen'} oder wende dich an den Support.`,
-              params: { events: names.join(', ') },
-            });
-          }
-        }
-
         /* Betrag: was von dieser Freischaltung noch nicht (per Kulanz)
            erstattet ist; die Plattform kann weniger waehlen. */
         const charged = Number(event.priceCharged ?? 0);
@@ -720,10 +781,25 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
         });
         const earlier = refundedSinceUnlock(history);
         const remainingCents = toCents(charged) - toCents(earlier.amount);
-        const requestedCents =
-          platform?.amount !== null && platform?.amount !== undefined
-            ? toCents(platform.amount)
-            : remainingCents;
+        /* Monatsdeckel: anteilig erstatten — was die uebrigen
+           Freischaltungen im Monat ohne diese zusaetzlich schulden wuerden,
+           bleibt einbehalten (siehe capRetention). Die Plattform kann mit
+           Betrag und Grund mehr erstatten (bis zum Rest). */
+        const retention = await this.capRetentionOf(
+          event,
+          organization,
+          manager,
+        );
+        const retainedCents = Math.min(
+          Math.max(0, remainingCents),
+          toCents(retention?.retained ?? 0),
+        );
+        const refundableCents = Math.max(0, remainingCents - retainedCents);
+        const amountGiven =
+          platform?.amount !== null && platform?.amount !== undefined;
+        const requestedCents = amountGiven
+          ? toCents(platform.amount as number)
+          : refundableCents;
         /* Doppelklick bzw. wiederholte Anfrage: dieselbe Kulanz desselben
            Admins von eben noch einmal zurueckgeben statt ein zweites Mal
            zu erstatten. Bewusst gewollte zweite Teilerstattungen liegen
@@ -754,7 +830,7 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
               message: 'Für diese Freischaltung ist nichts mehr zu erstatten',
             });
           }
-          if (!(requestedCents > 0)) {
+          if (amountGiven && !(requestedCents > 0)) {
             throw new BadRequestException({
               code: ErrorCodes.VALIDATION_ERROR,
               reason: ErrorReasons.REFUND_AMOUNT_INVALID,
@@ -772,11 +848,22 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
         }
         const fullRemaining = requestedCents === remainingCents;
         /* Kulanz statt Storno: mit echten Bestellungen oder bei einem
-           Teilbetrag bleibt die Freischaltung (siehe cancelForPlatform). */
+           ausdruecklich kleineren Betrag bleibt die Freischaltung (siehe
+           cancelForPlatform). Weniger wegen des Monatsdeckels ist ein Storno. */
         const kind: EventBillingCancellationKind =
-          platform && (orders > 0 || !fullRemaining)
+          platform &&
+          (orders > 0 || (amountGiven && requestedCents < refundableCents))
             ? 'goodwill'
             : 'cancellation';
+        // Einbehalten nur beim Storno, und nur was nicht doch erstattet wird.
+        const capRetainedCents =
+          kind === 'cancellation'
+            ? Math.max(0, remainingCents - requestedCents)
+            : 0;
+        const capNote =
+          capRetainedCents > 0
+            ? ` (Monatsdeckel: ${formatEuro(capRetainedCents / 100, organization)} bleiben für ${capTransferNames(retention)} berechnet)`
+            : '';
 
         const previousBillingStatus = event.billingStatus as 'paid' | 'invoice';
         const record = cancellations.create({
@@ -788,6 +875,7 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
           reason: platform?.reason ?? null,
           previousBillingStatus,
           amount: requestedCents / 100,
+          capRetained: capRetainedCents > 0 ? capRetainedCents / 100 : null,
           currency: organization?.settings?.currency || 'EUR',
           paidAt: event.paidAt,
           billedDays: event.billedDays ?? null,
@@ -808,11 +896,17 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
             !event.stripeInvoiceId,
         });
 
-        if (previousBillingStatus === 'invoice' && event.stripeInvoiceId) {
+        if (
+          previousBillingStatus === 'invoice' &&
+          event.stripeInvoiceId &&
+          requestedCents > 0
+        ) {
           Object.assign(
             record,
             await this.settleStripeInvoice(event, {
               kind,
+              // Monatsdeckel: ein Teil bleibt — gutschreiben statt stornieren.
+              full: fullRemaining,
               amountInCents: requestedCents,
               keySuffix:
                 kind === 'goodwill'
@@ -823,14 +917,18 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
               memo:
                 kind === 'goodwill'
                   ? `Kulanzerstattung · ${event.name}`
-                  : `Stornierung der Freischaltung · ${event.name}`,
+                  : `Stornierung der Freischaltung · ${event.name}${capNote}`,
             }),
           );
-        } else if (previousBillingStatus === 'invoice') {
+        } else if (previousBillingStatus === 'invoice' && requestedCents > 0) {
           record.refundVia = 'manual';
         }
 
-        if (previousBillingStatus === 'paid' && !freeUnlock) {
+        if (
+          previousBillingStatus === 'paid' &&
+          !freeUnlock &&
+          requestedCents > 0
+        ) {
           Object.assign(
             record,
             await this.refundStripePayment(event, {
@@ -848,7 +946,7 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
               memo:
                 kind === 'goodwill'
                   ? `Kulanzerstattung · ${event.name}`
-                  : `Stornierung der Freischaltung · ${event.name}`,
+                  : `Stornierung der Freischaltung · ${event.name}${capNote}`,
             }),
           );
         }
@@ -883,6 +981,20 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
             event.status = EventStatus.TEST;
           }
           await events.save(event);
+          /* Den einbehaltenen Anteil den uebrigen Freischaltungen auf den
+             Deckel anrechnen — sie zahlen nichts nach. */
+          if (
+            capRetainedCents > 0 &&
+            retention &&
+            organization &&
+            this.monthlyCap
+          ) {
+            await this.monthlyCap.applyTransfers(
+              retention,
+              organization,
+              manager,
+            );
+          }
         }
         const saved = await cancellations.save(record);
 
@@ -1135,6 +1247,8 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
     event: Event,
     options: {
       kind: EventBillingCancellationKind;
+      /** Storno ueber den ganzen Rest (sonst: Monatsdeckel behaelt einen Teil). */
+      full?: boolean;
       amountInCents: number;
       keySuffix: string;
       memo: string;
@@ -1190,7 +1304,7 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
       }
 
       if (invoice.status !== 'paid') {
-        if (options.kind === 'cancellation') {
+        if (options.kind === 'cancellation' && options.full !== false) {
           await this.stripeService.voidInvoice(invoiceId);
           return { ...none, invoiceVoided: true, refundVia: 'void' };
         }

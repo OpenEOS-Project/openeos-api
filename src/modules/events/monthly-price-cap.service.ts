@@ -12,11 +12,12 @@ import {
 } from '../../common/utils/event-schedule.util';
 import {
   allocateMonthlyCap,
-  capDependents,
+  capRetention,
   normalizeMonthlyCap,
   parseBillingBreakdown,
   round2,
   type BillingBreakdown,
+  type CapRetention,
   type MonthUsage,
 } from './monthly-price-cap';
 
@@ -58,28 +59,78 @@ export class MonthlyPriceCapService {
   }
 
   /**
-   * Welche anderen Freischaltungen haengen am Deckel dieser? Leer = sie
-   * laesst sich stornieren, ohne dass andere im Monat zu billig waren.
+   * Anteilige Erstattung beim Storno dieser Freischaltung (siehe
+   * capRetention). Ohne Deckel beim Kauf: alles erstattbar.
    */
-  async dependentsOf(
+  async retentionOf(
     event: Pick<
       Event,
-      'id' | 'billingBreakdown' | 'startDate' | 'endDate' | 'priceCharged'
+      | 'id'
+      | 'billingBreakdown'
+      | 'startDate'
+      | 'endDate'
+      | 'priceCharged'
+      | 'tseSurcharge'
     >,
     organization: CapOrganization,
     manager?: EntityManager,
-  ): Promise<{ id: string; name: string; month: string }[]> {
+  ): Promise<CapRetention> {
+    const paid = Number(event.priceCharged ?? 0);
     const pricePerDay = this.dayPriceOf(organization);
     const breakdown = this.breakdownOf(event, organization, pricePerDay);
-    if (!(breakdown.monthlyCap > 0) || breakdown.months.length === 0) return [];
+    if (!(breakdown.monthlyCap > 0) || breakdown.months.length === 0) {
+      return { retained: 0, refund: round2(Math.max(0, paid)), months: [] };
+    }
     const usage = await this.usage(
       organization,
       breakdown.months.map((m) => m.month),
       { excludeEventId: event.id, pricePerDay, manager },
     );
-    return capDependents(breakdown, usage).flatMap((m) =>
-      m.events.map((e) => ({ ...e, month: m.month })),
-    );
+    return capRetention({
+      breakdown,
+      usage,
+      paid,
+      surcharge: Number(event.tseSurcharge ?? 0),
+    });
+  }
+
+  /**
+   * Nach dem Storno: den einbehaltenen Anteil den uebrigen Freischaltungen
+   * auf den Deckel anrechnen (ihre bezahlten Betraege bleiben). Altfaelle
+   * ohne Aufteilung bekommen dabei ihre abgeleitete Aufteilung gespeichert.
+   */
+  async applyTransfers(
+    retention: CapRetention,
+    organization: CapOrganization,
+    manager: EntityManager,
+  ): Promise<void> {
+    const adds = new Map<string, Map<string, number>>();
+    for (const m of retention.months) {
+      for (const t of m.transfers) {
+        const perMonth = adds.get(t.id) ?? new Map<string, number>();
+        perMonth.set(m.month, round2((perMonth.get(m.month) ?? 0) + t.add));
+        adds.set(t.id, perMonth);
+      }
+    }
+    if (adds.size === 0) return;
+    const repository = manager.getRepository(Event);
+    const pricePerDay = this.dayPriceOf(organization);
+    for (const [id, perMonth] of adds) {
+      const other = await repository.findOne({
+        where: { id },
+        withDeleted: true,
+      });
+      if (!other) continue;
+      const breakdown = this.breakdownOf(other, organization, pricePerDay);
+      const months = breakdown.months.map((m) => ({
+        ...m,
+        charged: round2(m.charged + (perMonth.get(m.month) ?? 0)),
+      }));
+      await repository.update(
+        { id },
+        { billingBreakdown: { ...breakdown, months } },
+      );
+    }
   }
 
   private get businessDayStartHour(): number {

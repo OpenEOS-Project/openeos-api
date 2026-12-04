@@ -1,6 +1,6 @@
 import {
   allocateMonthlyCap,
-  capDependents,
+  capRetention,
   decodeMonths,
   encodeMonths,
   monthLabelDe,
@@ -120,44 +120,102 @@ describe('Monatsdeckel – Preis je Monat', () => {
   });
 });
 
-describe('Monatsdeckel – Storno', () => {
-  const own: BillingBreakdown = {
+describe('Monatsdeckel – anteilige Erstattung beim Storno', () => {
+  const big: BillingBreakdown = {
     pricePerDay: DAY,
     monthlyCap: CAP,
     months: [{ month: '2026-12', days: 12, base: 300, charged: 149 }],
   };
 
-  it('eine andere Freischaltung haengt am Deckel: Storno gesperrt', () => {
+  it('grosse Veranstaltung + kostenlose zweite, grosse stornieren: Erstattung gekuerzt', () => {
     // B (3 Tage) war kostenlos, weil A den Deckel schon gefuellt hatte.
     const others = usage({
       '2026-12': [{ id: 'b', name: 'Kinderfest', base: 75, charged: 0 }],
     });
     expect(shortfallWithout(CAP, others.get('2026-12')!)).toBe(75);
-    expect(capDependents(own, others)).toEqual([
+    const r = capRetention({ breakdown: big, usage: others, paid: 149 });
+    // Ohne A kostet der Dezember 75 € — die bleiben, 74 € kommen zurueck.
+    expect(r.retained).toBe(75);
+    expect(r.refund).toBe(74);
+    expect(r.months).toEqual([
       {
         month: '2026-12',
-        shortfall: 75,
-        events: [{ id: 'b', name: 'Kinderfest' }],
+        retainedBase: 75,
+        retained: 75,
+        transfers: [{ id: 'b', name: 'Kinderfest', add: 75 }],
       },
     ]);
   });
 
-  it('andere haben voll bezahlt: Storno frei, Deckel wird frei', () => {
-    const others = usage({
-      '2026-12': [{ id: 'b', base: 75, charged: 75 }],
-    });
-    expect(capDependents(own, others)).toEqual([]);
+  it('Starterbonus auf A: der Einbehalt traegt denselben Nachlass', () => {
+    const others = usage({ '2026-12': [{ id: 'b', base: 75, charged: 0 }] });
+    const r = capRetention({ breakdown: big, usage: others, paid: 119.2 });
+    expect(r.retained).toBe(60);
+    expect(r.refund).toBe(59.2);
+  });
+
+  it('andere haben voll bezahlt: volle Erstattung, Deckel wird frei', () => {
+    const others = usage({ '2026-12': [{ id: 'b', base: 75, charged: 75 }] });
+    const r = capRetention({ breakdown: big, usage: others, paid: 149 });
+    expect(r).toEqual({ retained: 0, refund: 149, months: [] });
     // Nach dem Storno kostet ein neuer Kauf wieder bis zum Deckel.
     expect(price([{ month: '2026-12', days: 12 }], others)).toBe(74);
   });
 
-  it('ohne Deckel beim Kauf keine Abhaengigkeit', () => {
-    expect(
-      capDependents(
-        { ...own, monthlyCap: 0 },
-        usage({ '2026-12': [{ id: 'b', base: 75, charged: 0 }] }),
-      ),
-    ).toEqual([]);
+  it('unabhaengige Monate bleiben unberuehrt', () => {
+    const spanning: BillingBreakdown = {
+      pricePerDay: DAY,
+      monthlyCap: CAP,
+      months: [
+        { month: '2026-11', days: 3, base: 75, charged: 75 },
+        { month: '2026-12', days: 12, base: 300, charged: 149 },
+      ],
+    };
+    // Nur im Dezember haengt eine andere Veranstaltung am Deckel (2 Tage).
+    const others = usage({ '2026-12': [{ id: 'b', base: 50, charged: 0 }] });
+    const r = capRetention({ breakdown: spanning, usage: others, paid: 224 });
+    expect(r.retained).toBe(50);
+    expect(r.refund).toBe(174);
+    expect(r.months.map((m) => m.month)).toEqual(['2026-12']);
+  });
+
+  it('nie mehr einbehalten als im Monat angerechnet, nie unter 0 erstatten', () => {
+    // A hat nur 24 € angerechnet (Rest des Deckels), B 0 € fuer 5 Tage.
+    const small: BillingBreakdown = {
+      pricePerDay: DAY,
+      monthlyCap: CAP,
+      months: [{ month: '2026-12', days: 3, base: 75, charged: 24 }],
+    };
+    const others = usage({
+      '2026-12': [
+        { id: 'a0', base: 125, charged: 125 },
+        { id: 'b', base: 125, charged: 0 },
+      ],
+    });
+    const r = capRetention({ breakdown: small, usage: others, paid: 24 });
+    expect(r.retained).toBe(24);
+    expect(r.refund).toBe(0);
+  });
+
+  it('TSE-Zuschlag je Veranstaltung wird immer erstattet', () => {
+    const others = usage({ '2026-12': [{ id: 'b', base: 300, charged: 0 }] });
+    const r = capRetention({
+      breakdown: big,
+      usage: others,
+      paid: 159,
+      surcharge: 10,
+    });
+    expect(r.retained).toBe(149);
+    expect(r.refund).toBe(10);
+  });
+
+  it('ohne Deckel beim Kauf: volle Erstattung', () => {
+    const r = capRetention({
+      breakdown: { ...big, monthlyCap: 0 },
+      usage: usage({ '2026-12': [{ id: 'b', base: 75, charged: 0 }] }),
+      paid: 300,
+    });
+    expect(r).toEqual({ retained: 0, refund: 300, months: [] });
   });
 });
 

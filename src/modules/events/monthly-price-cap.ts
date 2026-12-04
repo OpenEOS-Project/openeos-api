@@ -128,40 +128,95 @@ export function shortfallWithout(
   );
 }
 
-/**
- * Welche anderen Freischaltungen haengen am Deckel einer Freischaltung, die
- * storniert werden soll? Je Monat mit Fehlbetrag die Veranstaltungen, die
- * weniger als Tage × Preis angerechnet haben.
- */
-export function capDependents(
-  breakdown: BillingBreakdown,
-  usage: ReadonlyMap<string, MonthUsage>,
-): {
-  month: string;
-  shortfall: number;
-  events: { id: string; name: string }[];
-}[] {
-  const monthlyCap = breakdown.monthlyCap;
-  if (!(monthlyCap > 0)) return [];
-  const result: {
+/** Was bei einem Storno im Monatsdeckel stehen bleibt (siehe capRetention). */
+export interface CapRetention {
+  /** Einbehalten, in Geld (nach dem Nachlass dieser Freischaltung). */
+  retained: number;
+  /** Erstattung: bezahlt minus einbehalten, nie unter 0, nie mehr als bezahlt. */
+  refund: number;
+  months: {
     month: string;
-    shortfall: number;
-    events: { id: string; name: string }[];
-  }[] = [];
+    /** Einbehalten in diesem Monat, vor Nachlass (auf den Deckel angerechnet). */
+    retainedBase: number;
+    /** In Geld. */
+    retained: number;
+    /**
+     * An wen der Anteil geht: die uebrigen Freischaltungen rechnen ihn
+     * kuenftig auf den Deckel an (sie zahlen nichts nach).
+     */
+    transfers: { id: string; name: string; add: number }[];
+  }[];
+}
+
+/**
+ * Anteilige Erstattung beim Storno (Entscheidung 2026-12-04): erstattet
+ * wird, um wie viel die Monatsbetraege der Organisation ohne diese
+ * Freischaltung sinken. Die uebrigen Freischaltungen behalten ihre
+ * bezahlten Betraege; was sie ohne die stornierte unter dem Deckel
+ * zusaetzlich schulden wuerden (`shortfallWithout`), bleibt von deren
+ * Zahlung einbehalten und wird ihnen auf den Deckel angerechnet.
+ *
+ * `paid` ist der bezahlte Betrag (`priceCharged`), `surcharge` ein
+ * TSE-Zuschlag darin (immer voll erstattet). Umgerechnet in Geld wird mit
+ * dem Verhaeltnis von Bezahltem zu Angerechnetem — so traegt ein Nachlass
+ * auf diese Freischaltung auch den einbehaltenen Teil.
+ */
+export function capRetention(params: {
+  breakdown: BillingBreakdown;
+  usage: ReadonlyMap<string, MonthUsage>;
+  paid: number;
+  surcharge?: number;
+}): CapRetention {
+  const { breakdown, usage, paid } = params;
+  const surcharge = Math.max(0, params.surcharge ?? 0);
+  const ownCharged = totalsOf(breakdown.months).charged;
+  const none: CapRetention = {
+    retained: 0,
+    refund: round2(Math.max(0, paid)),
+    months: [],
+  };
+  if (!(breakdown.monthlyCap > 0) || ownCharged <= EPSILON || paid <= 0) {
+    return none;
+  }
+  const factor = Math.max(0, paid - surcharge) / ownCharged;
+  const months: CapRetention['months'] = [];
   for (const own of breakdown.months) {
     const others = usage.get(own.month);
     if (!others) continue;
-    const shortfall = shortfallWithout(monthlyCap, others);
-    if (shortfall <= EPSILON) continue;
-    result.push({
+    const retainedBase = round2(
+      Math.min(own.charged, shortfallWithout(breakdown.monthlyCap, others)),
+    );
+    if (retainedBase <= EPSILON) continue;
+    // Verteilen: wer am weitesten unter Tage × Preis liegt, zuerst.
+    let left = retainedBase;
+    const transfers: { id: string; name: string; add: number }[] = [];
+    for (const e of [...others.events].sort(
+      (a, b) => b.base - b.charged - (a.base - a.charged),
+    )) {
+      if (left <= EPSILON) break;
+      const add = round2(Math.min(left, Math.max(0, e.base - e.charged)));
+      if (add <= EPSILON) continue;
+      transfers.push({ id: e.id, name: e.name, add });
+      left = round2(left - add);
+    }
+    months.push({
       month: own.month,
-      shortfall,
-      events: others.events
-        .filter((e) => e.charged + EPSILON < e.base)
-        .map(({ id, name }) => ({ id, name })),
+      retainedBase,
+      retained: round2(retainedBase * factor),
+      transfers,
     });
   }
-  return result;
+  const retained = round2(
+    Math.min(
+      Math.max(0, paid - surcharge),
+      months.reduce((sum, m) => sum + m.retained, 0),
+    ),
+  );
+  return {
+    retained,
+    refund: round2(Math.max(0, Math.min(paid, paid - retained))),
+    months,
+  };
 }
 
 export interface Reallocation {

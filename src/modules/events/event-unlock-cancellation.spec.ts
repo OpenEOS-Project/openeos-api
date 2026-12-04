@@ -21,6 +21,7 @@ import { EventBillingService } from './event-billing.service';
 import { BillingAuditService } from './billing-audit.service';
 import { StripeInvoiceService } from './stripe-invoice.service';
 import type { MonthlyPriceCapService } from './monthly-price-cap.service';
+import type { CapRetention } from './monthly-price-cap';
 import type { TseMonthlyCycleService } from '../tse/tse-monthly-cycle.service';
 import {
   EventUnlockCancellationService,
@@ -174,8 +175,8 @@ describe('EventUnlockCancellationService', () => {
       };
       /** Veranstaltungen fuer freeCancellationDeadlines. */
       events?: Event[];
-      /** Monatsdeckel: wer am Deckel dieser Freischaltung haengt. */
-      capDependents?: { id: string; name: string; month: string }[];
+      /** Monatsdeckel: was ein Storno einbehalten muesste (capRetention). */
+      capRetention?: CapRetention;
     } = {},
   ) {
     const event = options.event ?? paidEvent();
@@ -342,6 +343,12 @@ describe('EventUnlockCancellationService', () => {
     const audit = { record: jest.fn().mockResolvedValue(undefined) };
     const organizations = { checkRole: jest.fn().mockResolvedValue({}) };
 
+    const monthlyCap = options.capRetention
+      ? {
+          retentionOf: jest.fn().mockResolvedValue(options.capRetention),
+          applyTransfers: jest.fn().mockResolvedValue(undefined),
+        }
+      : undefined;
     const service = new EventUnlockCancellationService(
       eventRepository,
       orderRepository,
@@ -353,11 +360,7 @@ describe('EventUnlockCancellationService', () => {
       gateway as unknown as GatewayService,
       audit as unknown as BillingAuditService,
       options.tseCycle as unknown as TseMonthlyCycleService,
-      (options.capDependents
-        ? {
-            dependentsOf: jest.fn().mockResolvedValue(options.capDependents),
-          }
-        : undefined) as unknown as MonthlyPriceCapService,
+      monthlyCap as unknown as MonthlyPriceCapService,
     );
 
     return {
@@ -372,6 +375,7 @@ describe('EventUnlockCancellationService', () => {
       organizations,
       orderTx,
       eventTx,
+      monthlyCap,
       cancellationRepository,
       isCommitted: () => committed,
     };
@@ -1007,6 +1011,8 @@ describe('EventUnlockCancellationService', () => {
         deadline: '2026-09-04T15:00:00.000Z',
         timezone: BERLIN,
         blockedReason: null,
+        // Ohne Monatsdeckel: alles erstattbar.
+        refund: { charged: 40, refund: 40, capRetained: 0, months: [] },
       });
     });
 
@@ -1317,6 +1323,9 @@ describe('EventUnlockCancellationService', () => {
         amountCharged: 40,
         refundedSoFar: 12.5,
         refundable: 27.5,
+        suggestedRefund: 27.5,
+        capRetained: 0,
+        capMonths: [],
         realOrders: 7,
         deadline: '2026-09-04T15:00:00.000Z',
         timezone: BERLIN,
@@ -1522,55 +1531,148 @@ describe('EventUnlockCancellationService', () => {
     });
   });
 
-  describe('Monatsdeckel', () => {
-    const dependents = [
-      { id: 'event-2', name: 'Kinderfest', month: '2026-09' },
-    ];
+  describe('Monatsdeckel: anteilige Erstattung', () => {
+    // Bezahlt 40 €; ohne diese Freischaltung schuldete „Kinderfest“ 15 € mehr.
+    const retention: CapRetention = {
+      retained: 15,
+      refund: 25,
+      months: [
+        {
+          month: '2026-09',
+          retainedBase: 15,
+          retained: 15,
+          transfers: [{ id: 'event-2', name: 'Kinderfest', add: 15 }],
+        },
+      ],
+    };
 
-    it('describe: andere haengen am Deckel → gesperrt, mit Namen', async () => {
-      const { service, event } = setup({ capDependents: dependents });
+    it('describe: stornierbar, mit gekuerzter Erstattung und Erklaerung', async () => {
+      const { service, event } = setup({ capRetention: retention });
       const info = await service.describe(event, organization(), IN_TIME);
-      expect(info.allowed).toBe(false);
-      expect(info.blockedReason).toBe('month_cap_dependency');
-      expect(info.capDependents).toEqual(dependents);
+      expect(info.allowed).toBe(true);
+      expect(info.refund).toEqual({
+        charged: 40,
+        refund: 25,
+        capRetained: 15,
+        months: [{ month: '2026-09', retained: 15, events: ['Kinderfest'] }],
+      });
     });
 
-    it('die Organisation kann nicht stornieren, solange andere am Deckel haengen', async () => {
-      const { service, stripe, saved, log } = setup({
-        capDependents: dependents,
+    it('Organisation storniert: erstattet nur den Rest, rechnet den Anteil den anderen an', async () => {
+      const { service, stripe, saved, eventTx, monthlyCap, log } = setup({
+        capRetention: retention,
+        session: { invoice: null },
       });
-      await expect(
-        service.cancelForOrganization(ORG, EVENT_ID, admin, IN_TIME),
-      ).rejects.toMatchObject({
-        response: {
-          reason: 'EVENT_CANCELLATION_CAP_DEPENDENCY',
-          params: { events: 'Kinderfest' },
-        },
+      await service.cancelForOrganization(ORG, EVENT_ID, admin, IN_TIME);
+      expect(stripe.createRefund).toHaveBeenCalledWith(
+        containing({ paymentIntentId: 'pi_1', amountInCents: 2500 }),
+      );
+      expect(saved[0]).toMatchObject({
+        kind: 'cancellation',
+        amount: 25,
+        capRetained: 15,
       });
-      expect(stripe.createRefund).not.toHaveBeenCalled();
-      expect(stripe.createCreditNoteWithRefund).not.toHaveBeenCalled();
-      expect(saved).toHaveLength(0);
+      const savedEvent: Event = eventTx.save.mock.calls[0][0];
+      expect(savedEvent.billingStatus).toBe('none');
+      expect(savedEvent.billingBreakdown).toBeNull();
+      expect(monthlyCap?.applyTransfers).toHaveBeenCalledWith(
+        retention,
+        expect.anything(),
+        expect.anything(),
+      );
       // Dieselbe Sperre je Organisation wie beim Kauf, vor der Zeilensperre.
       expect(log.slice(0, 2)).toEqual(['org-lock', 'lock']);
     });
 
-    it('ohne Abhaengige: Storno gibt den Deckel frei', async () => {
-      const { service, eventTx } = setup({ capDependents: [] });
+    it('Gutschrift nennt den Einbehalt', async () => {
+      const { service, stripe } = setup({ capRetention: retention });
       await service.cancelForOrganization(ORG, EVENT_ID, admin, IN_TIME);
-      const savedEvent: Event = eventTx.save.mock.calls[0][0];
-      expect(savedEvent.billingStatus).toBe('none');
-      expect(savedEvent.billingBreakdown).toBeNull();
+      const call = (
+        stripe.createCreditNoteWithRefund.mock.calls as unknown[][]
+      )[0][0] as { amountInCents: number; memo: string };
+      expect(call.amountInCents).toBe(2500);
+      expect(call.memo.replace(/\s/g, ' ')).toContain(
+        'Monatsdeckel: 15,00 € bleiben für „Kinderfest“ (September 2026) berechnet',
+      );
     });
 
-    it('die Plattform darf trotzdem stornieren', async () => {
-      const { service, saved } = setup({ capDependents: dependents });
-      await service.cancelForPlatform(
+    it('alles einbehalten: kein Geld fliesst, Freischaltung trotzdem storniert', async () => {
+      const { service, stripe, saved, eventTx } = setup({
+        capRetention: { ...retention, retained: 40, refund: 0 },
+      });
+      await service.cancelForOrganization(ORG, EVENT_ID, admin, IN_TIME);
+      expect(stripe.createRefund).not.toHaveBeenCalled();
+      expect(stripe.createCreditNoteWithRefund).not.toHaveBeenCalled();
+      expect(saved[0]).toMatchObject({ amount: 0, capRetained: 40 });
+      expect(eventTx.save.mock.calls[0][0].billingStatus).toBe('none');
+    });
+
+    it('offene Rechnung: Gutschrift ueber den Rest statt Storno der Rechnung', async () => {
+      const { service, stripe, saved } = setup({
+        capRetention: retention,
+        event: paidEvent({
+          billingStatus: 'invoice',
+          stripeCheckoutSessionId: null,
+          invoicedAt: new Date('2026-08-01T10:00:00.000Z'),
+          stripeInvoiceId: 'in_inv',
+        } as Partial<Event>),
+        invoice: { status: 'open', amount_due: 4000 },
+      });
+      await service.cancelForOrganization(ORG, EVENT_ID, admin, IN_TIME);
+      expect(stripe.voidInvoice).not.toHaveBeenCalled();
+      expect(stripe.createCreditNote).toHaveBeenCalledWith(
+        containing({
+          invoiceId: 'in_inv',
+          amountInCents: 2500,
+          mode: 'credit',
+        }),
+      );
+      expect(saved[0]).toMatchObject({ amount: 25, capRetained: 15 });
+    });
+
+    it('Plattform: dieselbe Rechnung; mit Betrag und Grund auch voll', async () => {
+      const reduced = setup({
+        capRetention: retention,
+        session: { invoice: null },
+      });
+      await reduced.service.cancelForPlatform(
         EVENT_ID,
         admin,
-        { reason: 'Kulanz' },
+        { reason: 'Absage' },
         IN_TIME,
       );
-      expect(saved).toHaveLength(1);
+      expect(reduced.saved[0]).toMatchObject({
+        kind: 'cancellation',
+        amount: 25,
+        capRetained: 15,
+      });
+
+      const full = setup({
+        capRetention: retention,
+        session: { invoice: null },
+      });
+      await full.service.cancelForPlatform(
+        EVENT_ID,
+        admin,
+        { reason: 'Kulanz: Unwetter', amount: 40 },
+        IN_TIME,
+      );
+      expect(full.saved[0]).toMatchObject({
+        kind: 'cancellation',
+        amount: 40,
+        capRetained: null,
+      });
+      expect(full.monthlyCap?.applyTransfers).not.toHaveBeenCalled();
+    });
+
+    it('platformPreview zeigt Vorschlag und Einbehalt', async () => {
+      const { service } = setup({ capRetention: retention });
+      const preview = await service.platformPreview(EVENT_ID, IN_TIME);
+      expect(preview).toMatchObject({
+        refundable: 40,
+        suggestedRefund: 25,
+        capRetained: 15,
+      });
     });
 
     it('im Deckel kostenlos freigeschaltet: Storno ohne Erstattung', async () => {
@@ -1580,7 +1682,7 @@ describe('EventUnlockCancellationService', () => {
       });
       const { service, stripe, saved, eventTx } = setup({
         event: free,
-        capDependents: [],
+        capRetention: { retained: 0, refund: 0, months: [] },
       });
       const info = await service.describe(free, organization(), IN_TIME);
       expect(info.allowed).toBe(true);

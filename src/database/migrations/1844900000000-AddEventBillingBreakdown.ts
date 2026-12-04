@@ -18,6 +18,10 @@ export class AddEventBillingBreakdown1844900000000 implements MigrationInterface
     await queryRunner.query(
       `ALTER TABLE "events" ADD COLUMN IF NOT EXISTS "billing_breakdown" jsonb`,
     );
+    // Anteilige Erstattung beim Storno: was im Monatsdeckel stehen blieb.
+    await queryRunner.query(
+      `ALTER TABLE "event_billing_cancellations" ADD COLUMN IF NOT EXISTS "cap_retained" numeric(10,2)`,
+    );
     // Protokoll: Zahlung ueber dem Monatsdeckel (gleichzeitige Zahlungsseiten).
     await queryRunner.query(
       `ALTER TYPE "admin_action" ADD VALUE IF NOT EXISTS 'event_cap_overpayment'`,
@@ -25,6 +29,9 @@ export class AddEventBillingBreakdown1844900000000 implements MigrationInterface
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(
+      `ALTER TABLE "event_billing_cancellations" DROP COLUMN IF EXISTS "cap_retained"`,
+    );
     await queryRunner.query(
       `ALTER TABLE "events" DROP COLUMN IF EXISTS "billing_breakdown"`,
     );
