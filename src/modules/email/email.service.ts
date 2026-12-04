@@ -269,7 +269,7 @@ export class EmailService {
     tseIncluded: boolean;
     amount: number;
     currency: string;
-    paymentMethod: 'stripe' | 'invoice';
+    paymentMethod: 'stripe' | 'invoice' | 'none';
     invoiceNumber: string | null;
     bookedAt: Date;
     documents: LegalEmailDocument[];
@@ -306,7 +306,9 @@ export class EmailService {
         'Zahlung',
         options.paymentMethod === 'invoice'
           ? `Auf Rechnung${options.invoiceNumber ? ` (${options.invoiceNumber})` : ''}`
-          : 'Karte oder Lastschrift über Stripe',
+          : options.paymentMethod === 'none'
+            ? 'Keine Zahlung nötig – im Monatsdeckel enthalten'
+            : 'Karte oder Lastschrift über Stripe',
       ],
       [
         'Gebucht am',

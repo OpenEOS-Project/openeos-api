@@ -25,9 +25,11 @@ import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import { OrganizationsService } from '../organizations/organizations.service';
 import {
   countBillableDays,
+  countBillableDaysByMonth,
   countCalendarDays,
   normalizeBusinessDayStartHour,
   parseEventDateInput,
+  toDateKey,
 } from '../../common/utils/event-schedule.util';
 import { StripeService } from '../stripe/stripe.service';
 import { EmailService } from '../email/email.service';
@@ -81,6 +83,24 @@ import {
   StripeInvoiceService,
   invoiceSummaryOf,
 } from './stripe-invoice.service';
+import {
+  allocateMonthlyCap,
+  decodeMonths,
+  encodeMonths,
+  monthLabelDe,
+  round2,
+  totalsOf,
+  type BillingBreakdown,
+  type MonthCharge,
+  type MonthUsage,
+} from './monthly-price-cap';
+import { MonthlyPriceCapService } from './monthly-price-cap.service';
+
+/**
+ * Stripe nimmt keine Zahlung unter 0,50 €. Was der Monatsdeckel darunter
+ * drueckt, wird ohne Zahlung freigeschaltet (zugunsten der Organisation).
+ */
+const MIN_ONLINE_AMOUNT_CENTS = 50;
 
 /* hasBilledEventBefore schliesst die laufende Veranstaltung aus. Bei einer
    Vorschau gibt es keine; diese Id trifft auf keine Zeile zu. */
@@ -100,8 +120,21 @@ export interface EventPrice {
    * Oberflaeche nicht eine zweite, irgendwann abweichende 6 kennt.
    */
   businessDayStartHour: number;
-  /** pricePerDay * days, vor Nachlass. */
+  /** pricePerDay * days, vor Monatsdeckel und Nachlass. */
   price: number;
+  /**
+   * Monatsdeckel je Organisation und Kalendermonat (`BILLING_MONTHLY_CAP_EUR`,
+   * 0 = keiner). Bei freigeschalteten Veranstaltungen der beim Kauf gueltige.
+   */
+  monthlyCap: number;
+  /**
+   * Aufteilung auf die Kalendermonate: Tage, Tage × Tagespreis und was
+   * davon nach dem Deckel berechnet wird (vor Nachlass).
+   */
+  months: MonthCharge[];
+  /** Summe nach Monatsdeckel, vor Nachlass (`price` minus Deckel-Ersparnis). */
+  cappedPrice: number;
+  /** Nachlass in Prozent, gilt auf `cappedPrice`. */
   discountPercent: number;
   discountReason: DiscountReason;
   finalPrice: number;
@@ -274,6 +307,10 @@ export class EventBillingService {
        (§ 146a Abs. 4 AO). Ohne den Dienst wird er nicht verlangt. */
     @Optional()
     private readonly mandates?: TaxNotificationMandateService,
+    /* Optional wie tseAuto: ohne den Dienst (Tests) gibt es keinen
+       Monatsdeckel. In der Anwendung immer vorhanden. */
+    @Optional()
+    private readonly monthlyCapService?: MonthlyPriceCapService,
   ) {}
 
   /** Stand des Auftrags zur Uebermittlung (undefined ohne Dienst). */
@@ -666,9 +703,80 @@ export class EventBillingService {
     );
   }
 
+  /** Tagespreis der Organisation (Sonderpreis oder EVENT_PRICE_EUR). */
+  private dayPriceOf(organization: Organization): number {
+    const defaultPrice = this.configService.get<number>(
+      'billing.eventPriceEur',
+      25,
+    );
+    return organization.eventPriceOverride !== null &&
+      organization.eventPriceOverride !== undefined
+      ? Number(organization.eventPriceOverride)
+      : defaultPrice;
+  }
+
+  /** Monatsdeckel (`BILLING_MONTHLY_CAP_EUR`); ohne Dienst keiner. */
+  private get monthlyCap(): number {
+    return this.monthlyCapService?.monthlyCap ?? 0;
+  }
+
   /**
-   * Preis einer Veranstaltung: Tagespreis mal Veranstaltungstage, davon der
+   * Abgerechnete Tage je Kalendermonat. Summe = countBillableDays; ohne
+   * lesbaren Beginn (kein Datum) ein Tag im laufenden Monat, damit nie
+   * ein Preis von 0 entsteht.
+   */
+  private monthDaysOf(
+    organization: Organization,
+    event: Pick<Event, 'startDate' | 'endDate'>,
+    days: number,
+  ): { month: string; days: number }[] {
+    const timeZone = organization.settings?.timezone || 'Europe/Berlin';
+    const months = countBillableDaysByMonth(
+      event.startDate,
+      event.endDate,
+      timeZone,
+      this.businessDayStartHour,
+    );
+    const total = months.reduce((sum, m) => sum + m.days, 0);
+    if (total === days && months.length > 0) return months;
+    return [{ month: toDateKey(new Date(), timeZone).slice(0, 7), days }];
+  }
+
+  /**
+   * Was andere gueltige Freischaltungen der Organisation in den Monaten
+   * dieser Veranstaltung schon auf den Deckel angerechnet haben.
+   */
+  private async capUsage(
+    organization: Organization,
+    event: Pick<Event, 'startDate' | 'endDate'>,
+    excludeEventId: string,
+  ): Promise<Map<string, MonthUsage> | undefined> {
+    if (!this.monthlyCapService || !(this.monthlyCap > 0)) return undefined;
+    const timeZone = organization.settings?.timezone || 'Europe/Berlin';
+    const days = countBillableDays(
+      event.startDate,
+      event.endDate,
+      timeZone,
+      this.businessDayStartHour,
+    );
+    const months = this.monthDaysOf(organization, event, days).map(
+      (m) => m.month,
+    );
+    return this.monthlyCapService.usage(organization, months, {
+      excludeEventId,
+      pricePerDay: this.dayPriceOf(organization),
+    });
+  }
+
+  /**
+   * Preis einer Veranstaltung: Tagespreis mal Veranstaltungstage, je
+   * Kalendermonat hoechstens der Monatsdeckel (abzueglich dessen, was andere
+   * Freischaltungen im Monat schon angerechnet haben, `usage`), davon der
    * hoechste zutreffende Nachlass.
+   *
+   * Der Deckel gilt fuer den Tagespreis vor dem Nachlass; der Nachlass
+   * kommt auf den gedeckelten Betrag (149 € Deckel mit 20 % Erstnachlass =
+   * 119,20 €). Ein Cloud-TSE-Zuschlag je Veranstaltung steht daneben.
    *
    * Die beiden Nachlaesse werden nicht gestapelt. Ein manuell hinterlegter
    * Sonderpreis und der automatische Erstveranstaltungs-Rabatt haben beide
@@ -677,18 +785,11 @@ export class EventBillingService {
    */
   private computePrice(
     organization: Organization,
-    event: Event,
+    event: Pick<Event, 'startDate' | 'endDate'>,
     isFirstBilledEvent: boolean,
+    usage?: ReadonlyMap<string, MonthUsage>,
   ): EventPrice {
-    const defaultPrice = this.configService.get<number>(
-      'billing.eventPriceEur',
-      25,
-    );
-    const pricePerDay =
-      organization.eventPriceOverride !== null &&
-      organization.eventPriceOverride !== undefined
-        ? Number(organization.eventPriceOverride)
-        : defaultPrice;
+    const pricePerDay = this.dayPriceOf(organization);
 
     const businessDayStartHour = this.businessDayStartHour;
     const days = countBillableDays(
@@ -698,6 +799,14 @@ export class EventBillingService {
       businessDayStartHour,
     );
     const price = Math.round(pricePerDay * days * 100) / 100;
+    const monthlyCap = this.monthlyCap;
+    const months = allocateMonthlyCap({
+      monthDays: this.monthDaysOf(organization, event, days),
+      pricePerDay,
+      monthlyCap,
+      usage,
+    });
+    const cappedPrice = monthlyCap > 0 ? totalsOf(months).charged : price;
 
     const discountStillValid =
       !organization.discountValidUntil ||
@@ -721,20 +830,26 @@ export class EventBillingService {
     }
 
     const finalPrice =
-      Math.round(price * (1 - discountPercent / 100) * 100) / 100;
+      Math.round(cappedPrice * (1 - discountPercent / 100) * 100) / 100;
 
     return {
       pricePerDay,
       days,
       businessDayStartHour,
       price,
+      monthlyCap,
+      months,
+      cappedPrice,
       discountPercent,
       discountReason,
       finalPrice,
     };
   }
 
-  /** Preis inklusive der Abfrage, ob es die erste bezahlte Veranstaltung ist. */
+  /**
+   * Preis inklusive der Abfrage, ob es die erste bezahlte Veranstaltung ist,
+   * und dessen, was andere Freischaltungen im Monat schon angerechnet haben.
+   */
   private async resolvePrice(
     organization: Organization,
     event: Event,
@@ -743,7 +858,17 @@ export class EventBillingService {
       organization.id,
       event.id,
     ));
-    return this.computePrice(organization, event, isFirstBilledEvent);
+    const usage = await this.capUsage(organization, event, event.id);
+    return this.computePrice(organization, event, isFirstBilledEvent, usage);
+  }
+
+  /** Was festgehalten wird: die Aufteilung samt Tagespreis und Deckel. */
+  private breakdownOfPrice(price: EventPrice): BillingBreakdown {
+    return {
+      pricePerDay: price.pricePerDay,
+      monthlyCap: price.monthlyCap,
+      months: price.months,
+    };
   }
 
   /**
@@ -786,9 +911,14 @@ export class EventBillingService {
       organizationId,
       NICHTS_AUSSCHLIESSEN,
     ));
+    const usage = await this.capUsage(
+      organization,
+      entwurf,
+      NICHTS_AUSSCHLIESSEN,
+    );
 
     return {
-      ...this.computePrice(organization, entwurf, istErste),
+      ...this.computePrice(organization, entwurf, istErste, usage),
       /* Mitgeliefert, damit die Oberflaeche "kostenlos ausprobieren" mit
          der tatsaechlichen Grenze beschriften kann statt mit einer
          zweiten, irgendwann abweichenden 25. */
@@ -806,11 +936,30 @@ export class EventBillingService {
    * Sonst zeigte eine nach Kalendertagen bezahlte Veranstaltung nach dem
    * Wechsel auf Geschaeftstage ploetzlich weniger Tage als bezahlt.
    */
-  private withChargedValues(price: EventPrice, event: Event): EventPrice {
+  private withChargedValues(
+    price: EventPrice,
+    event: Event,
+    organization: Organization,
+  ): EventPrice {
     if (!EVENT_PAID_BILLING_STATUSES.includes(event.billingStatus)) {
       return price;
     }
     const days = event.billedDays ?? price.days;
+    /* Die Monate, wie sie beim Kauf angerechnet wurden. Altfaelle ohne
+       Aufteilung: Tage je Monat zum vollen Tagespreis, ohne Deckel. */
+    const breakdown = this.monthlyCapService?.breakdownOf(
+      event,
+      organization,
+      price.pricePerDay,
+    );
+    const charged = breakdown
+      ? {
+          pricePerDay: breakdown.pricePerDay || price.pricePerDay,
+          monthlyCap: breakdown.monthlyCap,
+          months: breakdown.months,
+          cappedPrice: totalsOf(breakdown.months).charged,
+        }
+      : {};
     /* priceCharged ist der ganze Betrag; ein TSE-Zuschlag steht daneben
        (tse.surchargeCharged) und gehoert nicht zum Veranstaltungspreis. */
     const surcharge = Number(event.tseSurcharge ?? 0);
@@ -818,10 +967,18 @@ export class EventBillingService {
       event.priceCharged !== null && event.priceCharged !== undefined
         ? Math.round((Number(event.priceCharged) - surcharge) * 100) / 100
         : price.finalPrice;
+    const pricePerDay = charged.pricePerDay ?? price.pricePerDay;
+    const full = Math.round(pricePerDay * days * 100) / 100;
     return {
       ...price,
+      ...charged,
+      pricePerDay,
       days,
-      price: Math.round(price.pricePerDay * days * 100) / 100,
+      price: full,
+      cappedPrice:
+        charged.monthlyCap && charged.monthlyCap > 0
+          ? (charged.cappedPrice ?? full)
+          : full,
       finalPrice,
     };
   }
@@ -842,6 +999,7 @@ export class EventBillingService {
     const price = this.withChargedValues(
       await this.resolvePrice(organization, event),
       event,
+      organization,
     );
 
     return {
@@ -876,6 +1034,19 @@ export class EventBillingService {
     };
   }
 
+  /**
+   * Kaeufe einer Organisation nacheinander (Monatsdeckel): sonst saehen
+   * zwei gleichzeitige Kaeufe im selben Monat beide den vollen Deckel.
+   */
+  private withCapLock<T>(
+    organizationId: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    return this.monthlyCapService
+      ? this.monthlyCapService.withOrganizationLock(organizationId, work)
+      : work();
+  }
+
   async orderInvoice(
     organizationId: string,
     eventId: string,
@@ -887,7 +1058,17 @@ export class EventBillingService {
       user,
       OrganizationRole.ADMIN,
     );
+    return this.withCapLock(organizationId, () =>
+      this.orderInvoiceLocked(organizationId, eventId, dto, user),
+    );
+  }
 
+  private async orderInvoiceLocked(
+    organizationId: string,
+    eventId: string,
+    dto: OrderInvoiceDto,
+    user: User,
+  ): Promise<Event> {
     const event = await this.getEventInOrg(organizationId, eventId);
     // Demo-Veranstaltungen sind kostenlos und werden nie freigeschaltet.
     assertNotDemoEvent(event);
@@ -934,6 +1115,18 @@ export class EventBillingService {
     organization.billingAddress = billingAddress;
     await this.organizationRepository.save(organization);
 
+    // Im Monatsdeckel enthalten: keine Rechnung ueber 0 €.
+    if (Math.round(finalPrice * 100) < MIN_ONLINE_AMOUNT_CENTS) {
+      return this.unlockWithoutPayment({
+        event,
+        organization,
+        price,
+        tse,
+        withTse: dto.withTse,
+        userId: user.id,
+      });
+    }
+
     /* Stripe stellt die Rechnung — vor dem Freischalten, damit eine
        abgelehnte Rechnung (Stripe nicht erreichbar, Kunde gesperrt) keine
        freigeschaltete Veranstaltung ohne Rechnung hinterlaesst. Bricht
@@ -958,6 +1151,7 @@ export class EventBillingService {
     // Server-side computed — never trust a client-supplied price.
     event.priceCharged = finalPrice;
     event.billedDays = days;
+    event.billingBreakdown = this.breakdownOfPrice(price);
     event.tseIncluded = tse.included;
     event.tseSurcharge = tse.surcharge > 0 ? tse.surcharge : null;
     // Wann bestellt wurde — die Stornofrist und die Anzeige haengen daran.
@@ -1103,13 +1297,23 @@ export class EventBillingService {
     eventId: string,
     user: User,
     options: { withTse?: boolean } = {},
-  ): Promise<{ checkoutUrl: string }> {
+  ): Promise<{ checkoutUrl: string; unlockedWithoutPayment?: boolean }> {
     await this.organizationsService.checkRole(
       organizationId,
       user,
       OrganizationRole.ADMIN,
     );
+    return this.withCapLock(organizationId, () =>
+      this.createStripeCheckoutLocked(organizationId, eventId, user, options),
+    );
+  }
 
+  private async createStripeCheckoutLocked(
+    organizationId: string,
+    eventId: string,
+    user: User,
+    options: { withTse?: boolean },
+  ): Promise<{ checkoutUrl: string; unlockedWithoutPayment?: boolean }> {
     const event = await this.getEventInOrg(organizationId, eventId);
     // Demo-Veranstaltungen sind kostenlos und werden nie freigeschaltet.
     assertNotDemoEvent(event);
@@ -1133,6 +1337,30 @@ export class EventBillingService {
       tse.included === true,
       await this.mandateStatus(organizationId),
     );
+
+    const appUrl =
+      this.configService.get<string>('APP_URL') || 'http://localhost:3001';
+
+    /* Im Monatsdeckel enthalten (oder unter Stripes Mindestbetrag): ohne
+       Zahlungsseite freischalten. Die Oberflaeche landet wie nach einer
+       Zahlung auf der Erfolgsseite. */
+    if (
+      Math.round((price.finalPrice + tse.surcharge) * 100) <
+      MIN_ONLINE_AMOUNT_CENTS
+    ) {
+      await this.unlockWithoutPayment({
+        event,
+        organization,
+        price,
+        tse,
+        withTse: options.withTse,
+        userId: user.id,
+      });
+      return {
+        checkoutUrl: `${appUrl}/events?payment=success&eventId=${event.id}`,
+        unlockedWithoutPayment: true,
+      };
+    }
 
     const master = purchaseMasterDataOf(organization);
     const address = organization.billingAddress;
@@ -1159,14 +1387,13 @@ export class EventBillingService {
       await this.organizationRepository.save(organization);
     }
 
-    const appUrl =
-      this.configService.get<string>('APP_URL') || 'http://localhost:3001';
     const hour = price.businessDayStartHour;
-    const dayLabel = `${
-      price.days === 1
-        ? '1 Veranstaltungstag'
-        : `${price.days} Veranstaltungstage`
-    } (${hour} bis ${hour} Uhr)`;
+    const dayLabel =
+      `${
+        price.days === 1
+          ? '1 Veranstaltungstag'
+          : `${price.days} Veranstaltungstage`
+      } (${hour} bis ${hour} Uhr)` + this.capDescription(price, currency);
 
     const session = await this.stripeService.createCheckoutSession({
       customerId,
@@ -1185,6 +1412,11 @@ export class EventBillingService {
         eventId: event.id,
         organizationId: organization.id,
         days: String(price.days),
+        /* Monatsdeckel: wie sich der Betrag auf die Monate verteilt —
+           verbucht wird beim Bezahlen genau diese Aufteilung. */
+        months: encodeMonths(price.months),
+        pricePerDay: String(price.pricePerDay),
+        monthlyCap: String(price.monthlyCap),
         /* Die Antwort zur Cloud-TSE und der Zuschlag reisen mit: verbucht
            wird, was auf dieser Zahlungsseite gewaehlt und bezahlt wurde. */
         ...(tse.included !== null ? { withTse: String(tse.included) } : {}),
@@ -1208,8 +1440,11 @@ export class EventBillingService {
       // stehen — gleicher Schluessel mit anderen Angaben lehnt Stripe ab.
       // Die Antwort zur TSE steht mit drin (andere Metadaten, andere
       // Sitzung); ohne TSE-Frage bleibt der Schluessel wie bisher.
+      // Mit Monatsdeckel steht die Aufteilung mit drin (andere Metadaten,
+      // andere Sitzung — etwa nach dem Verschieben in einen anderen Monat).
       idempotencyKey:
         `event-checkout:${event.id}:${price.finalPrice}:${price.days}d` +
+        (price.monthlyCap > 0 ? `:m${encodeMonths(price.months)}` : '') +
         (tse.included !== null
           ? `:tse${tse.included ? 1 : 0}:${tse.surcharge}`
           : ''),
@@ -1240,7 +1475,18 @@ export class EventBillingService {
    */
   async settleStripePayment(sessionId: string): Promise<Event | null> {
     const session = await this.stripeService.getCheckoutSession(sessionId);
+    /* Unter der Sperre der Organisation: der Monatsdeckel rechnet mit den
+       anderen Freischaltungen, die gerade verbucht werden. */
+    const organizationId = session.metadata?.organizationId;
+    return organizationId
+      ? this.withCapLock(organizationId, () => this.settleSession(session))
+      : this.settleSession(session);
+  }
 
+  private async settleSession(
+    session: Awaited<ReturnType<StripeService['getCheckoutSession']>>,
+  ): Promise<Event | null> {
+    const sessionId = session.id;
     if (session.payment_status !== 'paid') {
       this.logger.warn(
         `Stripe session ${sessionId} ist nicht bezahlt (${session.payment_status})`,
@@ -1306,6 +1552,9 @@ export class EventBillingService {
     const tseZuschlag = Number(session.metadata?.tseSurcharge ?? 0);
     const tseSurcharge =
       Number.isFinite(tseZuschlag) && tseZuschlag > 0 ? tseZuschlag : null;
+    const billingBreakdown = organization
+      ? await this.breakdownOfCheckout(session, event, organization, betrag)
+      : null;
 
     /* Bedingtes Update statt Lesen-und-dann-Schreiben: der Webhook und die
        Rueckkehr aus dem Checkout treffen regelmaessig in derselben Sekunde
@@ -1323,6 +1572,7 @@ export class EventBillingService {
         stripeCheckoutSessionId: session.id,
         priceCharged: betrag,
         billedDays: tage,
+        billingBreakdown,
         unlockedStartDate: event.startDate,
         tseIncluded: withTse,
         tseSurcharge,
@@ -1358,6 +1608,7 @@ export class EventBillingService {
     event.stripeCheckoutSessionId = session.id;
     event.priceCharged = betrag;
     event.billedDays = tage;
+    event.billingBreakdown = billingBreakdown;
     event.unlockedStartDate = event.startDate;
     event.tseIncluded = withTse;
     event.tseSurcharge = tseSurcharge;
@@ -1470,12 +1721,167 @@ export class EventBillingService {
     event.tseIncluded = tse.included;
     // Erlassen kostet nichts — auch keinen Zuschlag.
     event.tseSurcharge = null;
+    // Erlassen rechnet nichts auf den Monatsdeckel an.
+    event.billingBreakdown = null;
     await this.eventRepository.update(
       { id: event.id },
-      { tseIncluded: tse.included, tseSurcharge: null },
+      { tseIncluded: tse.included, tseSurcharge: null, billingBreakdown: null },
     );
     await this.followUpTse(event, 'waived', answer, actorUserId);
     return event;
+  }
+
+  /**
+   * Monatsdeckel: Text fuer Zahlungsseite und Rechnungsposition, z. B.
+   * „ · Dezember 2026: 12 Tage, Monatsdeckel 149,00 € statt 300,00 €“.
+   * Leer, wenn der Deckel nichts abzieht.
+   */
+  private capDescription(price: EventPrice, currency: string): string {
+    if (!(price.monthlyCap > 0)) return '';
+    const money = new Intl.NumberFormat('de-DE', {
+      style: 'currency',
+      currency,
+    });
+    const capped = price.months.filter((m) => m.charged + 0.005 < m.base);
+    if (capped.length === 0) return '';
+    return capped
+      .map(
+        (m) =>
+          ` · ${monthLabelDe(m.month)}: ${m.days} ${m.days === 1 ? 'Tag' : 'Tage'}, ` +
+          `Monatsdeckel ${money.format(m.charged)} statt ${money.format(m.base)}`,
+      )
+      .join('');
+  }
+
+  /**
+   * Im Monatsdeckel enthalten — nichts zu zahlen: direkt freischalten, als
+   * bezahlt mit 0 € (ohne Zahlungsseite, ohne Rechnung). Ein Storno
+   * erstattet entsprechend nichts. Die Tage zaehlen im Monat mit.
+   */
+  private async unlockWithoutPayment(params: {
+    event: Event;
+    organization: Organization;
+    price: EventPrice;
+    tse: { included: boolean | null; surcharge: number };
+    withTse: boolean | undefined;
+    userId: string;
+  }): Promise<Event> {
+    const { event, organization, price, tse } = params;
+    event.billingStatus = 'paid';
+    event.paidAt = new Date();
+    event.priceCharged = 0;
+    event.billedDays = price.days;
+    event.billingBreakdown = this.breakdownOfPrice(price);
+    event.stripeCheckoutSessionId = null;
+    event.unlockedStartDate = event.startDate;
+    event.tseIncluded = tse.included;
+    event.tseSurcharge = null;
+    await this.eventRepository.save(event);
+    this.logger.log(
+      `Event ${event.id} (org ${organization.id}) ohne Zahlung freigeschaltet — im Monatsdeckel enthalten (${price.months
+        .map((m) => `${m.month}: ${m.days}d ${m.charged}/${m.base}`)
+        .join(', ')})`,
+    );
+    await this.followUpTse(event, 'checkout', params.withTse, params.userId);
+    await this.bookingConfirmation?.send({
+      event,
+      organization,
+      paymentMethod: 'none',
+      amount: 0,
+    });
+    return event;
+  }
+
+  /**
+   * Die Aufteilung auf die Monate, die eine bezahlte Zahlungsseite
+   * festhaelt. Neu gerechnet wird zur Kontrolle: liefen zwei Zahlungsseiten
+   * im selben Monat gleichzeitig, ist die spaeter bezahlte zu hoch — dann
+   * gilt die neue Aufteilung, und der Betreiber erstattet den Rest (Mail
+   * und Protokoll; Erstatten kann nur er). Sitzungen von vor dem Deckel
+   * tragen keine Aufteilung: `null` (voller Tagespreis, wie bezahlt).
+   */
+  private async breakdownOfCheckout(
+    session: Awaited<ReturnType<StripeService['getCheckoutSession']>>,
+    event: Event,
+    organization: Organization,
+    paid: number,
+  ): Promise<BillingBreakdown | null> {
+    const months = decodeMonths(session.metadata?.months);
+    if (!months) return null;
+    const stored: BillingBreakdown = {
+      pricePerDay: Number(session.metadata?.pricePerDay) || 0,
+      monthlyCap: Number(session.metadata?.monthlyCap) || 0,
+      months,
+    };
+    if (!(stored.monthlyCap > 0)) return stored;
+    /* Verglichen wird vor Nachlass (was auf den Deckel angerechnet wird);
+       der Nachlass der Sitzung steckt im Verhaeltnis von Betrag zu
+       Aufteilung. So schlaegt ein inzwischen anderer Erstnachlass nicht an. */
+    const expected = await this.resolvePrice(organization, event);
+    const storedCharged = totalsOf(months).charged;
+    const expectedCharged = totalsOf(expected.months).charged;
+    if (storedCharged <= expectedCharged + 0.01) return stored;
+    const tseSurcharge = Number(session.metadata?.tseSurcharge ?? 0) || 0;
+    const factor =
+      storedCharged > 0 ? Math.max(0, paid - tseSurcharge) / storedCharged : 1;
+    const overpaid = round2((storedCharged - expectedCharged) * factor);
+    if (overpaid > 0.01) {
+      await this.alertCapOverpayment(event, session, organization, {
+        paid,
+        expected: round2(paid - overpaid),
+        overpaid,
+      });
+    }
+    return this.breakdownOfPrice(expected);
+  }
+
+  /** Mehr bezahlt als der Monatsdeckel erlaubt: Protokoll und Mail an den Betreiber. */
+  private async alertCapOverpayment(
+    event: Event,
+    session: { id: string; currency: string | null },
+    organization: Organization,
+    amounts: { paid: number; expected: number; overpaid: number },
+  ): Promise<void> {
+    try {
+      const currency = (session.currency ?? 'eur').toUpperCase();
+      this.logger.error(
+        `Zahlung ${session.id} für Event ${event.id} liegt ${amounts.overpaid} ${currency} über dem Monatsdeckel (bezahlt ${amounts.paid}, fällig ${amounts.expected})`,
+      );
+      await this.billingAudit.record({
+        action: AdminAction.EVENT_CAP_OVERPAYMENT,
+        organizationId: event.organizationId,
+        eventId: event.id,
+        details: { sessionId: session.id, currency, ...amounts },
+      });
+      const to = await this.platformSettingsService.resolvePlatformAdminEmail();
+      if (!to) return;
+      const money = new Intl.NumberFormat('de-DE', {
+        style: 'currency',
+        currency,
+      });
+      await this.emailService.sendAdminBillingAlert({
+        to,
+        subject: 'Zahlung über dem Monatsdeckel eingegangen',
+        intro:
+          'Für eine Veranstaltung wurde mehr bezahlt, als der Monatsdeckel erlaubt – vermutlich waren zwei Zahlungsseiten im selben Monat gleichzeitig offen. Die Freischaltung gilt.',
+        rows: [
+          ['Organisation', organization.name],
+          ['Veranstaltung', event.name],
+          ['Bezahlt', money.format(amounts.paid)],
+          ['Fällig mit Monatsdeckel', money.format(amounts.expected)],
+          ['Zu viel bezahlt', money.format(amounts.overpaid)],
+          ['Checkout-Sitzung', session.id],
+        ],
+        todo: {
+          title: 'Bitte erstatten',
+          text: 'Den zu viel bezahlten Betrag als Kulanzerstattung (Super-Admin → Veranstaltung → Erstatten) zurückzahlen und die Organisation informieren.',
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Hinweis auf Zahlung über dem Monatsdeckel nicht gesendet: ${(error as Error).message}`,
+      );
+    }
   }
 
   /**

@@ -49,7 +49,12 @@ export class EventBillingController {
     summary: 'What an event over this period would cost, before creating it',
     description:
       'Same calculation as the real price, so the preview cannot disagree ' +
-      'with the invoice. Dates as YYYY-MM-DD; end defaults to start.',
+      'with the invoice. Dates as YYYY-MM-DD; end defaults to start. ' +
+      'Monthly cap (`BILLING_MONTHLY_CAP_EUR`, `monthlyCap`, 0 = none): per calendar month the ' +
+      'day price costs at most the cap, minus what other paid/invoiced unlocks of the ' +
+      'organization already count in that month; `months` holds the split ' +
+      '(`days`, `base` = days × day price, `charged` = after the cap), `cappedPrice` the sum ' +
+      'before the discount, `finalPrice` after it.',
   })
   @ApiQuery({ name: 'start', required: true, description: 'JJJJ-MM-TT' })
   @ApiQuery({ name: 'end', required: false, description: 'JJJJ-MM-TT' })
@@ -141,6 +146,8 @@ export class EventBillingController {
       'Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` ' +
       'automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). ' +
       'Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. ' +
+      'Monatsdeckel: ist nichts zu zahlen (alles im Deckel, unter 0,50 €), wird ohne Zahlungsseite freigeschaltet ' +
+      '(`unlockedWithoutPayment: true`, `checkoutUrl` = Erfolgsseite der App, `priceCharged` 0). ' +
       'Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` ' +
       '(`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). ' +
       'Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut).',
