@@ -181,7 +181,11 @@ export class TseAutoActivationService {
       offer,
       surcharge: offer ? this.surchargePerEvent : 0,
       missing: offer
-        ? missingMasterData({ name: '', settings: organization.settings })
+        ? missingMasterData({
+            name: '',
+            settings: organization.settings,
+            country: organization.country,
+          })
         : [],
       comingSoon:
         this.config.availability === 'coming_soon' &&
@@ -330,7 +334,9 @@ export class TseAutoActivationService {
    * (oder `null`).
    */
   async planFor(
-    organization: Pick<Organization, 'id' | 'settings'>,
+    organization: Pick<Organization, 'id' | 'settings'> & {
+      country?: string | null;
+    },
     now = new Date(),
   ): Promise<TseSetupPlan | null> {
     if (!this.config.enabled) return null;
@@ -340,7 +346,7 @@ export class TseAutoActivationService {
       })
     )[0];
     if (!first) return null;
-    return planOf(first, organization.settings, now);
+    return planOf(first, organization, now);
   }
 
   // ------------------------------------------------------------ intern
@@ -470,9 +476,13 @@ export class TseAutoActivationService {
         `Immediate TSE creation for org ${organizationId} failed: ${errorMessageOf(error)}`,
       );
     }
-    const [org] = rowsOf<{ id: string; settings: Organization['settings'] }>(
+    const [org] = rowsOf<{
+      id: string;
+      settings: Organization['settings'];
+      country: string | null;
+    }>(
       await this.dataSource.query(
-        `SELECT id, settings FROM organizations WHERE id = $1`,
+        `SELECT id, settings, country FROM organizations WHERE id = $1`,
         [organizationId],
       ),
     );
@@ -548,7 +558,10 @@ export function autoCreationDay(
 
 function planOf(
   event: QualifyingEvent,
-  settings: Organization['settings'] | null,
+  organization: {
+    settings: Organization['settings'] | null;
+    country?: string | null;
+  },
   now: Date,
 ): TseSetupPlan {
   return {
@@ -556,6 +569,10 @@ function planOf(
     eventName: event.name,
     eventStartDate: event.startDate.toISOString(),
     scheduledFor: autoCreationDay(event, now),
-    missing: missingMasterData({ name: '', settings }),
+    missing: missingMasterData({
+      name: '',
+      settings: organization.settings,
+      country: organization.country,
+    }),
   };
 }

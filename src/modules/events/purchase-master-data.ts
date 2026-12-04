@@ -150,6 +150,7 @@ export function missingPurchaseMasterData(
     for (const field of missingMasterData({
       name: org.name,
       settings: org.settings,
+      country: org.country,
     })) {
       if (field !== 'taxNumber') missing.add(field as PurchaseMasterDataField);
     }

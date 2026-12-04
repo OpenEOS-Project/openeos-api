@@ -30,8 +30,11 @@ interface Fixture {
     endDate: Date | null;
   }>;
   mode?: string;
-  /** false = ohne Steuernummer/Anschrift (DSFinV-K-Stammdaten). */
-  masterData?: boolean;
+  /**
+   * false = ohne Steuernummer/Anschrift (DSFinV-K-Stammdaten);
+   * 'vatIdOnly' = Anschrift und nur USt-IdNr., keine Steuernummer.
+   */
+  masterData?: boolean | 'vatIdOnly';
   /** Eigene Installation (keine Abrechnung). */
   selfHosted?: boolean;
   /**
@@ -76,14 +79,23 @@ function setup(fixture: Fixture = {}) {
       integrations: { tse: { enabled: fixture.integration ?? true } },
       ...(fixture.masterData === false
         ? {}
-        : {
-            taxNumber: '12/345/67890',
-            contact: {
-              address: 'Sportplatzweg 1',
-              zipCode: '12345',
-              city: 'Musterdorf',
-            },
-          }),
+        : fixture.masterData === 'vatIdOnly'
+          ? {
+              vatId: 'DE123456789',
+              contact: {
+                address: 'Sportplatzweg 1',
+                zipCode: '12345',
+                city: 'Musterdorf',
+              },
+            }
+          : {
+              taxNumber: '12/345/67890',
+              contact: {
+                address: 'Sportplatzweg 1',
+                zipCode: '12345',
+                city: 'Musterdorf',
+              },
+            }),
     },
     operatingMode: fixture.mode ?? 'cashless',
   };
@@ -452,6 +464,20 @@ describe('TseUnitService — Kostenregeln vor der Anlage', () => {
       response: {
         code: 'TSE_MASTER_DATA_REQUIRED',
         params: { missing: 'taxNumber,street,zip,city' },
+      },
+    });
+    expect(f.units.size).toBe(0);
+  });
+
+  it('a VAT ID alone does not replace the German tax number', async () => {
+    const f = setup({ masterData: 'vatIdOnly' });
+    await expect(
+      f.service.requestCreation(ORG, admin, {}, {}),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'TSE_MASTER_DATA_REQUIRED',
+        params: { missing: 'taxNumber' },
       },
     });
     expect(f.units.size).toBe(0);

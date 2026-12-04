@@ -167,8 +167,10 @@ function setup(
       org.operatingModeLegacy = false;
       return Promise.resolve([{ id: ORG }]);
     }
-    if (sql.includes('SELECT id, settings FROM organizations')) {
-      return Promise.resolve([{ id: ORG, settings: org.settings }]);
+    if (sql.includes('SELECT id, settings, country FROM organizations')) {
+      return Promise.resolve([
+        { id: ORG, settings: org.settings, country: org.country },
+      ]);
     }
     throw new Error(`unexpected SQL: ${sql}`);
   });
