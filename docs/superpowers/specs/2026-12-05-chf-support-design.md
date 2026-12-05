@@ -1,6 +1,6 @@
 # CHF support (Swiss organizations) — design
 
-Status: ready for approval · 2026-12-05
+Status: approved · 2026-12-05
 Repos: `openeos-api`, `openeos-web`, `openeos-shop`, `openeos-printer-agent`
 Reviews: builder check; conceptual review (Fable 5.2) — findings folded in; owner decisions recorded
 
@@ -280,8 +280,8 @@ currency/country mapping):
 - Seed: CH 8.1 `standard`, 2.6 `reduced` from 2024-01-01; 3.8 `special`
   from 2024-01-01 **valid_to 2028-01-01** (limited by law to 31.12.2027;
   an extension is pending — add a row when enacted); `exempt` category.
-- **Enable gate:** CH rate rows ship inactive (`active` flag) until the
-  product owner approves the research.
+- Research approved by the product owner on 2026-12-05: CH rates and rules
+  are **active with the release** (no enable gate).
 
 ### 4b. Swiss receipt content (decided exception to the deferral)
 
@@ -421,9 +421,8 @@ rounding switch.
 2. Printer agent release.
 3. Web and shop: formatting, server-quoted totals, VAT from API, price
    steps, admin page.
-4. Enable: CHF orgs get rounding as soon as the API ships. CH VAT rates
-   and rules ship disabled and are enabled once the product owner has
-   approved the Swiss VAT research (`2026-12-05-ch-vat-research.md`).
+4. CHF orgs get rounding as soon as the API ships; CH VAT rates and rules
+   are active with the release (research approved 2026-12-05).
 
 ## Known limits (stated, not built)
 
