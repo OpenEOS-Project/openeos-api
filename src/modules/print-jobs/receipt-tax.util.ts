@@ -58,7 +58,7 @@ const round2 = (value: number): number => Math.round(value * 100) / 100;
  * - Die Servicegebuehr des Shops ist eine eigene Leistung mit eigenem Satz
  *   (`serviceFee`, Standard 19 %); ein Rabatt mindert sie nicht.
  * - Steuerbefreite Organisationen (Kleinunternehmer, viele Vereine) duerfen
- *   keine MwSt ausweisen. Wie bei `taxRatesFor` gilt nur ein ausdrueckliches
+ *   keine MwSt ausweisen. Wie bei `TaxRatesService.allowedFor` gilt nur ein ausdrueckliches
  *   `vatExempt: false` als steuerpflichtig.
  */
 export type ReceiptTaxItem = Pick<

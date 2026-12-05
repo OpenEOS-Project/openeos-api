@@ -116,3 +116,4 @@ export * from './event-notification.entity';
 // Wertmarken
 export * from './token-type.entity';
 export * from './token-transaction.entity';
+export * from './tax-rate.entity';

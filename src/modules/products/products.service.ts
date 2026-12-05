@@ -20,7 +20,7 @@ import {
 } from '../../database/entities';
 import { formatMoney, orgCurrency } from '../../common/currency';
 import { Organization } from '../../database/entities/organization.entity';
-import { taxRatesFor } from '../../common/constants/tax-rates';
+import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { StockMovementType } from '../../database/entities/stock-movement.entity';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
@@ -78,6 +78,7 @@ export class ProductsService {
     private readonly pfandTypeRepository: Repository<PfandType>,
     @Inject(forwardRef(() => GatewayService))
     private readonly gatewayService: GatewayService,
+    private readonly taxRates: TaxRatesService,
   ) {}
 
   async create(
@@ -770,10 +771,9 @@ export class ProductsService {
     const organization = await this.organizationRepository.findOne({
       where: { id: organizationId },
     });
-    return taxRatesFor(
-      organization?.country ?? undefined,
-      organization?.settings?.vatExempt,
-    ).map((option) => option.rate);
+    return (await this.taxRates.allowedFor(organization ?? {})).map(
+      (option) => option.rate,
+    );
   }
 
   private async assertTaxRateAllowed(

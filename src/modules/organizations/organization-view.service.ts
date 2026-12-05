@@ -11,6 +11,10 @@ import {
   type OrganizationClosure,
 } from '../../common/organization-closure/organization-closure.service';
 import type { Organization } from '../../database/entities/organization.entity';
+import {
+  TaxRatesService,
+  type TaxRateOption,
+} from '../tax-rates/tax-rates.service';
 import { TseStatusService, type TseSummary } from '../tse/tse-status.service';
 import { withoutHiddenOrganizationFields } from './organization-hidden-fields';
 
@@ -55,6 +59,8 @@ export class OrganizationViewService {
     private readonly tseStatus?: TseStatusService,
     @Optional()
     private readonly closures?: OrganizationClosureService,
+    @Optional()
+    private readonly taxRates?: TaxRatesService,
   ) {}
 
   async view<T extends OrganizationLike>(
@@ -66,13 +72,21 @@ export class OrganizationViewService {
 
   /**
    * Nur die abgeleiteten Felder — fuer Antworten, die bewusst eine
-   * Teilmenge der Organisation zeigen (`GET /device-api/organization`).
+   * Teilmenge der Organisation zeigen (`GET /device-api/organization`),
+   * zusaetzlich mit den heute waehlbaren Steuersaetzen (`taxRates`).
    */
-  async derived(organization: OrganizationLike): Promise<DerivedFields> {
+  async derived(
+    organization: OrganizationLike,
+  ): Promise<DerivedFields & { taxRates: TaxRateOption[] }> {
     const summaries = this.tseStatus
       ? await this.tseStatus.summaries([organization])
       : new Map<string, TseSummary>();
-    return derivedFields(organization, summaries.get(organization.id) ?? null);
+    return {
+      ...derivedFields(organization, summaries.get(organization.id) ?? null),
+      taxRates: this.taxRates
+        ? await this.taxRates.allowedFor(organization)
+        : [],
+    };
   }
 
   async views<T extends OrganizationLike>(

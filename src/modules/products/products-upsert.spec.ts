@@ -4,6 +4,8 @@ import type { Repository } from 'typeorm';
 import { Category, Product } from '../../database/entities';
 import type { User } from '../../database/entities';
 import type { GatewayService } from '../gateway/gateway.service';
+import type { TaxRate } from '../../database/entities/tax-rate.entity';
+import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { ProductsService, type ProductUpsertBatch } from './products.service';
 
 /**
@@ -20,6 +22,17 @@ const PROD = 'prod-1';
 const user = { id: 'user-1' } as User;
 
 type Row = Record<string, unknown>;
+
+const DE_SEED = [
+  { country: 'DE', rate: 19, labelKey: 'standard', validFrom: '2007-01-01' },
+  { country: 'DE', rate: 7, labelKey: 'reduced', validFrom: '2007-01-01' },
+  {
+    country: 'DE',
+    rate: 0,
+    labelKey: 'zeroNotTaxable',
+    validFrom: '2007-01-01',
+  },
+] as unknown as TaxRate[];
 
 function setup(
   options: {
@@ -111,6 +124,9 @@ function setup(
     {} as never,
     {} as never,
     gateway as unknown as GatewayService,
+    new TaxRatesService({
+      find: () => Promise.resolve(DE_SEED),
+    } as unknown as Repository<TaxRate>),
   );
   return { service, committed, transaction, gateway };
 }

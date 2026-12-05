@@ -121,6 +121,7 @@ function products() {
     {} as Repository<Category>,
     {} as Repository<PfandType>,
     gateway,
+    {} as never,
   );
   return { service, save, transaction };
 }

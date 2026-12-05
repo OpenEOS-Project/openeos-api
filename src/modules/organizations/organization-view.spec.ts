@@ -167,6 +167,20 @@ describe('OrganizationViewService currency', () => {
   });
 });
 
+describe('OrganizationViewService tax rates', () => {
+  it('derived() adds taxRates from the service, view() stays without', async () => {
+    const options = [{ rate: 19, labelKey: 'standard' }];
+    const allowedFor = jest.fn(() => Promise.resolve(options));
+    const service = new OrganizationViewService(undefined, undefined, {
+      allowedFor,
+    } as never);
+    const org = germanWithTse();
+    expect((await service.derived(org)).taxRates).toEqual(options);
+    expect(allowedFor).toHaveBeenCalledWith(org);
+    expect(await service.view(org)).not.toHaveProperty('taxRates');
+  });
+});
+
 describe('tseSummaryOf', () => {
   it('is only active with the integration switched on', () => {
     const off = {
