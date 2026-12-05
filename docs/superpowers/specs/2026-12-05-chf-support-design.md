@@ -167,7 +167,10 @@ customers is the **org currency**.
   sales. Charged amount = rounded total.
 - **VAT of the rounding line**: allocated to the order's largest VAT share,
   the same rule `refund-calc.ts` already uses for discount rounding
-  differences. Receipt tax lines (`receipt-tax.util.ts`), VAT report and
+  differences. ESTV has no rule on this (research Q10); VAT is due on the
+  amount actually received (Art. 24 Abs. 1), and VAT is computed once per
+  rate per receipt with the rounding stored as its own component, so the
+  allocation can be changed later if a Treuhänder prefers another split. Receipt tax lines (`receipt-tax.util.ts`), VAT report and
   reports include it accordingly.
 - **Receipts** print a line `Rundung  0.02` when non-zero (API templates,
   agent built-ins, PDF receipt, web order detail).
@@ -261,23 +264,37 @@ currency/country mapping):
 
 | rule | DE (today, unchanged) | CH |
 |---|---|---|
-| Pfand part of the taxable amount | yes, at the Pfand type's rate (`pfand-policy.ts`) | **no** — deposits are outside VAT (Art. 18 Abs. 2 lit. h MWSTG); Pfand lines carry no VAT and are excluded from VAT figures |
-| Token kinds allowed | multi- and single-purpose (§ 3 Abs. 14 UStG) | **multi-purpose only**, taxed on redemption; creating single-purpose tokens is refused |
-| Tip without goods | 19 % fallback (`refund-calc.ts:366`) | tips outside VAT (builder to confirm with the Treuhänder) |
+| Pfand part of the taxable amount | yes, at the Pfand type's rate (`pfand-policy.ts`) | **no** — not consideration (Art. 18 Abs. 2 lit. h MWSTG) *if shown as its own line and refunded on return* (MI 04 Ziff. 3.7). Pfand is always its own line, no VAT, no rate printed, excluded from VAT figures. Reports show deposits collected / refunded / net balance per event; forfeited balance is **not** auto-booked as revenue (open Treuhänder point) |
+| Token kinds | multi-purpose (taxed at redemption) and single-purpose (taxed at sale, § 3 Abs. 14 UStG) | **both, same mechanics** — `multi_purpose` = *Wertgutschein* (no VAT at sale, VAT at redemption, sale receipt shows no VAT), `single_purpose` = *Leistungsgutschein* (prepayment, VAT at sale; Art. 40 Abs. 1 lit. c), MI 04 Ziff. 2.7.6. CH-specific help text: a drink token valid for alcoholic and non-alcoholic drinks is a Wertgutschein (ESTV Example 4); single-purpose only for one determinable product/rate. Default for CH: multi-purpose. Cashless top-ups = Wertgutschein (BI 06 Ziff. 1.13.2) |
+| Tip | 19 % fallback without goods (`refund-calc.ts:366`) | outside VAT when staff are entitled to it (BI 08 Ziff. 8.3) — OpenEOS waiter tips; own line, no VAT shown. Tips kept by the club: open Treuhänder point; v1 treats all tips as staff tips |
+| "0 %" | `zero` / `zeroNotTaxable` labels with rate 0 | **there is no 0 % rate.** Exempt supplies (Art. 21) are category `exempt` and must **never print a rate** — printing one counts as opting to tax (Art. 22), and the tax shown is owed (Art. 27). Receipts list exempt lines without a VAT figure |
 
 - Pfand type DTO/entity rate literals `[19, 7, 0]` and default 19 become
   "allowed by the country rules"; for CH the Pfand rate field is hidden.
-- **Must be confirmed by a Swiss Treuhänder before CH VAT rates are
-  enabled in production.** Until confirmed, the CH rate rows can exist but
-  stay unseeded / inactive (builder: an `active` flag or seed only after
-  sign-off).
+- Sources and verdicts: `2026-12-05-ch-vat-research.md` (ESTV MWST-Infos,
+  MWSTG/MWSTV, read 2026-12-05). Its "Open points for a human Treuhänder"
+  are edge cases (forfeited deposits, expired tokens, club-kept tips,
+  fundraising events under Art. 21 Abs. 2 Ziff. 17, rounding split across
+  rates); the design takes the conservative option for each and doesn't
+  block on them.
+- Seed: CH 8.1 `standard`, 2.6 `reduced` from 2024-01-01; 3.8 `special`
+  from 2024-01-01 **valid_to 2028-01-01** (limited by law to 31.12.2027;
+  an extension is pending — add a row when enacted); `exempt` category.
+- **Enable gate:** CH rate rows ship inactive (`active` flag) until the
+  product owner approves the research.
 
 ### 4b. Swiss receipt content (decided exception to the deferral)
 
 - The § 19 UStG notice (`receipt-tax.util.ts` `VAT_EXEMPT_NOTICE`, the
   built-in templates, `receipt-blocks.ts`) prints only for country DE.
   Non-registered CH orgs print no tax notice.
+- Non-registered CH orgs must not refer to VAT anywhere on receipts or
+  invoices (Art. 27 Abs. 2: tax shown is owed) — no tax lines, no "inkl.
+  MWST". VAT-registered CH orgs print the rate per line or group (the rate
+  is mandatory; "inkl. MWST" alone is not enough; the amount is optional
+  for gross prices, keep printing it) using the Swiss term `MWST`.
 - Accept the Swiss UID/MWST number format `CHE-123.456.789 MWST`
+  (`TVA`/`IVA` suffixes too; `VAT` is not valid)
   (`purchase-master-data.ts` `isValidVatId` by country) in org settings.
 - VAT-registered CH orgs print their MWST number in the receipt header
   (Art. 26 MWSTG): API templates, agent built-ins, PDF receipt, and the
@@ -417,10 +434,15 @@ rounding switch.
   need these generalized.
 - Liechtenstein (CHF, Swiss VAT) would be the natural next country
   mapping; not included.
-- Swiss food VAT depends on take-away (2.6 %) vs on-site (8.1 %); a product
-  has one rate. v1: guidance text in the product form and the menu-import
-  prompt gets CH rules instead of German ones; `special` (3.8 %,
-  accommodation) is hidden from products.
+- Swiss food VAT depends on take-away (2.6 %) vs on-site (8.1 %; any
+  table, standing table or counter nearby counts, regardless of who owns
+  it); alcohol is always 8.1 %. A product has one rate. v1: default 8.1 %,
+  guidance text in the product form, menu-import prompt gets CH rules;
+  orgs running a pure take-away stand set 2.6 % on those products.
+  `special` (3.8 %, accommodation) is hidden from products. A per-stand /
+  take-away flag is a possible follow-up.
+- Fundraising events (Art. 21 Abs. 2 Ziff. 17: all sales exempt, max 6 per
+  year) would need an event-level flag; not included.
 - Interface and receipts in German and English only (no French/Italian).
 - TWINT is not covered by this design. Options for later: a direct TWINT
   integration (product owner's preference to evaluate) or the optional
