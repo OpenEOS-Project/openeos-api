@@ -19,6 +19,7 @@ import {
 } from '../../common/utils/operating-mode.util';
 import { assertSumUpAllowedInMode } from '../../common/utils/sumup-test-mode.util';
 import { Event, EventStatus } from '../../database/entities/event.entity';
+import { formatMoney, orgCurrency } from '../../common/currency';
 import { Organization } from '../../database/entities/organization.entity';
 import { TokenType } from '../../database/entities/token-type.entity';
 import {
@@ -220,6 +221,7 @@ export class TokenTransactionsService {
       select: OPERATING_MODE_SELECT,
     });
     assertTokensAllowed(organization);
+    const currency = orgCurrency(organization);
     const sale = kind === 'sale';
     const paymentMethod = sale
       ? (dto as CreateTokenSaleDto).paymentMethod
@@ -337,7 +339,7 @@ export class TokenTransactionsService {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
         reason: ErrorReasons.PAYMENT_AMOUNT_MISMATCH,
-        message: `Gegeben (${amountReceived.toFixed(2)} €) ist weniger als der Betrag (${(totalCents / 100).toFixed(2)} €).`,
+        message: `Gegeben (${formatMoney(amountReceived, currency)}) ist weniger als der Betrag (${formatMoney(totalCents / 100, currency)}).`,
         params: { expected: totalCents / 100, received: amountReceived },
       });
     }
@@ -397,7 +399,7 @@ export class TokenTransactionsService {
     });
 
     this.logger.log(
-      `Token ${kind} ${tx.transactionNumber}: ${(totalCents / 100).toFixed(2)} € (${paymentMethod})`,
+      `Token ${kind} ${tx.transactionNumber}: ${(totalCents / 100).toFixed(2)} ${currency.code} (${paymentMethod})`,
     );
 
     // Bar: Kassenlade oeffnen (Verkauf: Geld rein, Ruecktausch: Geld raus).

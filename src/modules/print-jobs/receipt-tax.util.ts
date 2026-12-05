@@ -1,3 +1,8 @@
+import {
+  currencyOf,
+  formatMoney,
+  type CurrencyDefinition,
+} from '../../common/currency';
 import { PaymentMethod } from '../../database/entities/payment.entity';
 import {
   depositRateOf,
@@ -277,6 +282,7 @@ export function tokenCountLabel(count: number): string {
 export function receiptTokenBlock(
   tokens: ReceiptTokenLine[],
   vatExempt: boolean | undefined,
+  currency: CurrencyDefinition = currencyOf('EUR'),
 ): {
   tokens?: {
     label: string;
@@ -291,7 +297,7 @@ export function receiptTokenBlock(
 } {
   const lines = tokens.filter((t) => Number(t.amount) > 0);
   if (lines.length === 0) return {};
-  const euro = (v: number) => `${Number(v).toFixed(2).replace('.', ',')} EUR`;
+  const euro = (v: number) => formatMoney(v, currency, 'ascii');
   const single = lines.some((t) => t.kind === 'single_purpose');
   const multi = lines.some((t) => t.kind !== 'single_purpose');
   const notes: string[] = [];

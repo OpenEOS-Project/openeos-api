@@ -8,6 +8,7 @@ import type {
   ProductOptionGroup,
 } from '../../../database/entities';
 import { TokenScope } from '../../api-tokens/api-scopes';
+import { formatMoney, orgCurrency } from '../../../common/currency';
 import { CategoriesService } from '../../categories/categories.service';
 import type {
   CreateCategoryDto,
@@ -755,10 +756,13 @@ export class CatalogTools {
             ctx.user,
             'pfand',
           );
+          const currency = orgCurrency(
+            await this.organizations.findOne(ctx.organizationId, ctx.user),
+          );
           return preview(
             duplicate
-              ? `Pfandart „${dto.name}“ gibt es schon (${duplicate.id}, ${money(duplicate.amount)} €) — würde trotzdem eine zweite anlegen`
-              : `Würde Pfandart „${dto.name}“ (${dto.amount.toFixed(2)} €) anlegen`,
+              ? `Pfandart „${dto.name}“ gibt es schon (${duplicate.id}, ${formatMoney(duplicate.amount, currency)}) — würde trotzdem eine zweite anlegen`
+              : `Würde Pfandart „${dto.name}“ (${formatMoney(dto.amount, currency)}) anlegen`,
             { wouldCreate: dto, existingId: duplicate?.id ?? null },
           );
         }

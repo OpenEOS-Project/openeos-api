@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
+import { formatMoney, type CurrencyDefinition } from '../../common/currency';
 import {
   getOperatingMode,
   isTokensAllowed,
@@ -348,22 +349,24 @@ export function paymentTokenLines(
 export function tokenNotEligibleError(
   names: string[],
   excessCents: number,
+  currency: CurrencyDefinition,
 ): BadRequestException {
   return new BadRequestException({
     code: ErrorCodes.VALIDATION_ERROR,
     reason: ErrorReasons.TOKEN_NOT_ELIGIBLE,
-    message: `${names.join(', ')}: Diese Marken gelten nicht für alle Artikel. ${(excessCents / 100).toFixed(2).replace('.', ',')} € lassen sich nicht damit bezahlen – nimm weniger Marken und kassiere den Rest anders.`,
+    message: `${names.join(', ')}: Diese Marken gelten nicht für alle Artikel. ${formatMoney(excessCents / 100, currency)} lassen sich nicht damit bezahlen – nimm weniger Marken und kassiere den Rest anders.`,
     params: { tokenTypes: names, excess: excessCents / 100 },
   });
 }
 
 export function tokenOverpaymentError(
   excessCents: number,
+  currency: CurrencyDefinition,
 ): BadRequestException {
   return new BadRequestException({
     code: ErrorCodes.VALIDATION_ERROR,
     reason: ErrorReasons.TOKEN_OVERPAYMENT,
-    message: `Die Marken sind ${(excessCents / 100).toFixed(2).replace('.', ',')} € mehr wert als der offene Betrag. Wechselgeld in Marken gibt es nicht: Nimm weniger Marken oder buche den Rest als Trinkgeld.`,
+    message: `Die Marken sind ${formatMoney(excessCents / 100, currency)} mehr wert als der offene Betrag. Wechselgeld in Marken gibt es nicht: Nimm weniger Marken oder buche den Rest als Trinkgeld.`,
     params: { excess: excessCents / 100 },
   });
 }

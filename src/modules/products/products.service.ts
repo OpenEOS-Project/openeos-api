@@ -18,6 +18,7 @@ import {
   Category,
   PfandType,
 } from '../../database/entities';
+import { formatMoney, orgCurrency } from '../../common/currency';
 import { Organization } from '../../database/entities/organization.entity';
 import { taxRatesFor } from '../../common/constants/tax-rates';
 import { StockMovementType } from '../../database/entities/stock-movement.entity';
@@ -604,8 +605,14 @@ export class ProductsService {
       error: plan.filter((p) => p.action === 'error').length,
     };
 
+    const currency = orgCurrency(
+      await this.organizationRepository.findOne({
+        where: { id: event.organizationId },
+        select: { id: true, settings: true },
+      }),
+    );
     const pfandName = (amount: number) =>
-      `Pfand ${amount.toFixed(2).replace('.', ',')} €`;
+      `Pfand ${formatMoney(amount, currency)}`;
 
     if (!dryRun && (summary.create > 0 || summary.update > 0)) {
       // 1. Create missing categories (sortOrder appended).

@@ -12,6 +12,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { DataSource, In, type EntityManager } from 'typeorm';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
+import { formatMoney, orgCurrency } from '../../common/currency';
 import {
   Order,
   OrderStatus,
@@ -463,7 +464,7 @@ export class PaymentsBatchService {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
         reason: ErrorReasons.TOKEN_AMOUNT_INSUFFICIENT,
-        message: `Die Marken reichen nicht: ${(tokens.moneyDueCents / 100).toFixed(2).replace('.', ',')} € sind noch offen. Kassiere den Rest bar oder mit Karte.`,
+        message: `Die Marken reichen nicht: ${formatMoney(tokens.moneyDueCents / 100, orgCurrency(organization))} sind noch offen. Kassiere den Rest bar oder mit Karte.`,
         params: { missing: tokens.moneyDueCents / 100 },
       });
     }
@@ -484,7 +485,7 @@ export class PaymentsBatchService {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
         reason: ErrorReasons.PAYMENT_AMOUNT_MISMATCH,
-        message: `Gegeben (${dto.amountReceived.toFixed(2)} €) ist weniger als der offene Betrag (${totalDue.toFixed(2)} €).`,
+        message: `Gegeben (${formatMoney(dto.amountReceived, orgCurrency(organization))}) ist weniger als der offene Betrag (${formatMoney(totalDue, orgCurrency(organization))}).`,
         params: { expected: totalDue, received: dto.amountReceived },
       });
     }
@@ -698,10 +699,14 @@ export class PaymentsBatchService {
             (id) => types.get(id)?.name ?? id,
           ),
           allocation.excessCents,
+          orgCurrency(input.organization),
         );
       }
       if (!input.excessAsTip)
-        throw tokenOverpaymentError(allocation.excessCents);
+        throw tokenOverpaymentError(
+          allocation.excessCents,
+          orgCurrency(input.organization),
+        );
       // Rest als Trinkgeld der letzten Bestellung, bezahlt mit den Marken.
       tipAddedCents = allocation.excessCents;
       const last = input.orders[input.orders.length - 1];

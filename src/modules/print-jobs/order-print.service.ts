@@ -8,6 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Device } from '../../database/entities/device.entity';
 import { Organization } from '../../database/entities/organization.entity';
+import { orgCurrency } from '../../common/currency';
 import {
   OrderItem,
   OrderItemStatus,
@@ -723,6 +724,7 @@ export class OrderPrintService {
     return {
       ...this.buildOrderPayload(data.order, staff),
       organization: orgPayload,
+      currency: orgCurrency(org).code,
       items: receiptItems
         .filter((it) => it.status !== OrderItemStatus.CANCELLED)
         .map((it) => ({
@@ -738,7 +740,7 @@ export class OrderPrintService {
       // Organisationen ganz, damit der Bon keine MwSt-Zeile druckt.
       ...tax,
       ...vatExemptNotice(org?.settings?.vatExempt),
-      ...receiptTokenBlock(tokens, org?.settings?.vatExempt),
+      ...receiptTokenBlock(tokens, org?.settings?.vatExempt, orgCurrency(org)),
       // Trinkgeld steckt in GESAMT; eigene Zeile auf dem Bon — nur auf dem
       // Beleg der Zahlung, die es getragen hat.
       tip_amount: tip,

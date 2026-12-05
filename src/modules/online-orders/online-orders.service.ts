@@ -43,6 +43,7 @@ import {
   PaymentTransactionStatus,
 } from '../../database/entities/payment.entity';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
+import { orgCurrency } from '../../common/currency';
 import { withoutForeignEvent } from '../../common/utils/organization-references';
 import { EventPhaseService } from '../events/event-phase.service';
 import { GatewayService } from '../gateway/gateway.service';
@@ -667,7 +668,7 @@ export class OnlineOrdersService {
         const checkout = await this.sumUpService.createOnlineCheckout(
           session.organizationId,
           Number(order.total),
-          'EUR',
+          orgCurrency(organization).code,
           description,
           {
             redirectUrl: returnUrl,
@@ -866,6 +867,12 @@ export class OnlineOrdersService {
       const expectedReference = (
         payment.metadata as { checkoutReference?: string } | null
       )?.checkoutReference;
+      const currency = orgCurrency(
+        await this.organizationRepository.findOne({
+          where: { id: organizationId },
+          select: ['id', 'settings'],
+        }),
+      );
       const mismatch =
         checkout.id !== checkoutId
           ? 'checkout id'
@@ -873,7 +880,7 @@ export class OnlineOrdersService {
               Math.round(checkout.amount * 100) !==
                 Math.round(Number(payment.amount) * 100)
             ? 'amount'
-            : checkout.currency && checkout.currency !== 'EUR'
+            : checkout.currency && checkout.currency !== currency.code
               ? 'currency'
               : expectedReference &&
                   checkout.checkoutReference &&

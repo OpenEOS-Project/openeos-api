@@ -50,6 +50,11 @@ import type {
 import type { OrderEventType } from '../../database/entities/order-event.entity';
 import { StockMovementType } from '../../database/entities/stock-movement.entity';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
+import {
+  formatMoney,
+  orgCurrency,
+  type CurrencyDefinition,
+} from '../../common/currency';
 import { GatewayService } from '../gateway/gateway.service';
 import { isIntegrationEnabled } from '../integrations/integration-catalog';
 import {
@@ -687,7 +692,8 @@ export class RefundsService {
 
     if (dto.mode === 'amount') {
       refundCents = cents(dto.amount ?? 0);
-      if (refundCents > held) throw this.exceeds(held);
+      if (refundCents > held)
+        throw this.exceeds(held, orgCurrency(organization));
       composition = amountComposition(remaining, refundCents);
     } else if (dto.cancelItems) {
       kind = 'cancellation';
@@ -772,7 +778,8 @@ export class RefundsService {
       );
       composition = result.composition;
       refundCents = compositionTotal(composition);
-      if (refundCents > held) throw this.exceeds(held);
+      if (refundCents > held)
+        throw this.exceeds(held, orgCurrency(organization));
       lines = result.lines.map((l) => ({ ...l, cancelled: false }));
       for (const { item, quantity } of selections) {
         item.refundedQuantity = (item.refundedQuantity || 0) + quantity;
@@ -890,11 +897,11 @@ export class RefundsService {
         throw new BadRequestException({
           code: ErrorCodes.VALIDATION_ERROR,
           reason: ErrorReasons.REFUND_EXCEEDS_PAYMENT,
-          message: `Über diese Zahlung sind höchstens ${(max / 100).toFixed(2)} € erstattbar.`,
+          message: `Über diese Zahlung sind höchstens ${formatMoney(max / 100, orgCurrency(organization))} erstattbar.`,
           params: { max: max / 100 },
         });
       }
-      throw this.exceeds(held);
+      throw this.exceeds(held, orgCurrency(organization));
     }
     const byId = new Map(payments.map((p) => [p.id, p]));
     const paymentOf = (bucketId: string) =>
@@ -1224,11 +1231,11 @@ export class RefundsService {
     }
   }
 
-  private exceeds(held: number) {
+  private exceeds(held: number, currency: CurrencyDefinition) {
     return new BadRequestException({
       code: ErrorCodes.VALIDATION_ERROR,
       reason: ErrorReasons.REFUND_EXCEEDS_REFUNDABLE,
-      message: `Erstattbar sind höchstens ${(held / 100).toFixed(2)} €.`,
+      message: `Erstattbar sind höchstens ${formatMoney(held / 100, currency)}.`,
       params: { max: held / 100 },
     });
   }

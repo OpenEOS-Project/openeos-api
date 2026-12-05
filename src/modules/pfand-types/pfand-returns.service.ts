@@ -11,6 +11,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { PfandType } from '../../database/entities/pfand-type.entity';
 import { Event, EventStatus } from '../../database/entities/event.entity';
+import { orgCurrency } from '../../common/currency';
 import { Organization } from '../../database/entities/organization.entity';
 import { EventPhaseService } from '../events/event-phase.service';
 import {
@@ -180,7 +181,7 @@ export class PfandReturnsService {
     );
 
     this.logger.log(
-      `Pfand return recorded: ${pfandReturn.id} (${totalAmount.toFixed(2)} €)`,
+      `Pfand return recorded: ${pfandReturn.id} (${totalAmount.toFixed(2)} ${orgCurrency(organization).code})`,
     );
 
     // Open the cash drawer to hand out the deposit, if one is configured.
