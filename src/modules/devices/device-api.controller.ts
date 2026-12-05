@@ -130,10 +130,7 @@ import {
 import { saveOrderWithNumbers } from '../orders/order-numbering';
 import { EventPhaseService } from '../events/event-phase.service';
 import { closedWithoutPaymentError } from '../orders/close-without-payment';
-import {
-  assertFreeAmountOnStep,
-  planSplitPayment,
-} from '../payments/split-payment';
+import { planSplitPayment } from '../payments/split-payment';
 import {
   createDeviceTableLookup,
   isClientRequestConflict,
@@ -1203,9 +1200,11 @@ export class DeviceApiController {
     assertTestPaymentAllowed(createDto.paymentMethod, [order]);
 
     const remainingAmount = Number(order.total) - Number(order.paidAmount);
-    // CHF: freier Teilbetrag und erhaltenes Bargeld in 0.05-Schritten.
+    // CHF: freier Teilbetrag und erhaltenes Bargeld in 0.05-Schritten —
+    // auch der Rest: die Teilung nach Positionen rundet ihre Teile, jeder
+    // offene Betrag liegt auf dem Schritt.
     const currency = await this.currencyOf(organizationId);
-    assertFreeAmountOnStep(createDto.amount, remainingAmount, currency);
+    assertOnStep(createDto.amount, currency, 'amount');
     if (createDto.amountReceived !== undefined) {
       assertOnStep(createDto.amountReceived, currency, 'amountReceived');
     }
@@ -1336,6 +1335,11 @@ export class DeviceApiController {
       createDto.paymentMethod,
     );
     const provider = this.getProviderForMethod(createDto.paymentMethod);
+    // CHF: Teile auf 0.05 gerundet, erhaltenes Bargeld ebenso.
+    const currency = await this.currencyOf(organizationId);
+    if (createDto.amountReceived !== undefined) {
+      assertOnStep(createDto.amountReceived, currency, 'amountReceived');
+    }
 
     /* Pruefen und Buchen in einer Transaktion mit gesperrter Bestellung:
        zwei Kassen, die gleichzeitig dieselben Positionen kassieren, sehen
@@ -1378,6 +1382,7 @@ export class DeviceApiController {
           locked,
           createDto.items,
           createDto.amount,
+          currency,
         );
         await this.assertSumUpAllowedForOrder(locked, createDto.paymentMethod);
 

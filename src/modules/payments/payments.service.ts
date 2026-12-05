@@ -38,7 +38,7 @@ import {
 } from '../../common/utils/operating-mode.util';
 import { closedWithoutPaymentError } from '../orders/close-without-payment';
 import { assertMayManageOrders } from '../orders/order-permissions';
-import { assertFreeAmountOnStep, planSplitPayment } from './split-payment';
+import { planSplitPayment } from './split-payment';
 import { assertOnStep, orgCurrency } from '../../common/currency';
 import { assertPaymentsAllowed } from '../../common/utils/operating-mode.util';
 import { assertIntegrationEnabled } from '../integrations/integration-catalog';
@@ -115,7 +115,8 @@ export class PaymentsService {
         select: { id: true, settings: true },
       }),
     );
-    assertFreeAmountOnStep(createDto.amount, remainingAmount, currency);
+    // Auch der Rest: die Teilung nach Positionen rundet ihre Teile.
+    assertOnStep(createDto.amount, currency, 'amount');
     if (createDto.amountReceived !== undefined) {
       assertOnStep(createDto.amountReceived, currency, 'amountReceived');
     }
@@ -213,6 +214,16 @@ export class PaymentsService {
       organizationId,
       splitDto.paymentMethod,
     );
+    // CHF: Teile auf 0.05 gerundet, erhaltenes Bargeld ebenso.
+    const currency = orgCurrency(
+      await this.organizationRepository.findOne({
+        where: { id: organizationId },
+        select: { id: true, settings: true },
+      }),
+    );
+    if (splitDto.amountReceived !== undefined) {
+      assertOnStep(splitDto.amountReceived, currency, 'amountReceived');
+    }
 
     /* Pruefen und Buchen in einer Transaktion mit gesperrter Bestellung,
        damit gleichzeitige Zahlungen dieselben Positionen nicht doppelt
@@ -243,7 +254,12 @@ export class PaymentsService {
         assertTestPaymentAllowed(splitDto.paymentMethod, [current]);
 
         // Positionen pruefen, Betrag berechnen; nie mehr als offen ist.
-        const plan = planSplitPayment(current, splitDto.items, splitDto.amount);
+        const plan = planSplitPayment(
+          current,
+          splitDto.items,
+          splitDto.amount,
+          currency,
+        );
 
         const payments = manager.getRepository(Payment);
         const created = payments.create({

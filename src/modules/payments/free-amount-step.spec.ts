@@ -1,7 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { Repository } from 'typeorm';
 
-import { CURRENCIES } from '../../common/currency';
 import { Device } from '../../database/entities/device.entity';
 import { Event, EventStatus } from '../../database/entities/event.entity';
 import { Order } from '../../database/entities/order.entity';
@@ -14,15 +13,14 @@ import { DeviceApiController } from '../devices/device-api.controller';
 import { GatewayService } from '../gateway/gateway.service';
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { PaymentsService } from './payments.service';
-import { assertFreeAmountOnStep } from './split-payment';
 import { transactionManager } from './testing/transaction-manager';
 
 /*
  * CHF: freie Teilbetraege (`POST …/payments` ohne Positionen) und das
- * erhaltene Bargeld in 0.05-Schritten (Design §3). Der Teil, der die
- * Bestellung genau begleicht, darf krumm sein — er ist der Rest nach einer
- * Teilung nach Positionen (die rundet erst Task 13). Teilung nach
- * Positionen (`/payments/split`) wird hier nicht geprueft.
+ * erhaltene Bargeld in 0.05-Schritten (Design §3), auch der Teil, der die
+ * Bestellung begleicht: die Teilung nach Positionen rundet ihre Teile,
+ * jeder offene Betrag liegt also auf dem Schritt. Bei der Teilung nach
+ * Positionen (`/payments/split`) wird das erhaltene Bargeld geprueft.
  */
 
 const ORG_ID = '7d0c7a52-4f43-4a3e-9f8e-0f2b8f3f1a11';
@@ -115,6 +113,12 @@ function repositories(org: Organization, paidAmount: number) {
   };
 }
 
+interface SplitDto {
+  amount: number;
+  paymentMethod: PaymentMethod;
+  amountReceived?: number;
+}
+
 function deviceSetup(org: Organization, paidAmount = 0) {
   const repos = repositories(org, paidAmount);
   const event = { id: 'event-1', status: EventStatus.ACTIVE };
@@ -168,7 +172,13 @@ function deviceSetup(org: Organization, paidAmount = 0) {
       paymentMethod: PaymentMethod.CARD,
       ...dto,
     });
-  return { pay, paymentRepository: repos.paymentRepository };
+  const split = (dto: SplitDto) =>
+    controller.createSplitPayment(device, {
+      orderId: 'order-1',
+      items: [{ orderItemId: 'item-1', quantity: 1 }],
+      ...dto,
+    });
+  return { pay, split, paymentRepository: repos.paymentRepository };
 }
 
 function adminSetup(org: Organization, paidAmount = 0) {
@@ -195,28 +205,18 @@ function adminSetup(org: Organization, paidAmount = 0) {
       { orderId: 'order-1', paymentMethod: PaymentMethod.CARD, ...dto },
       user,
     );
-  return { pay, paymentRepository: repos.paymentRepository };
-}
-
-describe('assertFreeAmountOnStep', () => {
-  it('CHF: off-step parts are rejected unless they settle the order exactly', () => {
-    expect(() => assertFreeAmountOnStep(4.32, 10, CURRENCIES.CHF)).toThrow(
-      '«amount» muss ein Vielfaches von CHF 0.05 sein.',
+  const split = (dto: SplitDto) =>
+    service.createSplitPayment(
+      ORG_ID,
+      {
+        orderId: 'order-1',
+        items: [{ orderItemId: 'item-1', quantity: 1 }],
+        ...dto,
+      },
+      user,
     );
-    expect(() =>
-      assertFreeAmountOnStep(4.35, 10, CURRENCIES.CHF),
-    ).not.toThrow();
-    expect(() =>
-      assertFreeAmountOnStep(5.68, 5.68, CURRENCIES.CHF),
-    ).not.toThrow();
-  });
-
-  it('EUR is not affected', () => {
-    expect(() =>
-      assertFreeAmountOnStep(4.32, 10, CURRENCIES.EUR),
-    ).not.toThrow();
-  });
-});
+  return { pay, split, paymentRepository: repos.paymentRepository };
+}
 
 describe.each([
   ['POST /device-api/payments', deviceSetup],
@@ -232,10 +232,15 @@ describe.each([
     expect(chf.paymentRepository.save).toHaveBeenCalledTimes(1);
   });
 
-  it('the part that settles the order may take an off-step remainder', async () => {
+  it('the part that settles the order is on the step too (no off-step remainders any more)', async () => {
     const chf = setup(organization('CHF'), 4.32);
-    await chf.pay({ amount: 5.68 });
-    expect(chf.paymentRepository.save).toHaveBeenCalledTimes(1);
+    await expect(chf.pay({ amount: 5.68 })).rejects.toMatchObject(
+      notOnStep('amount'),
+    );
+    expect(chf.paymentRepository.save).not.toHaveBeenCalled();
+    const settled = setup(organization('CHF'), 4.3);
+    await settled.pay({ amount: 5.7 });
+    expect(settled.paymentRepository.save).toHaveBeenCalledTimes(1);
   });
 
   it('cash received 20.02 is rejected', async () => {
@@ -259,5 +264,42 @@ describe.each([
       amountReceived: 20.02,
     });
     expect(eur.paymentRepository.save).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe.each([
+  ['POST /device-api/payments/split', deviceSetup],
+  ['POST /organizations/:id/payments/split', adminSetup],
+])('%s: CHF cash received in 0.05 steps', (_label, setup) => {
+  it('cash received 20.02 is rejected, nothing is booked', async () => {
+    const chf = setup(organization('CHF'));
+    await expect(
+      chf.split({
+        amount: 5,
+        paymentMethod: PaymentMethod.CASH,
+        amountReceived: 20.02,
+      }),
+    ).rejects.toMatchObject(notOnStep('amountReceived'));
+    expect(chf.paymentRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('cash received 20.00 is booked', async () => {
+    const chf = setup(organization('CHF'));
+    await chf.split({
+      amount: 5,
+      paymentMethod: PaymentMethod.CASH,
+      amountReceived: 20,
+    });
+    expect(chf.paymentRepository.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('EUR: cash received 20.02 is fine', async () => {
+    const eur = setup(organization('EUR'));
+    await eur.split({
+      amount: 5,
+      paymentMethod: PaymentMethod.CASH,
+      amountReceived: 20.02,
+    });
+    expect(eur.paymentRepository.save).toHaveBeenCalledTimes(1);
   });
 });

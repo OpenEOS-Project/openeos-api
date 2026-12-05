@@ -101,6 +101,7 @@ import {
   compositionTotal,
   depositRateOf,
   emptyComposition,
+  inItemOrder,
   itemsRefund,
   orderComposition,
   pfandFromRecord,
@@ -113,6 +114,7 @@ import {
   round2,
   scaleComposition,
   serviceFeeOf,
+  steppedItemsRefund,
   subtractComposition,
   unitGross,
   type Composition,
@@ -687,7 +689,9 @@ export class RefundsService {
 
     // Was ist noch „verkauft“: aktuelle Zusammensetzung abzueglich der
     // Kulanz-Erstattungen (Storno-Erstattungen stecken schon in der Summe).
-    const before = orderComposition(items, order);
+    // Positionen in fester Reihenfolge (`inItemOrder`): die Rundung landet
+    // beim selben Satz wie auf dem Bon, auch bei Gleichstand.
+    const before = orderComposition(inItemOrder(items), order);
     let goodwill = emptyComposition();
     for (const r of priorRefunds) {
       if (r.kind !== 'refund') continue;
@@ -745,7 +749,7 @@ export class RefundsService {
         vatRulesFor(organization?.country),
         orgCurrency(organization),
       );
-      const after = orderComposition(items, order);
+      const after = orderComposition(inItemOrder(items), order);
       // Bei `full` geht alles zurueck, was noch gehalten wird (inkl.
       // Trinkgeld); sonst der Teil, den die neue Summe nicht mehr deckt.
       refundCents =
@@ -795,7 +799,15 @@ export class RefundsService {
         order.discountAmount,
         dto.includeDeposit !== false,
       );
-      composition = result.composition;
+      // CHF: auf 0.05, die letzte Erstattung nimmt den Rest (EUR: wie
+      // berechnet). Vor dem Hochzaehlen der erstatteten Mengen.
+      composition = steppedItemsRefund(
+        items,
+        selections,
+        result.composition,
+        order,
+        Math.round(orgCurrency(organization).roundingStep * 100),
+      );
       refundCents = compositionTotal(composition);
       if (refundCents > held)
         throw this.exceeds(held, orgCurrency(organization));

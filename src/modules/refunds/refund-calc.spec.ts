@@ -15,6 +15,7 @@ import {
   serviceFeeOf,
   subtractComposition,
   roundingRateOf,
+  steppedItemsRefund,
   tipByRate,
 } from './refund-calc';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
@@ -364,5 +365,119 @@ describe('largestGoodsRate / roundingRateOf (shared rounding rule)', () => {
     ).toBe(19);
     expect(largestGoodsRate(new Map())).toBeUndefined();
     expect(roundingRateOf([line(5, 2.6), line(5, 8.1)], 0)).toBe(2.6);
+  });
+});
+
+describe('roundingRateOf: fixed item order for ties (createdAt, then id)', () => {
+  const at = (iso: string) => new Date(iso);
+  const line = (id: string, taxRate: number, createdAt?: Date) =>
+    ({
+      id,
+      totalPrice: 5,
+      taxRate,
+      status: 'pending',
+      createdAt,
+    }) as unknown as OrderItem;
+
+  it('does not depend on the order the items were loaded in', () => {
+    const first = line('b-item', 8.1, at('2026-12-05T10:00:00Z'));
+    const later = line('a-item', 2.6, at('2026-12-05T10:05:00Z'));
+    expect(roundingRateOf([first, later], 0)).toBe(8.1);
+    expect(roundingRateOf([later, first], 0)).toBe(8.1);
+  });
+
+  it('same time (one round): the smaller id comes first', () => {
+    const t = at('2026-12-05T10:00:00Z');
+    const a = line('0b6a3c2e-0000-4000-8000-000000000001', 2.6, t);
+    const b = line('7d0c7a52-0000-4000-8000-000000000002', 8.1, t);
+    expect(roundingRateOf([b, a], 0)).toBe(2.6);
+    expect(roundingRateOf([a, b], 0)).toBe(2.6);
+  });
+
+  it('without createdAt/id (hand-built items) the given order stays', () => {
+    const plain = (taxRate: number) =>
+      ({ totalPrice: 5, taxRate, status: 'pending' }) as unknown as OrderItem;
+    expect(roundingRateOf([plain(8.1), plain(2.6)], 0)).toBe(8.1);
+    expect(roundingRateOf([plain(2.6), plain(8.1)], 0)).toBe(2.6);
+  });
+});
+
+describe('steppedItemsRefund (CHF 0.05: each refund on the step, the last takes the rest)', () => {
+  const CHF = 5;
+  const EUR = 1;
+  // 4.32 + 4.32 + 3.68 = 12.32 → 12.30 (Rundung −0.02), Review Focus 3.
+  const make = (prices = [4.32, 4.32, 3.68], deposit = 0) =>
+    prices.map((price, index) =>
+      item({
+        id: `item-${index + 1}`,
+        quantity: 1,
+        totalPrice: price,
+        taxRate: 8.1,
+        depositAmount: deposit,
+      }),
+    );
+  const order = (total: number, tipAmount = 0) => ({
+    discountAmount: 0,
+    tipAmount,
+    total,
+  });
+
+  /** Erstattet eine Position wie der Dienst und zaehlt die Menge hoch (Cent). */
+  function refund(
+    all: OrderItem[],
+    target: OrderItem,
+    o: ReturnType<typeof order>,
+    stepCents: number,
+    includeDeposit = false,
+  ): number {
+    const selections = [{ item: target, quantity: 1 }];
+    const natural = itemsRefund(all, selections, 0, includeDeposit);
+    const stepped = steppedItemsRefund(
+      all,
+      selections,
+      natural.composition,
+      o,
+      stepCents,
+    );
+    target.refundedQuantity = (target.refundedQuantity || 0) + 1;
+    return compositionTotal(stepped);
+  }
+
+  it('CHF: 4.30, 4.30, then the last refund takes the remainder 3.70 (sum 12.30)', () => {
+    const all = make();
+    const o = order(12.3);
+    const amounts = all.map((target) => refund(all, target, o, CHF));
+    expect(amounts).toEqual([430, 430, 370]);
+    expect(amounts.reduce((a, b) => a + b, 0)).toBe(1230);
+  });
+
+  it('CHF: a tip is never refunded with the items (sum = total − tip)', () => {
+    const all = make();
+    const o = order(13.3, 1);
+    const amounts = all.map((target) => refund(all, target, o, CHF));
+    expect(amounts).toEqual([430, 430, 370]);
+  });
+
+  it('CHF: running sum stays below the value of the refunded items until the last', () => {
+    // 4.33 + 4.33 + 3.69 = 12.35, keine Rundung.
+    const all = make([4.33, 4.33, 3.69]);
+    const o = order(12.35);
+    const amounts = all.map((target) => refund(all, target, o, CHF));
+    expect(amounts).toEqual([430, 435, 370]);
+  });
+
+  it('CHF: deposits are refunded as they are; only goods are rounded', () => {
+    const all = make([4.32, 4.32, 3.68], 2);
+    // 12.32 + 6.00 Pfand = 18.32 → 18.30
+    const o = order(18.3);
+    const amounts = all.map((target) => refund(all, target, o, CHF, true));
+    expect(amounts).toEqual([630, 630, 570]);
+  });
+
+  it('EUR (step 0.01): amounts are unchanged (4.32, 4.32, 3.68)', () => {
+    const all = make();
+    const o = order(12.32);
+    const amounts = all.map((target) => refund(all, target, o, EUR));
+    expect(amounts).toEqual([432, 432, 368]);
   });
 });

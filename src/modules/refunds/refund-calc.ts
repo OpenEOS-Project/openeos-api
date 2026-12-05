@@ -184,12 +184,43 @@ export function largestGoodsRate(
   return best;
 }
 
-/** Satz, dem die Rundung der Bestellung (`roundingAmount`) zugeordnet ist. */
+/**
+ * Feste Reihenfolge der Positionen fuer Gleichstaende der Rundung: zuerst
+ * angelegt (`createdAt`), bei gleicher Zeit (eine Runde) die kleinere `id`
+ * — so wie `ORDER BY created_at, id`. Jeder Lader liefert eine andere
+ * Reihenfolge (Bon nach Anlage, Sammelzahlung ohne ORDER BY, Storno nach
+ * `sortOrder`); sortiert wird deshalb hier, auf einer Kopie, und die
+ * angezeigte Reihenfolge bleibt, wie sie ist. Positionen ohne `createdAt`
+ * (von Hand gebaut) kommen danach, in ihrer Reihenfolge.
+ */
+export function inItemOrder<
+  T extends { createdAt?: Date | string | null; id?: string | null },
+>(items: readonly T[]): T[] {
+  const time = (item: T): number => {
+    const value = item.createdAt ? new Date(item.createdAt).getTime() : NaN;
+    return Number.isFinite(value) ? value : Infinity;
+  };
+  return [...items].sort((a, b) => {
+    const ta = time(a);
+    const tb = time(b);
+    if (ta !== tb) return ta < tb ? -1 : 1;
+    // Ohne Zeit (von Hand gebaut): Reihenfolge wie gegeben (stabil).
+    if (ta === Infinity || !a.id || !b.id || a.id === b.id) return 0;
+    return a.id < b.id ? -1 : 1;
+  });
+}
+
+/**
+ * Satz, dem die Rundung der Bestellung (`roundingAmount`) zugeordnet ist.
+ * Gleichstand: die Position, die in `inItemOrder` zuerst kommt — gleich,
+ * in welcher Reihenfolge die Positionen geladen wurden.
+ */
 export function roundingRateOf(
-  items: Pick<OrderItem, 'totalPrice' | 'taxRate' | 'status'>[],
+  items: (Pick<OrderItem, 'totalPrice' | 'taxRate' | 'status'> &
+    Partial<Pick<OrderItem, 'createdAt' | 'id'>>)[],
   discountAmount: number | null | undefined,
 ): number | undefined {
-  return largestGoodsRate(goodsCentsByRate(items, discountAmount));
+  return largestGoodsRate(goodsCentsByRate(inItemOrder(items), discountAmount));
 }
 
 /**
@@ -526,6 +557,90 @@ export function itemsRefund<T extends ItemLike>(
     return { item, quantity, goods, deposit };
   });
   return { lines, composition };
+}
+
+/** Abrunden auf den Schritt (Cent). */
+const floorToStep = (value: number, stepCents: number): number =>
+  Math.floor(value / stepCents) * stepCents;
+
+/**
+ * Kulanz-Erstattung nach Positionen mit Rundung (CHF 0.05, Design §3):
+ * jede Erstattung liegt auf dem Schritt, die letzte nimmt den Rest, damit
+ * alles zusammen genau die gerundete Bestellung ergibt.
+ *
+ * - G = Warenwert (nach Rabatt) aller schon erstatteten Stueck
+ *   (`refundedQuantity` vor dieser Erstattung). Die Ware dieser Erstattung
+ *   ist `abrunden(G nachher) − abrunden(G vorher)`; die Erstattungen nach
+ *   Positionen ergeben zusammen also `abrunden(G)` — nie mehr als die
+ *   erstattete Ware wert ist.
+ * - Ist danach jede aktive Position ganz erstattet, ist es die letzte: ihre
+ *   Ware ist der Rest bis zur Ware der Bestellung (`total` ohne Trinkgeld,
+ *   Pfand und Gebuehr, also inkl. Rundung). Die Erstattungen ueberschreiten
+ *   damit nie `total − Trinkgeld`.
+ * - Pfand bleibt, wie es ist (liegt auf dem Schritt). Die Differenz zur
+ *   ungerundeten Ware geht auf den Satz der Rundung der Bestellung, wenn
+ *   die Erstattung Ware dieses Satzes hat, sonst auf ihren groessten Satz.
+ * - EUR (Schritt 1 Cent): unveraendert `composition`.
+ *
+ * `allItems` mit den Mengen vor dieser Erstattung.
+ */
+export function steppedItemsRefund<
+  T extends ItemLike &
+    Partial<Pick<OrderItem, 'refundedQuantity' | 'createdAt' | 'id'>>,
+>(
+  allItems: T[],
+  selections: ItemSelection<T>[],
+  composition: Composition,
+  order: {
+    discountAmount: number;
+    tipAmount: number;
+    total: number;
+    serviceFee?: number | null;
+  },
+  stepCents: number,
+): Composition {
+  if (stepCents <= 1) return composition;
+  const active = allItems.filter((i) => i.status !== OrderItemStatus.CANCELLED);
+  const factor = discountFactor(active, order.discountAmount);
+  const goodsOf = (item: T, quantity: number) =>
+    Math.round(cents(unitGross(item)) * quantity * factor);
+  const selected = new Map<T, number>();
+  for (const { item, quantity } of selections) {
+    selected.set(item, (selected.get(item) ?? 0) + quantity);
+  }
+  let before = 0;
+  let after = 0;
+  let deposits = 0;
+  let last = true;
+  for (const item of active) {
+    const refunded = item.refundedQuantity || 0;
+    const now = refunded + (selected.get(item) ?? 0);
+    before += goodsOf(item, refunded);
+    after += goodsOf(item, now);
+    deposits += cents(item.depositAmount || 0) * item.quantity;
+    if (now < item.quantity) last = false;
+  }
+  const fee = serviceFeeOf(order);
+  const orderGoods =
+    cents(order.total) -
+    cents(order.tipAmount) -
+    deposits -
+    (fee ? cents(fee.amount) : 0);
+  const goods = last
+    ? Math.max(0, orderGoods - floorToStep(before, stepCents))
+    : floorToStep(after, stepCents) - floorToStep(before, stepCents);
+  const delta = goods - mapSum(composition.goods);
+  if (delta === 0) return composition;
+  const preferred = roundingRateOf(allItems, order.discountAmount);
+  const onPreferred =
+    preferred !== undefined && composition.goods.has(preferred)
+      ? composition.goods.get(preferred)! + delta >= 0
+      : false;
+  const target = onPreferred ? preferred : largestGoodsRate(composition.goods);
+  if (target === undefined) return composition;
+  const adjusted = new Map(composition.goods);
+  adjusted.set(target, (adjusted.get(target) ?? 0) + delta);
+  return { ...composition, goods: adjusted };
 }
 
 export interface RefundablePayment {
