@@ -1,0 +1,297 @@
+# CHF support (Swiss organizations) — design
+
+Status: draft for approval · 2026-12-05
+Repos: `openeos-api`, `openeos-web`, `openeos-printer-agent`
+
+## Intent
+
+Swiss clubs and organizers should be able to run OpenEOS entirely in Swiss
+francs: prices, POS, customer display, receipts, online shop, emails,
+reports. Swiss cash practice (amounts in 5 Rappen) and Swiss VAT rates must
+work. The currency handling is built generically so that a third currency
+(e.g. USD) could be added later by adding one definition, not by another
+sweep through the code.
+
+Today `settings.currency` can already be set to CHF, and Stripe/SumUp
+checkouts already charge in it — but every display path (web
+`formatCurrency`, API receipts and messages, the printer agent's
+`|currency` filter) hardcodes EUR/€. A CHF org today gets charged in CHF
+while seeing €. That inconsistency is fixed as part of this work.
+
+## Goals
+
+1. All money shown to users, customers and on paper uses the org currency,
+   formatted for the org locale (`de-CH` → `CHF 1'234.50`).
+2. Every CHF total is a multiple of 0.05, for every payment method.
+3. VAT rates come from the database per country with validity dates;
+   Swiss rates (8.1 / 2.6 / 3.8 / 0) available for VAT-registered CH orgs.
+4. A currency is one definition in the API; web and printer agent need no
+   code change to support a new one.
+
+## Non-goals
+
+- Hiding or adapting German-only features for CH orgs (Kleinunternehmer
+  § 19 UStG warnings, Bewirtungsbeleg, DSFinV-K/TSE wording). Explicitly
+  deferred.
+- OpenEOS platform event billing in CHF: it stays EUR for every org.
+- Shipping USD (or any third currency) now.
+- Several currencies within one org, currency conversion, per-order
+  currency history.
+
+## Anti-goals (failure even if it "works")
+
+- Anything changes for existing EUR orgs beyond the € fixes (no rounding
+  lines, no different numbers, no DSFinV-K/TSE output change).
+- A receipt, charge and order total that disagree.
+- A VAT rate on a receipt that nobody at OpenEOS checked.
+
+## Constraints
+
+- Three repos with independent releases. Printer agents in the field
+  update late; the API must not break old agents.
+- EUR keeps a rounding step of 0.01, so all rounding code is a no-op for
+  German orgs and the fiscal exports stay byte-identical.
+- Amounts are stored as `decimal(10,2)`; CHF and EUR both have 2 minor
+  units, so no schema change for amounts.
+
+## Approaches considered
+
+**Where currency definitions live** (decided: A)
+
+- **A. One registry in the API, sent to clients.** Web and printer agent
+  format with the descriptor they receive, EUR as fallback. *Picked:* single
+  source, a new currency needs no web/agent release, removes the existing
+  hand-synced duplication pattern (as today with tax rates).
+- B. The same constant table copied into each repo. Self-contained, but
+  three coordinated releases per change and drift risk.
+- C. Currencies in a DB table. Editable without release, but currency
+  properties practically never change — migrations and admin UI for nothing.
+
+**VAT rates** (decided: per-country DB table with validity dates, maintained
+by OpenEOS). Rejected: per-org free entry (wrong rates end up on receipts),
+and country defaults + per-org overrides (most work, same risk).
+
+**Where the 5-Rappen difference is booked** (decided: rounding line on the
+order). Rejected: rounding only cash payments with the difference on the
+payment — the decision is that *all* CHF totals are rounded regardless of
+payment method, so the order total itself must be rounded.
+
+## Design
+
+### 1. Currency registry (API)
+
+`src/common/currency/currencies.ts`:
+
+```ts
+interface CurrencyDefinition {
+  code: string;          // ISO 4217
+  minorUnits: number;    // 2
+  symbol: string;        // display symbol: '€', 'CHF'
+  short: string;         // tight spaces (POS buttons, narrow receipts): '€', 'Fr.'
+  ascii: string;         // printers (cp437 has no €): 'EUR', 'CHF'
+  roundingStep: number;  // smallest payable unit: EUR 0.01, CHF 0.05
+  format: {              // customer-facing number format (paper, customer display, emails)
+    decimalSeparator: string;
+    groupSeparator: string;
+    symbolFirst: boolean;
+  };
+}
+```
+
+Shipped entries: `EUR` (€ / € / EUR / 0.01, format `1.234,50 €` — exactly
+today's output), `CHF` (CHF / Fr. / CHF / 0.05, format `CHF 1'234.50`).
+
+**Which number format where** (my call): the customer-facing format is part
+of the *currency definition*, not derived from the org locale. Org locales
+are loosely set today (`de`, `de-AT`, `en-US`, …); deriving from them would
+change EUR output for some orgs (anti-goal), and a CHF org with the default
+`de` locale would get German separators. The dashboard keeps today's rule —
+the user's interface language via `Intl` — only with the org's currency
+code instead of hardcoded EUR, so EUR dashboards are unchanged.
+
+- `settings.currency` validation (`organization-settings-update.ts`) accepts
+  only registry codes. The web currency selector lists what the API
+  returns (USD disappears from the selector until it has an entry).
+- **Descriptor** sent to clients: the full definition above. Included in: the organization payload (dashboard), the device org/settings
+  endpoint (POS, customer display), and every print job's data.
+- One API helper `formatMoney(amount, currencyCtx, {form:'symbol'|'short'|'ascii'})`
+  used by receipts, PDFs, emails and every user-facing message that
+  currently does `toFixed(2).replace('.', ',') + ' €'` (~30 places in
+  tokens, payments, refunds, waiters, products, catalog tools, email
+  service). Log lines may use the ISO code.
+- **Currency follows the country** (decided): allowed currencies per
+  country live next to the registry — `DE`, `AT` → `EUR`; `CH` → `CHF`;
+  no country → `EUR`. Org admins can only pick an allowed currency (the
+  web selector shows only those; with one option it is preselected and
+  read-only). Org creation with country CH defaults to CHF; setting the
+  country once (`setCountryOnce`) also sets the matching currency while the
+  org has no completed payment. This is a *rule, not a hard block*: an
+  OpenEOS super-admin can set any registry currency for an org as an
+  exception (super-admin endpoint, audit-logged), for future edge cases.
+  An exception that puts a DE org on a non-EUR currency is the admin's
+  responsibility; TSE/DSFinV-K code is not changed for it.
+- **Currency lock** (my call): `settings.currency` cannot be changed once
+  the org has a completed payment; OpenEOS support can override. Orders do
+  not store a currency, so this keeps history readable.
+
+### 2. Platform billing vs. org sales
+
+Rule: what OpenEOS charges the org is **EUR**; what the org charges its
+customers is the **org currency**.
+
+- Pin to `'EUR'`: `event-billing.service.ts` (~825, 840, 960),
+  `stripe-invoice.service.ts:219`, `event-unlock-cancellation.service.ts`
+  (442, 652), `legal/booking-confirmation.service.ts:86`.
+- Org currency (already or to be): shop checkout (`events-shop-checkout`,
+  `events-shop-public`, `online-orders` 670/876), SumUp, receipts, event
+  notification stats, webhook payloads (`webhook-payloads.ts:59` currently
+  hardcodes EUR).
+
+### 3. 5-Rappen rounding
+
+- New column `orders.rounding_amount decimal(10,2) default 0`.
+  `total = items + service fee − discount + pfand + rounding` (tip stays on
+  top as today). Rounding = round-half-up of the pre-rounding total to the
+  currency `roundingStep` (12.32 → 12.30, 12.33 → 12.35, 12.325 → 12.35).
+  The builder should route all order-total computation (device orders,
+  dashboard orders, online/shop orders, adjustments after discounts) through
+  one function that applies this.
+- **Applies to every payment method**: cash, SumUp card, Stripe shop, token
+  sales. Charged amount = rounded total.
+- **VAT of the rounding line**: allocated to the order's largest VAT share,
+  the same rule `refund-calc.ts` already uses for discount rounding
+  differences. Receipt tax lines (`receipt-tax.util.ts`), VAT report and
+  reports include it accordingly.
+- **Receipts** print a line `Rundung  0.02` when non-zero (API templates,
+  agent built-ins, PDF receipt, web order detail).
+- **Price validation** (CHF, i.e. step > 0.01): product prices, variant
+  prices, Pfand amounts, token unit values, flat service fees, fixed
+  discount vouchers must be multiples of the step. Validated in the API
+  (authoritative) and in the web forms. Percentage discounts and percentage
+  fees are allowed; rounding absorbs them.
+- **Payments**: amount received, quick-pick amounts, tips and free-amount
+  split parts must be multiples of the step for CHF (POS input steps by
+  0.05). Multi-order batches: each order is rounded on its own, so the sum
+  is too (including the batch discount that is spread back over orders).
+- **Split by items** (my call, `payments/split-payment.ts`): each part's
+  amount is its item sum rounded to the step; the part that settles the
+  order takes the remainder, so the parts always add up to the rounded
+  total. Payments only partition the order total; VAT stays computed at
+  order level (rounding to the largest share), so VAT reports are
+  unaffected by how a bill was split.
+- **The till computes totals itself** (`device/pos/hooks/use-pos-checkout.ts`,
+  `checkoutTotals`) and charges SumUp *before* creating the order. It must
+  apply the same rounding from the descriptor's `roundingStep`; the API
+  recomputes and rejects a mismatch. Keep the rounding function tiny and
+  covered by identical test vectors in API and web.
+- **Refunds**: amounts refunded are rounded to the step; the last refund of
+  an order absorbs the remainder so the order nets out exactly (extend the
+  existing "last part takes the rounding" logic in `refund-calc.ts` /
+  `refunds.service.ts:919`).
+- **Existing data** (my call): validation applies on create/update only;
+  existing non-conforming CHF prices keep working because totals are
+  rounded anyway.
+- **Reports/cashbook** show the summed rounding as its own figure.
+
+### 4. VAT rates from the database
+
+Table `tax_rates`:
+
+| column | type | note |
+|---|---|---|
+| id | uuid | |
+| country | char(2) | ISO 3166-1 |
+| rate | decimal(5,2) | percent |
+| label_key | varchar | `standard`, `reduced`, `special`, `zero`, `zeroNotTaxable` |
+| valid_from | date | inclusive |
+| valid_to | date null | exclusive; null = open |
+
+Seed migration: DE 19 / 7 / 0 (`zeroNotTaxable`) open-ended; CH 8.1
+`standard`, 2.6 `reduced`, 3.8 `special` (Beherbergung), 0 from
+2024-01-01. New `special` label needs web translations.
+
+- `taxRatesFor(country, vatExempt)` becomes a service reading rows valid
+  *today in the org time zone*. VAT-exempt orgs and orgs without a country
+  still get only 0 (`zero`) — unchanged rule.
+- Exposed via `GET /organizations/:id/tax-rates` (and in the device
+  payload); `openeos-web/src/lib/tax-rates.ts` is deleted and the product
+  form, token admin and menu import read from the API.
+- Hardcoded 19 % fallbacks become "standard rate of the org's country
+  (today)": service-fee default
+  (`receipt-tax.util.ts`), `pfand-policy.ts`, `refund-calc.ts:341`,
+  template default `tax_rate|default("19")`. The menu-import schema type
+  `0 | 7 | 19` and its LLM prompt take the allowed rates of the org.
+  `invoices.service.ts:172` is OpenEOS's own invoicing (EUR, German VAT)
+  and stays at 19 %.
+- **Maintenance**: super-admin API endpoints (list/create/close a rate) and
+  a page in the existing web admin area (`(dashboard)/admin/`). Rates are
+  never deleted or edited once valid, only closed with `valid_to` and
+  succeeded.
+- **Rate changes** (my call): when a rate is succeeded (same country and
+  label key, new row's `valid_from`), a daily job on that date moves
+  products/pfand types/token types holding the old rate to the new one and
+  writes an audit log entry. Order items keep their stored rate (history is
+  untouched).
+
+### 5. Web
+
+- `formatCurrency(amount, locale)` → `formatMoney(amount, currency, {form})`
+  taking the resolved descriptor from an org currency context (dashboard:
+  current org; device apps: device org payload). Uses `Intl.NumberFormat`
+  with the org locale and swaps in the registry symbol/short via
+  `formatToParts`. All ~83 call sites move over; default EUR when no org is
+  loaded.
+- `short` form (`Fr.`) on POS quick buttons, customer display and other
+  tight spots; `symbol` elsewhere. Builder's choice per component.
+- `price-input.tsx`: currency from context; for CHF, step 0.05 and
+  validation.
+- `messages/de.json`, `en.json`: the 23 strings with a literal € take a
+  pre-formatted `{amount}`.
+- Currency selector reads the registry from the API.
+
+### 6. Printer agent
+
+- `|currency` becomes a Jinja `pass_context` filter reading `currency` from
+  the job data (`ascii`, separators, symbol position). Without it in the job
+  → today's output (`1.234,50 EUR`), so older APIs keep working.
+- Keeps accepting the positional `symbol` argument. The API's templates call
+  `|currency(currency.ascii)` so **old agents** already print `CHF` (with
+  German separators) instead of `EUR`; new agents ignore the argument in
+  favour of the context and print `CHF 12.50`.
+- Adds `|currency_short` (uses `short`, e.g. `Fr. 12.50`) for narrow
+  layouts; templates choose by `cols`.
+- Built-in templates mirror the API's (incl. the `Rundung` line).
+- **Org-designed templates** (my call): layouts built in the web template
+  editor are stored as `generatedTemplate` and sent unchanged via
+  `agentTemplateMap`; they call `|currency` without argument and have no
+  `Rundung` line. Fix at send time in the API, the same way
+  `withPaymentLabel`/`withTseBlock` already patch templates: inject the
+  `currency.ascii` argument and the `Rundung` row before the total. Also
+  update `template-generator.ts` so newly saved layouts include both. No
+  data migration.
+
+### 7. Rollout order
+
+No org uses CHF productively today (confirmed: without this feature it is
+not usable), so the API may ship rounding before the web app; no per-org
+rounding switch.
+
+1. API: registry, descriptors in payloads, EUR pinning for billing,
+   formatting helper, VAT table + seed (DE identical to today), rounding
+   (no-op for EUR). Backwards compatible for EUR orgs.
+2. Printer agent release.
+3. Web: formatting, VAT from API, price steps, admin page.
+4. Enable: CH tax rates are visible once rows exist; CHF orgs get rounding
+   as soon as the API ships.
+
+## Left to the builder
+
+- Exact module/file layout, naming, DTO shapes.
+- Which components use `short` vs `symbol`.
+- How the device payload carries the descriptor (field on the existing org
+  object is fine).
+- Check production data for orgs with currency other than EUR/CHF before
+  tightening validation; map them or add a registry entry.
+- Test strategy; at minimum: EUR golden outputs unchanged (receipts,
+  DSFinV-K exports), CHF rounding cases (all payment methods, splits,
+  batches, partial refunds), VAT validity boundaries.
