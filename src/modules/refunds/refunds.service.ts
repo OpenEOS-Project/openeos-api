@@ -51,10 +51,12 @@ import type { OrderEventType } from '../../database/entities/order-event.entity'
 import { StockMovementType } from '../../database/entities/stock-movement.entity';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import {
+  CURRENCIES,
   formatMoney,
   orgCurrency,
   type CurrencyDefinition,
 } from '../../common/currency';
+import { applyOrderRounding } from '../orders/order-totals';
 import { GatewayService } from '../gateway/gateway.service';
 import { isIntegrationEnabled } from '../integrations/integration-catalog';
 import {
@@ -194,6 +196,7 @@ export function recalcOrderTotals(
   items: OrderItem[],
   vatExempt: boolean | undefined,
   rules: CountryVatRules = DE_VAT_RULES,
+  currency: CurrencyDefinition = CURRENCIES.EUR,
 ): void {
   let subtotal = 0;
   let pfandTotal = 0;
@@ -208,20 +211,16 @@ export function recalcOrderTotals(
   order.subtotal = subtotal;
   order.pfandTotal = pfandTotal;
   order.discountAmount = round2(discount);
-  // Die Servicegebuehr (Shop) bleibt Teil der Bestellung.
-  order.total = round2(
-    subtotal -
-      discount +
-      Number(order.tipAmount || 0) +
-      pfandTotal +
-      Number(order.serviceFee || 0),
-  );
+  // Die Servicegebuehr (Shop) bleibt Teil der Bestellung; CHF wird vor dem
+  // Trinkgeld auf 0.05 gerundet (Rundungszeile, Design §3).
+  applyOrderRounding(order, currency);
   order.taxTotal = orderTaxTotal(
     items,
     discount,
     vatExempt,
     serviceFeeOf(order),
     rules,
+    order.roundingAmount,
   );
 }
 
@@ -452,6 +451,7 @@ export class RefundsService {
         reason,
         vatExempt,
         vatRulesFor(organization?.country),
+        orgCurrency(organization),
       );
 
       const held = cents(order.paidAmount) - cents(order.refundedAmount || 0);
@@ -544,6 +544,7 @@ export class RefundsService {
         reason,
         vatExempt,
         vatRulesFor(organization?.country),
+        orgCurrency(organization),
       );
       this.finishOrderState(order, items, cancelled, reason, true);
       await manager.save(order);
@@ -742,6 +743,7 @@ export class RefundsService {
         reason,
         vatExempt,
         vatRulesFor(organization?.country),
+        orgCurrency(organization),
       );
       const after = orderComposition(items, order);
       // Bei `full` geht alles zurueck, was noch gehalten wird (inkl.
@@ -1479,6 +1481,7 @@ export class RefundsService {
     reason: string | null,
     vatExempt: boolean | undefined,
     rules: CountryVatRules = DE_VAT_RULES,
+    currency: CurrencyDefinition = CURRENCIES.EUR,
   ): Promise<CancelResult> {
     const lines: CancelLine[] = [];
     const restocked = new Map<string, Product>();
@@ -1568,7 +1571,7 @@ export class RefundsService {
     }
 
     await manager.save(items);
-    recalcOrderTotals(order, items, vatExempt, rules);
+    recalcOrderTotals(order, items, vatExempt, rules, currency);
     const orderCancelled = items.every(
       (i) => i.status === OrderItemStatus.CANCELLED,
     );

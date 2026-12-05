@@ -62,6 +62,7 @@ import {
   type TokenOrderInput,
 } from '../tokens/token-rules';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
+import { applyOrderRounding } from '../orders/order-totals';
 import { BatchPaymentDto } from './dto/batch-payment.dto';
 import { NO_ATTRIBUTION, type Attribution } from '../waiters/waiter-operator';
 
@@ -415,17 +416,22 @@ export class PaymentsBatchService {
           order.discountReason,
           dto.discountReason,
         );
-        order.total = round2(Number(order.total) - applied[i]);
+        // Nach dem Rabatt neu runden (CHF 0.05, vor dem Trinkgeld): jede
+        // Summe liegt auf dem Schritt, ihre Summe ist der Betrag der
+        // Sammelzahlung (Design §3).
+        applyOrderRounding(order, orgCurrency(organization));
         order.taxTotal = orderTaxTotal(
           itemsOf(order.id),
           order.discountAmount,
           organization?.settings?.vatExempt,
           serviceFeeOf(order),
           vatRulesFor(organization?.country),
+          order.roundingAmount,
         );
         adjusted.set(order.id, {
           discountAmount: order.discountAmount,
           discountReason: order.discountReason,
+          roundingAmount: order.roundingAmount,
           total: order.total,
           taxTotal: order.taxTotal,
         });

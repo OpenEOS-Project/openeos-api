@@ -69,6 +69,8 @@ import {
 } from '../refunds/order-history.service';
 import { HISTORY_PAYMENT_FILTERS } from '../refunds/dto/refund.dto';
 import { orderTaxTotal } from '../print-jobs/receipt-tax.util';
+import { orgCurrency } from '../../common/currency';
+import { applyOrderRounding } from './order-totals';
 import {
   DE_VAT_RULES,
   vatRulesFor,
@@ -1873,20 +1875,17 @@ export class OrdersService {
       where: { id: order.organizationId },
       select: ['id', 'settings', 'country'],
     });
+    // Die Servicegebuehr (Shop) bleibt Teil der Bestellung; CHF wird vor
+    // dem Trinkgeld auf 0.05 gerundet (Rundungszeile, Design §3).
+    applyOrderRounding(order, orgCurrency(organization));
     order.taxTotal = orderTaxTotal(
       order.items,
       effectiveDiscount,
       organization?.settings?.vatExempt,
       serviceFeeOf(order),
       vatRulesFor(organization?.country),
+      order.roundingAmount,
     );
-    // Die Servicegebuehr (Shop) bleibt Teil der Bestellung.
-    order.total =
-      subtotal -
-      effectiveDiscount +
-      Number(order.tipAmount) +
-      pfandTotal +
-      Number(order.serviceFee || 0);
 
     await this.orderRepository.save(order);
   }

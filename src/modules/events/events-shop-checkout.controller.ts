@@ -71,6 +71,8 @@ import { assertLegalInfoComplete } from '../organizations/legal/legal-settings.u
 import { TseSigningService } from '../tse/tse-signing.service';
 import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
+import { orgCurrency, roundToStep } from '../../common/currency';
+import { payableBeforeRounding } from '../orders/order-totals';
 import type { TseReceiptView } from '../tse/tse-view';
 import { withdrawalUrl } from './shop-withdrawal.service';
 
@@ -324,7 +326,17 @@ export class EventsShopCheckoutController {
     const rawFee = event.settings?.shop?.serviceFee;
     const serviceFee =
       typeof rawFee === 'number' && rawFee > 0 ? Number(rawFee.toFixed(2)) : 0;
-    const totalAmount = Number((itemsTotal + serviceFee).toFixed(2));
+    // Belastet wird der gerundete Betrag (CHF 0.05, Design §3); die
+    // Bestellung traegt die Differenz als Rundungszeile.
+    const totalAmount = roundToStep(
+      payableBeforeRounding({
+        subtotal: itemsTotal,
+        discountAmount: 0,
+        pfandTotal: 0,
+        serviceFee,
+      }),
+      orgCurrency(organization).roundingStep,
+    );
 
     const fulfillmentType =
       body.fulfillmentType === ShopCheckoutFulfillment.TABLE_SERVICE
@@ -674,9 +686,22 @@ export class EventsShopCheckoutController {
       ? await this.categoryRepository.find({ where: { id: In(categoryIds) } })
       : [];
 
+    // `total` ist der bei SumUp belastete Betrag (gerundet, Design §3); die
+    // Rundung ist seine Differenz zu Ware + Gebuehr (gleiche Rechnung wie in
+    // createCheckout). Checkouts von vor der Rundung ergeben 0.
     const total = Number(checkout.totalAmount);
     const fee = Number(checkout.serviceFee || 0);
-    const subtotal = Number((total - fee).toFixed(2));
+    const subtotal = payableBeforeRounding({
+      subtotal: checkout.items.reduce(
+        (acc, i) =>
+          acc + lineUnitPrice(Number(i.unitPrice), i.options) * i.quantity,
+        0,
+      ),
+      discountAmount: 0,
+      pfandTotal: 0,
+      serviceFee: 0,
+    });
+    const rounding = Math.round((total - fee - subtotal) * 100) / 100 || 0;
     // Steuer, Laenderregeln und Satz der Servicegebuehr haengen an der
     // Organisation (Normalsatz ihres Landes, heute).
     const organization = await this.organizationRepository.findOne({
@@ -730,6 +755,7 @@ export class EventsShopCheckoutController {
         fulfillmentType: orderFulfillmentType,
         source: OrderSource.ONLINE,
         subtotal,
+        roundingAmount: rounding,
         total,
         paidAmount: total,
         tipAmount: 0,
@@ -791,6 +817,7 @@ export class EventsShopCheckoutController {
       organization?.settings?.vatExempt,
       serviceFeeOf(order),
       vatRulesFor(organization?.country),
+      order.roundingAmount,
     );
     await this.orderRepository.save(order);
 

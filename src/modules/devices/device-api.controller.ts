@@ -95,6 +95,12 @@ import {
 } from '../print-jobs/receipt-tax.util';
 import { serviceFeeOf } from '../refunds/refund-calc';
 import {
+  CURRENCIES,
+  orgCurrency,
+  type CurrencyDefinition,
+} from '../../common/currency';
+import { applyOrderRounding } from '../orders/order-totals';
+import {
   DE_VAT_RULES,
   vatRulesFor,
   type CountryVatRules,
@@ -847,6 +853,7 @@ export class DeviceApiController {
               order.id,
               organization?.settings?.vatExempt,
               vatRules,
+              orgCurrency(organization),
             );
           }
 
@@ -2209,6 +2216,7 @@ export class DeviceApiController {
     orderId: string,
     vatExempt: boolean | undefined,
     vatRules: CountryVatRules = DE_VAT_RULES,
+    currency: CurrencyDefinition = CURRENCIES.EUR,
   ): Promise<void> {
     const order = await manager.findOne(Order, {
       where: { id: orderId },
@@ -2239,12 +2247,8 @@ export class DeviceApiController {
       subtotal,
     );
     order.discountAmount = effectiveDiscount;
-    order.total =
-      subtotal -
-      effectiveDiscount +
-      Number(order.tipAmount || 0) +
-      pfandTotal +
-      Number(order.serviceFee || 0);
+    // CHF vor dem Trinkgeld auf 0.05 gerundet (Rundungszeile, Design §3).
+    applyOrderRounding(order, currency);
 
     // Wie in OrdersService.recalculateOrderTotals: enthaltene Steuer,
     // dieselbe Rechnung wie auf dem Bon.
@@ -2254,6 +2258,7 @@ export class DeviceApiController {
       vatExempt,
       serviceFeeOf(order),
       vatRules,
+      order.roundingAmount,
     );
 
     await manager.save(order);

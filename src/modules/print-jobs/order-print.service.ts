@@ -731,6 +731,8 @@ export class OrderPrintService {
         },
         serviceFee,
         vatRulesFor(org?.country),
+        // Rundungszeile (CHF 0.05) zum groessten Anteil, wie in taxTotal.
+        Number(data.order?.roundingAmount) || 0,
       ),
       tokens,
     );
