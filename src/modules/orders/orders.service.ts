@@ -689,8 +689,10 @@ export class OrdersService {
       }
 
       item.quantity = updateDto.quantity;
+      // optionsPrice ist ein Aufpreis pro Stueck (wie beim Anlegen).
       item.totalPrice =
-        Number(item.unitPrice) * updateDto.quantity + Number(item.optionsPrice);
+        (Number(item.unitPrice) + Number(item.optionsPrice)) *
+        updateDto.quantity;
     }
 
     if (updateDto.notes !== undefined) {
