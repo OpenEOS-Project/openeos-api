@@ -49,6 +49,7 @@ import {
 } from '../print-jobs/receipt-tax.util';
 import {
   discountFactor,
+  roundingRateOf,
   serviceFeeOf,
   unitGross,
 } from '../refunds/refund-calc';
@@ -676,6 +677,10 @@ export class PaymentsBatchService {
       return {
         id: order.id,
         dueCents: cents(input.due[i]),
+        // Positive Rundung (CHF): jede fuer die Bestellung gueltige Marke
+        // darf sie decken (`mayCoverRounding`).
+        roundingCents: Math.max(0, cents(order.roundingAmount || 0)),
+        roundingRate: roundingRateOf(items, order.discountAmount) ?? null,
         items: items
           .filter((item) => item.status !== OrderItemStatus.CANCELLED)
           .map((item) => {

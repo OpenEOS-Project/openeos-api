@@ -10,6 +10,7 @@ import {
 import { PaymentMethod } from '../../database/entities/payment.entity';
 import {
   depositRateOf,
+  roundingRateOf,
   tipByRate,
   type ServiceFeeLine,
 } from '../refunds/refund-calc';
@@ -66,7 +67,8 @@ const round2 = (value: number): number => Math.round(value * 100) / 100;
  *   kein Entgelt und Trinkgeld steht dem Personal zu — beides bleibt
  *   aussen vor (Design §4a). Positionen mit 0 % bekommen nie eine Zeile.
  * - Die Rundung der Bestellung (`rounding`, CHF auf 0.05, Design §3) zaehlt
- *   zum Satz mit dem groessten Anteil; EUR rundet nicht (0).
+ *   zum Satz mit dem groessten Warenanteil (`roundingRateOf`, wie die
+ *   Rabatt-Rundung in `orderComposition`); EUR rundet nicht (0).
  * - Steuerbefreite Organisationen (Kleinunternehmer, viele Vereine) duerfen
  *   keine MwSt ausweisen. Wie bei `TaxRatesService.allowedFor` gilt nur ein ausdrueckliches
  *   `vatExempt: false` als steuerpflichtig.
@@ -176,26 +178,15 @@ export function buildReceiptTax(
     ...feeByRate.keys(),
   ]);
 
-  // Rundung (vor Trinkgeld) zum groessten Anteil: der Satz mit dem
-  // groessten Brutto aus Ware nach Rabatt, steuerbarem Pfand und Gebuehr
-  // (wie die Rabatt-Rundung in `orderComposition`). In der Schweiz zaehlt
-  // Pfand nicht (ausserhalb der MWST); ist der groesste Anteil 0 %, traegt
-  // die Rundung keine Steuer. Gleichstand: der hoehere Satz.
+  // Rundung (vor Trinkgeld) zum groessten Warenanteil — dieselbe Regel wie
+  // die Rabatt-Rundung in `orderComposition` (Cent nach Rabatt, Gleichstand:
+  // erste Position; Pfand und Gebuehr zaehlen nicht), damit Bon, `taxTotal`
+  // und Erstattung dieselbe Zuordnung haben. Ist der Satz 0 %, traegt die
+  // Rundung keine Steuer.
   const roundingByRate = new Map<number, number>();
   const roundingAmount = Number(rounding) || 0;
   if (roundingAmount !== 0) {
-    let target: number | undefined;
-    let largest = -Infinity;
-    for (const rate of rates) {
-      const share =
-        (grossByRate.get(rate) ?? 0) * factor +
-        (depositByRate.get(rate) ?? 0) +
-        (feeByRate.get(rate) ?? 0);
-      if (share > largest || (share === largest && rate > (target ?? -1))) {
-        largest = share;
-        target = rate;
-      }
-    }
+    const target = roundingRateOf(items, discountAmount);
     if (target !== undefined) roundingByRate.set(target, roundingAmount);
   }
 

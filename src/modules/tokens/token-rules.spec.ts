@@ -13,6 +13,7 @@ import {
   effectiveKind,
   isItemEligible,
   isTokensAllowed,
+  mayCoverRounding,
   paymentTokenLines,
   singlePurposeProblem,
   tokenKindHelp,
@@ -283,6 +284,103 @@ describe('Wertmarken: allocation over the orders of a checkout', () => {
       kind: 'multi_purpose',
       vatRate: null,
     });
+  });
+});
+
+/*
+ * CHF-Rundung (Design §3): die positive Rundung gehoert zur Bestellung —
+ * jede fuer die Bestellung gueltige Marke darf sie decken; Einzweckmarken
+ * nur, wenn die Rundung zu ihrem Satz zaehlt.
+ */
+describe('Wertmarken: positive rounding of a CHF order', () => {
+  const lg81: TokenTypeLike = {
+    id: 'lg81',
+    name: 'Leistungsgutschein 8,1',
+    value: 1,
+    kind: 'single_purpose',
+    vatRate: 8.1,
+  };
+  const lg26: TokenTypeLike = { ...lg81, id: 'lg26', vatRate: 2.6 };
+  const chBeer: TokenTypeLike = { ...beerOnly, value: 1 };
+
+  function rounded(
+    items: Parameters<typeof order>[1],
+    roundingCents: number,
+    roundingRate: number,
+  ): TokenOrderInput {
+    return {
+      ...order('o', items, roundingCents),
+      roundingCents,
+      roundingRate,
+    };
+  }
+
+  it('single-purpose tokens of the rounding rate pay goods 12.98 + rounding 0.02', () => {
+    const o = rounded(
+      [{ id: 'bier', rate: 8.1, cents: 1298, product: 'bier' }],
+      2,
+      8.1,
+    );
+    const result = allocateTokens([o], [{ type: lg81, count: 13 }]);
+    expect(result.totalByOrder.get('o')).toBe(1300);
+    expect(result.excessCents).toBe(0);
+    expect(result.moneyDueCents).toBe(0);
+  });
+
+  it('article-restricted token whose articles are all on the order covers the rounding', () => {
+    const o = rounded(
+      [{ id: 'bier', rate: 8.1, cents: 1298, product: 'bier' }],
+      2,
+      8.1,
+    );
+    const result = allocateTokens([o], [{ type: chBeer, count: 13 }]);
+    expect(result.totalByOrder.get('o')).toBe(1300);
+    expect(result.moneyDueCents).toBe(0);
+  });
+
+  it('a token valid for none of the order goods does not pay the rounding', () => {
+    const o = rounded(
+      [{ id: 'wurst', rate: 8.1, cents: 1298, product: 'wurst' }],
+      2,
+      8.1,
+    );
+    expect(mayCoverRounding(chBeer, o)).toBe(false);
+    const result = allocateTokens([o], [{ type: chBeer, count: 13 }]);
+    expect(result.totalByOrder.get('o')).toBe(0);
+    expect(result.excessCents).toBe(1300);
+    expect(result.moneyDueCents).toBe(1300);
+  });
+
+  it('single-purpose tokens of another rate cover their goods but not the rounding', () => {
+    // 2,6 %: 3,00; 8,1 %: 9,98 (groesster Anteil, traegt die Rundung).
+    const o = rounded(
+      [
+        { id: 'wasser', rate: 2.6, cents: 300 },
+        { id: 'bier', rate: 8.1, cents: 998 },
+      ],
+      2,
+      8.1,
+    );
+    expect(mayCoverRounding(lg26, o)).toBe(false);
+    expect(mayCoverRounding(lg81, o)).toBe(true);
+    const result = allocateTokens(
+      [o],
+      [
+        { type: lg26, count: 4 },
+        { type: lg81, count: 10 },
+      ],
+    );
+    expect(result.perOrder.get('o')?.get('lg26')).toBe(300);
+    expect(result.perOrder.get('o')?.get('lg81')).toBe(1000);
+    expect(result.excessByType.get('lg26')).toBe(100);
+    expect(result.moneyDueCents).toBe(0);
+  });
+
+  it('without rounding (EUR) nothing changes: restricted tokens never cover the rest', () => {
+    const o = order('o', [{ id: 'bier', rate: 19, cents: 400 }], 2);
+    const result = allocateTokens([o], [{ type: drinks, count: 2 }]);
+    expect(result.totalByOrder.get('o')).toBe(400);
+    expect(result.moneyDueCents).toBe(2);
   });
 });
 

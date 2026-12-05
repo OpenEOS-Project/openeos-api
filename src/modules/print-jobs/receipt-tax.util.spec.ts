@@ -5,7 +5,8 @@ import {
 } from '../receipts/receipt-blocks';
 import { receiptDocumentFromPayload } from '../receipts/receipt-document';
 import { OrderItemStatus } from '../../database/entities/order-item.entity';
-import { tipByRate } from '../refunds/refund-calc';
+import { orderComposition, tipByRate } from '../refunds/refund-calc';
+import type { OrderItem } from '../../database/entities/order-item.entity';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
 import {
   VAT_EXEMPT_NOTICE,
@@ -325,5 +326,91 @@ describe('Swiss receipt content', () => {
       label: 'enth. MwSt 19 %',
       value: expect.stringContaining('1,90') as unknown,
     });
+  });
+});
+
+/*
+ * Rundungszeile (CHF 0.05): Bon/`taxTotal` und Erstattung
+ * (`orderComposition`) ordnen sie demselben Satz zu — dem groessten
+ * Warenanteil (Pfand und Gebuehr zaehlen nicht, Gleichstand: erste
+ * Position).
+ */
+describe('rounding allocation: receipt tax = orderComposition', () => {
+  const ch = vatRulesFor('CH');
+
+  function goods(totalPrice: number, taxRate: number) {
+    return {
+      quantity: 1,
+      unitPrice: totalPrice,
+      optionsPrice: 0,
+      totalPrice,
+      taxRate,
+      status: OrderItemStatus.PENDING,
+      depositAmount: 0,
+    } as unknown as OrderItem;
+  }
+
+  /** Satz, dem die Rundung jeweils zugeordnet wurde. */
+  function roundedRates(
+    items: OrderItem[],
+    fee: { amount: number; rate: number } | null,
+    rounding: number,
+  ) {
+    const plain = buildReceiptTax(items, 0, false, null, fee, ch);
+    const withRounding = buildReceiptTax(
+      items,
+      0,
+      false,
+      null,
+      fee,
+      ch,
+      rounding,
+    );
+    const receiptRate = withRounding.tax_lines?.find((line) => {
+      const before = plain.tax_lines?.find((l) => l.rate === line.rate);
+      return Math.round((line.gross - (before?.gross ?? 0)) * 100) !== 0;
+    })?.rate;
+
+    const goodsTotal = items.reduce((s, i) => s + Number(i.totalPrice), 0);
+    const total = goodsTotal + (fee?.amount ?? 0) + rounding;
+    const composition = orderComposition(items, {
+      discountAmount: 0,
+      tipAmount: 0,
+      total,
+      serviceFee: fee?.amount ?? 0,
+      serviceFeeTaxRate: fee?.rate ?? null,
+    });
+    const refundRate = [...composition.goods.entries()].find(
+      ([rate, value]) => {
+        const itemsCents = items
+          .filter((i) => Number(i.taxRate) === rate)
+          .reduce((s, i) => s + Math.round(Number(i.totalPrice) * 100), 0);
+        const feeCents =
+          fee && fee.rate === rate ? Math.round(fee.amount * 100) : 0;
+        return value - itemsCents - feeCents !== 0;
+      },
+    )?.[0];
+    return { receiptRate, refundRate };
+  }
+
+  it('fee is the largest share: rounding still goes to the largest goods rate', () => {
+    // Ware 3,00 @ 2,6; Gebuehr 5,00 @ 8,1.
+    const rates = roundedRates([goods(3, 2.6)], { amount: 5, rate: 8.1 }, 0.02);
+    expect(rates).toEqual({ receiptRate: 2.6, refundRate: 2.6 });
+  });
+
+  it('fee tips the balance: goods alone decide', () => {
+    // 8,1: Ware 4,00 + Gebuehr 2,00 = 6,00; 2,6: Ware 5,00.
+    const rates = roundedRates(
+      [goods(4, 8.1), goods(5, 2.6)],
+      { amount: 2, rate: 8.1 },
+      -0.02,
+    );
+    expect(rates).toEqual({ receiptRate: 2.6, refundRate: 2.6 });
+  });
+
+  it('exact tie: the rate of the first item wins (not the higher rate)', () => {
+    const rates = roundedRates([goods(5, 2.6), goods(5, 8.1)], null, 0.02);
+    expect(rates).toEqual({ receiptRate: 2.6, refundRate: 2.6 });
   });
 });

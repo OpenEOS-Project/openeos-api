@@ -22,6 +22,7 @@ import {
   PaymentMethod,
   PaymentProvider,
 } from '../../database/entities/payment.entity';
+import { TokenType } from '../../database/entities/token-type.entity';
 import { BatchPaymentDto } from './dto/batch-payment.dto';
 import {
   PaymentsBatchService,
@@ -52,6 +53,7 @@ class FakeDb {
   items: Row[] = [];
   payments: Row[] = [];
   events: Row[] = [{ id: 'event-1', status: EventStatus.ACTIVE }];
+  tokenTypes: Row[] = [];
   organization: Row = { id: ORG, settings: { vatExempt: false } };
   locks: unknown[] = [];
   private seq = 0;
@@ -61,6 +63,7 @@ class FakeDb {
     if (entity === OrderItem) return this.items;
     if (entity === Payment) return this.payments;
     if (entity === Event) return this.events;
+    if (entity === TokenType) return this.tokenTypes;
     throw new Error('unexpected entity');
   }
 
@@ -830,5 +833,115 @@ describe('PaymentsBatchService.payBatch — CHF rounding', () => {
       total: 3.15,
     });
     expect(result.totalPaid).toBe(11.75);
+  });
+
+  /*
+   * Positive Rundung mit Leistungsgutscheinen (Einzweck, 8,1 %): der Gast
+   * gibt genau die Summe in Marken; die Rundung gehoert zur Bestellung und
+   * wird von den Marken mitgedeckt.
+   */
+  describe('restricted tokens and a positive rounding', () => {
+    function tokenOrder(db: FakeDb, productId = 'bier') {
+      // Ware 12,98 → 13,00 (Rundung +0,02).
+      db.orders.push(
+        order('o1', { subtotal: 12.98, total: 13, roundingAmount: 0.02 }),
+      );
+      db.items.push(
+        item('i1', 'o1', {
+          totalPrice: 12.98,
+          unitPrice: 12.98,
+          taxRate: 8.1,
+          productId,
+          categoryId: 'getraenke',
+        }),
+      );
+    }
+
+    function tokenType(id: string, extra: Partial<TokenType> = {}): Row {
+      return {
+        id,
+        organizationId: ORG,
+        name: id,
+        value: 1,
+        kind: 'single_purpose',
+        vatRate: 8.1,
+        isActive: true,
+        eventId: null,
+        allowedProductIds: null,
+        allowedCategoryIds: null,
+        ...extra,
+      } as unknown as Row;
+    }
+
+    it('13 × 1.00 single-purpose tokens pay 13.00 in full, no money due', async () => {
+      const { db, pay } = swiss();
+      tokenOrder(db);
+      db.tokenTypes.push(tokenType('lg'));
+
+      const result = await pay({
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.TOKENS,
+        tokens: [{ tokenTypeId: 'lg', count: 13 }],
+      });
+
+      expect(byId(db.orders, 'o1')).toMatchObject({
+        paymentStatus: PaymentStatus.PAID,
+      });
+      expect(db.payments).toHaveLength(1);
+      expect(db.payments[0]).toMatchObject({
+        amount: 0,
+        paymentMethod: PaymentMethod.TOKENS,
+        tokenAmount: 13,
+      });
+      expect(result.totalPaid).toBe(0);
+    });
+
+    it('an article-restricted token whose articles are all on the order covers the rounding', async () => {
+      const { db, pay } = swiss();
+      tokenOrder(db);
+      db.tokenTypes.push(
+        tokenType('bier', {
+          kind: 'multi_purpose',
+          vatRate: null,
+          eventId: 'event-1',
+          allowedProductIds: ['bier'],
+        }),
+      );
+
+      await pay({
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.TOKENS,
+        tokens: [{ tokenTypeId: 'bier', count: 13 }],
+      });
+
+      expect(byId(db.orders, 'o1')).toMatchObject({
+        paymentStatus: PaymentStatus.PAID,
+      });
+      expect(db.payments[0]).toMatchObject({ amount: 0, tokenAmount: 13 });
+    });
+
+    it('a token valid for none of the order goods still pays nothing, also not the rounding', async () => {
+      const { db, pay } = swiss();
+      tokenOrder(db, 'wurst');
+      db.tokenTypes.push(
+        tokenType('bier', {
+          kind: 'multi_purpose',
+          vatRate: null,
+          eventId: 'event-1',
+          allowedProductIds: ['bier'],
+        }),
+      );
+
+      await expect(
+        pay({
+          orderIds: ['o1'],
+          paymentMethod: PaymentMethod.CARD,
+          tokens: [{ tokenTypeId: 'bier', count: 1 }],
+        }),
+      ).rejects.toMatchObject({
+        response: { reason: 'TOKEN_NOT_ELIGIBLE' },
+      });
+      expect(db.payments).toHaveLength(0);
+    });
   });
 });

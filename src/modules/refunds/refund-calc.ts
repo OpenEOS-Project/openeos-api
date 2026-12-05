@@ -142,6 +142,57 @@ export function discountFactor(
 }
 
 /**
+ * Ware je Satz in Cent nach Rabatt (je Position gerundet, stornierte
+ * Positionen zaehlen nicht). Die Saetze stehen in der Reihenfolge ihrer
+ * ersten Position.
+ */
+export function goodsCentsByRate(
+  items: Pick<OrderItem, 'totalPrice' | 'taxRate' | 'status'>[],
+  discountAmount: number | null | undefined,
+): Map<number, number> {
+  const active = items.filter((i) => i.status !== OrderItemStatus.CANCELLED);
+  const factor = discountFactor(active, discountAmount);
+  const goods = new Map<number, number>();
+  for (const item of active) {
+    addTo(
+      goods,
+      Number(item.taxRate) || 0,
+      Math.round(cents(item.totalPrice) * factor),
+    );
+  }
+  return goods;
+}
+
+/**
+ * Satz mit dem groessten Warenanteil (Cent); bei Gleichstand der, dessen
+ * Position zuerst kommt. Dorthin gehen Rundungsdifferenzen — die des
+ * Rabatts (`orderComposition`) und die Rundungszeile der Bestellung
+ * (CHF 0.05, `buildReceiptTax`), damit Bon, `taxTotal` und Erstattung
+ * dieselbe Zuordnung haben. Ohne Ware `undefined`.
+ */
+export function largestGoodsRate(
+  goods: Map<number, number>,
+): number | undefined {
+  let best: number | undefined;
+  let bestCents = -Infinity;
+  for (const [rate, value] of goods) {
+    if (value > bestCents) {
+      best = rate;
+      bestCents = value;
+    }
+  }
+  return best;
+}
+
+/** Satz, dem die Rundung der Bestellung (`roundingAmount`) zugeordnet ist. */
+export function roundingRateOf(
+  items: Pick<OrderItem, 'totalPrice' | 'taxRate' | 'status'>[],
+  discountAmount: number | null | undefined,
+): number | undefined {
+  return largestGoodsRate(goodsCentsByRate(items, discountAmount));
+}
+
+/**
  * Steuersatz der Servicegebuehr des Shops. Sie ist eine eigene Leistung
  * des Vereins (Abwicklung der Online-Bestellung), keine Ware: eigene Zeile
  * mit dem Regelsatz statt anteilig in den Saetzen der Waren. Steuerbefreit
@@ -214,15 +265,9 @@ export function orderComposition(
   },
 ): Composition {
   const active = items.filter((i) => i.status !== OrderItemStatus.CANCELLED);
-  const factor = discountFactor(active, order.discountAmount);
-  const goods = new Map<number, number>();
+  const goods = goodsCentsByRate(active, order.discountAmount);
   const pfand = new Map<number, number>();
   for (const item of active) {
-    const rate = Number(item.taxRate) || 0;
-    goods.set(
-      rate,
-      (goods.get(rate) ?? 0) + Math.round(cents(item.totalPrice) * factor),
-    );
     const deposit = cents(item.depositAmount || 0) * item.quantity;
     if (deposit) addTo(pfand, depositRateOf(item), deposit);
   }
@@ -235,8 +280,8 @@ export function orderComposition(
   };
   // Rundung nur auf die Waren — die Gebuehr kommt danach exakt dazu.
   const diff = cents(order.total) - compositionTotal(composition) - feeCents;
-  if (diff !== 0 && goods.size > 0) {
-    const biggest = [...goods.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  const biggest = largestGoodsRate(goods);
+  if (diff !== 0 && biggest !== undefined) {
     goods.set(biggest, (goods.get(biggest) ?? 0) + diff);
   }
   if (fee) goods.set(fee.rate, (goods.get(fee.rate) ?? 0) + feeCents);

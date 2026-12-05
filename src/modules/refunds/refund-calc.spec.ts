@@ -5,13 +5,16 @@ import {
   amountComposition,
   compositionTotal,
   displayStatusOf,
+  goodsCentsByRate,
   itemsRefund,
+  largestGoodsRate,
   orderComposition,
   pfandSum,
   refundTaxLines,
   scaleComposition,
   serviceFeeOf,
   subtractComposition,
+  roundingRateOf,
   tipByRate,
 } from './refund-calc';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
@@ -318,5 +321,48 @@ describe('refund-calc with the country of the organization', () => {
     );
     // Ohne Angabe wie bisher (Bestand).
     expect(serviceFeeOf({ serviceFee: 1 })).toEqual({ amount: 1, rate: 19 });
+  });
+});
+
+describe('largestGoodsRate / roundingRateOf (shared rounding rule)', () => {
+  const line = (totalPrice: number, taxRate: number, status = 'pending') =>
+    ({ totalPrice, taxRate, status }) as unknown as OrderItem;
+
+  it('goods in cents after discount, rates in item order, cancelled items ignored', () => {
+    const goods = goodsCentsByRate(
+      [
+        line(6, 7),
+        line(10, 19),
+        line(50, 19, OrderItemStatus.CANCELLED),
+        line(4, 7),
+      ],
+      2,
+    );
+    // Faktor 0,9: 5,40 + 3,60 @ 7 %, 9,00 @ 19 %.
+    expect([...goods.entries()]).toEqual([
+      [7, 900],
+      [19, 900],
+    ]);
+  });
+
+  it('largest share wins; on a tie the rate of the first item', () => {
+    expect(
+      largestGoodsRate(
+        new Map([
+          [7, 900],
+          [19, 900],
+        ]),
+      ),
+    ).toBe(7);
+    expect(
+      largestGoodsRate(
+        new Map([
+          [7, 900],
+          [19, 901],
+        ]),
+      ),
+    ).toBe(19);
+    expect(largestGoodsRate(new Map())).toBeUndefined();
+    expect(roundingRateOf([line(5, 2.6), line(5, 8.1)], 0)).toBe(2.6);
   });
 });
