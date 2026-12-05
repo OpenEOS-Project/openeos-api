@@ -1265,6 +1265,34 @@ describe('DeviceApiController.createOrder — SumUp im Testmodus', () => {
 
     expect(paymentsBatchService.settle).toHaveBeenCalledTimes(1);
   });
+
+  it('hands the charged amount (expectedTotal) to the batch settlement', async () => {
+    const { controller, device, paymentsBatchService, response } =
+      setupController({
+        orderingMode: 'immediate',
+        orgSettings: { integrations: { sumup: { enabled: true } } },
+      });
+
+    await controller.createOrder(
+      device,
+      dto({
+        payment: {
+          paymentMethod: PaymentMethod.SUMUP_TERMINAL,
+          providerTransactionId: 'tx-1',
+          expectedTotal: 9,
+        },
+      }),
+      response() as never,
+    );
+
+    expect(paymentsBatchService.settle).toHaveBeenCalledWith(
+      expect.anything(),
+      ORG,
+      'device-1',
+      expect.objectContaining({ expectedTotal: 9 }),
+      expect.anything(),
+    );
+  });
 });
 
 describe('DeviceApiController.createOrder — Betriebsart „Bargeldlos“', () => {

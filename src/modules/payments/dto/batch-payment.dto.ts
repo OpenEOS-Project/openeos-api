@@ -81,6 +81,10 @@ export type BatchPaymentMethod = (typeof BATCH_PAYMENT_METHODS)[number];
 
 export const BATCH_MAX_ORDERS = 50;
 
+/** `expectedTotal` der Sammelzahlung und der Bestellung mit Zahlung. */
+export const EXPECTED_TOTAL_DESCRIPTION =
+  'Der kassierte Betrag, wie ihn `POST /device-api/orders/quote` als `due` genannt hat (Geld in der Zahlart inkl. Trinkgeld, ohne Marken). Weicht der Zahlbetrag ab: bei Bar und anderen Zahlarten ohne geflossenes Geld 409 PAYABLE_TOTAL_MISMATCH (params.due); bei `card`/`sumup_terminal` (schon belastet) wird der kassierte Betrag gebucht — Mehrbetrag als Trinkgeld auf die letzte Bestellung, Minderbetrag bleibt offen — und die Bestellungen werden zur Prüfung markiert. Ohne Angabe (ältere Kasse): wie bisher.';
+
 /**
  * Mehrere offene Bestellungen (z. B. alle eines Tisches) in einer
  * Transaktion kassieren (Spezifikation §3.4, §5.2.3).
@@ -159,4 +163,46 @@ export class BatchPaymentDto extends TokenTenderFields {
   @IsString()
   @MaxLength(255)
   discountReason?: string;
+
+  @ApiPropertyOptional({
+    example: 12.3,
+    description: EXPECTED_TOTAL_DESCRIPTION,
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  expectedTotal?: number;
+}
+
+/**
+ * Zahlbetrag einer Sammelzahlung abfragen, ohne zu buchen (Design §3):
+ * die Kasse kassiert genau `due` und schickt ihn als `expectedTotal` mit.
+ */
+export class BatchQuoteDto extends TokenTenderFields {
+  @ApiProperty({
+    type: [String],
+    description:
+      'Zu kassierende Bestellungen (1–50), Reihenfolge wie bei der Sammelzahlung: Trinkgeld auf die letzte, Rabatt von hinten verteilt.',
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(BATCH_MAX_ORDERS)
+  @ArrayUnique()
+  @IsUUIDLoose({ each: true })
+  orderIds: string[];
+
+  @ApiPropertyOptional({ example: 2, description: 'Trinkgeld' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  tipAmount?: number;
+
+  @ApiPropertyOptional({
+    example: 4.5,
+    description: 'Eingetippter Rabatt (wie bei der Sammelzahlung verteilt)',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  discountAmount?: number;
 }

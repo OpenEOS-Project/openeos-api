@@ -70,6 +70,7 @@ import { Public } from '../../common/decorators/public.decorator';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import { SelectedOptionDto } from '../orders/dto';
 import { CreatePaymentDto, DeviceSplitPaymentDto } from '../payments/dto';
+import { BatchQuoteDto } from '../payments/dto/batch-payment.dto';
 import { SumUpApiService } from '../sumup/sumup-api.service';
 import { assertIntegrationEnabled } from '../integrations/integration-catalog';
 import { TseSigningService } from '../tse/tse-signing.service';
@@ -1159,6 +1160,29 @@ export class DeviceApiController {
     return Object.assign(order, {
       tseTransactions: collectTseViews(null, settled),
     });
+  }
+
+  @DeviceCapability(DeviceCapabilityName.SALES)
+  @Post('orders/quote')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Quote the payable total of open orders (books nothing)',
+    description:
+      'Design §3: die Kasse rechnet den Zahlbetrag nicht selbst. Sie fragt ihn hier ab (dieselbe Rechnung wie `POST /device-api/payments/batch`: Rabatt von hinten verteilt, jede Bestellung neu gerundet, Trinkgeld auf die letzte, Wertmarken zuerst), kassiert genau `due` — bei SumUp vor der Buchung am Lesegerät — und schickt ihn als `expectedTotal` mit. Antwort: `{ orders: [{ id, total, roundingAmount }], due, tip, tokenAmount, currency }`. Nichts wird gesperrt oder gespeichert. Fehler wie bei der Sammelzahlung (404, 400 storniert, 409 ORDER_ALREADY_PAID, 400 AMOUNT_NOT_ON_STEP).',
+  })
+  @WithOperator()
+  async quoteOrders(
+    @CurrentDevice() device: Device,
+    @Body() dto: BatchQuoteDto,
+    @CurrentOperator() operator: Operator | null = null,
+  ) {
+    const organizationId = requireOrganization(device);
+    if (Number(dto.discountAmount || 0) > 0) {
+      assertOperatorMay(operator, 'discount');
+    }
+    return {
+      data: await this.paymentsBatchService.quoteBatch(organizationId, dto),
+    };
   }
 
   @DeviceCapability(DeviceCapabilityName.SALES)

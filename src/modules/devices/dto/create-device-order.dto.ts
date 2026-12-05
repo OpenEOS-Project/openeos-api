@@ -18,6 +18,7 @@ import { CreateOrderDto } from '../../orders/dto';
 import {
   BATCH_MAX_ORDERS,
   BATCH_PAYMENT_METHODS,
+  EXPECTED_TOTAL_DESCRIPTION,
   TokenTenderFields,
   type BatchPaymentMethod,
 } from '../../payments/dto/batch-payment.dto';
@@ -78,6 +79,15 @@ export class DeviceOrderPaymentDto extends TokenTenderFields {
   @IsOptional()
   @IsObject()
   metadata?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    example: 12.3,
+    description: EXPECTED_TOTAL_DESCRIPTION,
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  expectedTotal?: number;
 
   @ApiPropertyOptional({
     example: 4.5,
