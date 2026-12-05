@@ -358,6 +358,16 @@ currency/country mapping):
   it. Product prices are already step-valid; the shop shows the
   server-quoted total, and `events-shop-checkout.controller.ts` (SumUp
   Online Checkout) charges the rounded server total.
+- **TWINT badge** (product owner request, 2026-12-05): the "Sichere
+  Zahlung über SumUp" box (`openeos-shop/src/components/payment-methods.tsx`)
+  shows a TWINT badge next to Visa/Mastercard/… when the organization's
+  country is `CH`. The public shop endpoint therefore also sends
+  `organizationCountry` (ISO code or null). Use the official TWINT logo
+  (acceptance mark from the TWINT brand portal, SVG, used per their
+  guidelines) rather than a hand-drawn approximation; `aria-label="TWINT"`.
+  Assumption to verify when building: SumUp Online Checkout offers TWINT
+  to Swiss merchants; if it turns out not to, show nothing rather than a
+  method the checkout can't take.
 
 ### 6b. SumUp currency
 

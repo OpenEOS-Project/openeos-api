@@ -377,7 +377,9 @@ export function applyOrderRounding(order: Order, currency: CurrencyDefinition): 
 - Modify: `error-codes.ts` — `SUMUP_CURRENCY_MISMATCH`
 - Test: `sumup.service` spec, `sumup-integration-guard.spec.ts`, `event-checklist` spec
 
-- [ ] **Step 1: Failing tests:** reader checkout for a CHF org sends `currency: 'CHF'` even if the body says `EUR`; connecting a SumUp account whose merchant profile currency is EUR to a CHF org → 400 `SUMUP_CURRENCY_MISMATCH` (message names both currencies); checklist shows a blocking item when stored profile currency ≠ org currency.
+- Also modify: `events/events-shop-public.controller.ts` — public shop event payload gains `organizationCountry: string | null` (for the shop's TWINT badge, design §6a).
+
+- [ ] **Step 1: Failing tests:** public shop payload of a CH org has `organizationCountry === 'CH'` (DE org `'DE'`, no country `null`); reader checkout for a CHF org sends `currency: 'CHF'` even if the body says `EUR`; connecting a SumUp account whose merchant profile currency is EUR to a CHF org → 400 `SUMUP_CURRENCY_MISMATCH` (message names both currencies); checklist shows a blocking item when stored profile currency ≠ org currency.
 - [ ] **Step 2–4:** Run (FAIL) → implement (merchant profile endpoint `GET /v0.1/me` → `merchant_profile.currency`? verify the field in SumUp docs; store `settings.sumup.merchantCurrency`) → run (PASS).
 - [ ] **Step 5: Commit** `feat(sumup): server-side currency and merchant currency check`
 
