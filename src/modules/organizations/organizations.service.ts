@@ -183,6 +183,8 @@ export class OrganizationsService {
         settings: {
           ...(stripModeSettings(createDto.settings) || {}),
           currency,
+          // Nur ein Super-Admin setzt die Ausnahme; nie aus der Eingabe.
+          currencyOverride: undefined,
         } as Organization['settings'],
         country: createDto.country,
         ...initialOperatingMode(

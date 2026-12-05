@@ -90,6 +90,18 @@ describe('OrganizationsService.create: currency', () => {
     expect(arg.settings.currency).toBe('EUR');
   });
 
+  it('drops a client-supplied currencyOverride', async () => {
+    const { service, organizationRepository } = orgService();
+    await service.create(
+      { name: 'Verein', country: 'DE', settings: { currencyOverride: true } },
+      user,
+    );
+    const arg = organizationRepository.create.mock.calls[0][0] as {
+      settings: { currencyOverride?: boolean };
+    };
+    expect(arg.settings.currencyOverride).toBeUndefined();
+  });
+
   it('rejects currency CHF for country DE with 400 CURRENCY_NOT_ALLOWED', async () => {
     const { service } = orgService();
     const promise = service.create(
