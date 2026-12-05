@@ -20,7 +20,7 @@ import { MENU_IMPORT_PDF_UNREADABLE_TEXT } from './menu-import-errors';
 import { IconSuggestionService } from '../icon-suggestion.service';
 import { importDir, storeFiles } from './menu-import-files';
 import { MenuImportWorkerService } from './menu-import-worker.service';
-import type { TaxRatesService } from '../../tax-rates/tax-rates.service';
+import { seededTaxRatesService } from '../../tax-rates/testing/seeded-tax-rates';
 import { MENU_EXTRACTION_SYSTEM_PROMPT } from './menu-extraction.schema';
 
 const FIXTURES = join(__dirname, '../../../../test/fixtures/menu');
@@ -39,8 +39,8 @@ function setup(options: {
   rasterizer?: PdfRasterizer;
   /** Organisation des Imports (Standard: deutsch, steuerbefreit). */
   organization?: Record<string, unknown>;
-  /** Saetze, die TaxRatesService fuer das Land liefert. */
-  countryRates?: number[];
+  /** Echter TaxRatesService ueber den Saetzen der Migration. */
+  seededTaxRates?: boolean;
 }) {
   const uploadDir = mkdtempSync(join(tmpdir(), 'menu-worker-'));
   const imports = new Map<string, Stored>();
@@ -150,15 +150,7 @@ function setup(options: {
         key === 'UPLOAD_DIR' ? join(uploadDir, 'public') : uploadDir,
     } as unknown as ConfigService,
     inputFiles,
-    options.countryRates
-      ? ({
-          allowedFor: jest.fn(() =>
-            Promise.resolve(
-              options.countryRates!.map((rate) => ({ rate, labelKey: 'x' })),
-            ),
-          ),
-        } as unknown as TaxRatesService)
-      : undefined,
+    options.seededTaxRates ? seededTaxRatesService() : undefined,
   );
   const add = (entry: Partial<MenuImport>): Stored => {
     const stored = {
@@ -278,7 +270,7 @@ describe('MenuImportWorkerService', () => {
     });
   });
 
-  it('Swiss org: Swiss prompt, the org rates in the schema, 8.1 kept', async () => {
+  it('Swiss org: Swiss prompt, the org rates without 3.8 in the schema, 8.1 kept', async () => {
     const swiss = {
       categories: [{ name: 'Getränke', position: 1 }],
       products: [
@@ -303,7 +295,7 @@ describe('MenuImportWorkerService', () => {
         country: 'CH',
         settings: { vatExempt: false },
       },
-      countryRates: [8.1, 2.6, 0],
+      seededTaxRates: true,
     });
     cleanups.push(ctx.uploadDir);
     ctx.add({ id: 'import-ch', source: 'text', inputText: 'Lager 6.50' });

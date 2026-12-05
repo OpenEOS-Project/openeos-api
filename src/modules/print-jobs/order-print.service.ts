@@ -720,7 +720,7 @@ export class OrderPrintService {
     const serviceFee = serviceFeeOf(
       data.order,
       needsServiceFeeDefault(data.order) && this.taxRates && org
-        ? await this.taxRates.standardRateFor(org)
+        ? await this.taxRates.countryStandardRate(org)
         : undefined,
     );
     // Wertmarken dieser Zahlung: „bezahlt mit Wertmarken: n x 2,00 EUR“;

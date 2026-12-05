@@ -1275,7 +1275,7 @@ export class RefundsService {
     if (goods || fallback || !this.taxRates || !organization) {
       return TIP_FALLBACK_RATE;
     }
-    return this.taxRates.standardRateFor(organization);
+    return this.taxRates.countryStandardRate(organization);
   }
 
   private exceeds(held: number, currency: CurrencyDefinition) {

@@ -8,6 +8,7 @@ import { EventsShopCheckoutController } from '../events/events-shop-checkout.con
 import { buildReceiptTax, orderTaxTotal } from '../print-jobs/receipt-tax.util';
 import { OrdersService } from './orders.service';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
+import { seededTaxRatesService } from '../tax-rates/testing/seeded-tax-rates';
 
 jest.mock('uuid', () => ({
   v4: () => jest.requireActual<typeof import('crypto')>('crypto').randomUUID(),
@@ -248,7 +249,7 @@ describe('recalculateOrderTotals with a Swiss organization', () => {
 describe('EventsShopCheckoutController.createOrderFromCheckout', () => {
   async function run(
     vatExempt: boolean | undefined,
-    extra: { country?: string; standardRate?: number } = {},
+    extra: { country?: string | null; realTaxRates?: boolean } = {},
   ) {
     const savedOrders: Order[] = [];
     const savedItems: OrderItem[][] = [];
@@ -269,9 +270,8 @@ describe('EventsShopCheckoutController.createOrderFromCheckout', () => {
           settings: { vatExempt },
         }),
       },
-      ...(extra.standardRate !== undefined
-        ? { taxRates: { standardRateFor: resolved(extra.standardRate) } }
-        : {}),
+      // Echter TaxRatesService ueber den Saetzen der Migration.
+      ...(extra.realTaxRates ? { taxRates: seededTaxRatesService() } : {}),
       orderRepository: {
         // saveOrderWithNumbers: lock + MAX queries, then insert.
         manager: {
@@ -353,12 +353,21 @@ describe('EventsShopCheckoutController.createOrderFromCheckout', () => {
   });
 
   it('service fee rate = standard rate of the org country (DE 19, CH 8.1)', async () => {
-    const de = await run(false, { country: 'DE', standardRate: 19 });
+    const de = await run(false, { country: 'DE', realTaxRates: true });
     expect(de.order).toMatchObject({ serviceFee: 0.5, serviceFeeTaxRate: 19 });
-    const ch = await run(false, { country: 'CH', standardRate: 8.1 });
+    const ch = await run(false, { country: 'CH', realTaxRates: true });
     expect(ch.order).toMatchObject({ serviceFee: 0.5, serviceFeeTaxRate: 8.1 });
     // 0,50 * 8,1 / 108,1 = 0,04 neben der Ware (19 % / 7 % aus den Produkten).
     expect(ch.order.taxTotal).toBe(2.64);
+  });
+
+  it('no country (VAT-liable) and exempt DE orgs keep the 19 % fee rate as before', async () => {
+    const noCountry = await run(false, { country: null, realTaxRates: true });
+    expect(noCountry.order).toMatchObject({ serviceFeeTaxRate: 19 });
+    expect(noCountry.order.taxTotal).toBe(2.68);
+    const exempt = await run(true, { country: 'DE', realTaxRates: true });
+    expect(exempt.order).toMatchObject({ serviceFeeTaxRate: 19 });
+    expect(exempt.order.taxTotal).toBe(0);
   });
 
   it('announces the guest order to POS devices', async () => {

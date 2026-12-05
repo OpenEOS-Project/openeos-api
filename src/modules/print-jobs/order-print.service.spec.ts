@@ -15,7 +15,10 @@ import {
   buildReceiptTax,
   cashChange,
   cashReceivedMetadata,
+  orderTaxTotal,
 } from './receipt-tax.util';
+import { serviceFeeOf } from '../refunds/refund-calc';
+import { seededTaxRatesService } from '../tax-rates/testing/seeded-tax-rates';
 
 jest.mock('uuid', () => ({
   v4: () => jest.requireActual<typeof import('crypto')>('crypto').randomUUID(),
@@ -492,13 +495,13 @@ describe('OrderPrintService receipt payload: tip per payment, service fee', () =
  * Satz traegt den Normalsatz des Landes (TaxRatesService), nicht 19 %.
  */
 describe('OrderPrintService receipt payload: country VAT rules', () => {
-  function setup(country: string, standardRate: number) {
+  function setup(country: string | null, vatExempt = false) {
     const organization = {
       id: 'org-1',
       name: 'Verein',
       country,
       settings: {
-        vatExempt: false,
+        vatExempt,
         orderFlow: { receiptPrinting: { enabled: true } },
       },
     } as unknown as Organization;
@@ -524,7 +527,9 @@ describe('OrderPrintService receipt payload: country VAT rules', () => {
         ]),
       ),
     } as unknown as Repository<OrderItem>;
-    const standardRateFor = jest.fn(() => Promise.resolve(standardRate));
+    // Echter TaxRatesService ueber den Saetzen der Migration.
+    const taxRates = seededTaxRatesService();
+    const countryStandardRate = jest.spyOn(taxRates, 'countryStandardRate');
     const service = new OrderPrintService(
       organizationRepository,
       orderItemRepository,
@@ -535,9 +540,9 @@ describe('OrderPrintService receipt payload: country VAT rules', () => {
       {} as PrintJobsService,
       {} as PrintRoutingService,
       undefined,
-      { standardRateFor } as never,
+      taxRates,
     );
-    return { service, standardRateFor };
+    return { service, countryStandardRate };
   }
 
   const data = (extra: Partial<Order> = {}) => ({
@@ -563,7 +568,7 @@ describe('OrderPrintService receipt payload: country VAT rules', () => {
   });
 
   it('CH: Pfand and tip print without MWST — one 8.1 line over the beer', async () => {
-    const { service } = setup('CH', 8.1);
+    const { service } = setup('CH');
     const p = await service.receiptPayload('org-1', data());
     expect(p.tip_amount).toBe(1);
     expect(p.pfand_total).toBe(2);
@@ -574,19 +579,19 @@ describe('OrderPrintService receipt payload: country VAT rules', () => {
   });
 
   it('DE: same order keeps Pfand and club tip in the VAT', async () => {
-    const { service } = setup('DE', 19);
+    const { service } = setup('DE');
     const p = await service.receiptPayload('org-1', data());
     // 5,00 + 2,00 Pfand + 1,00 Trinkgeld an den Verein = 8,00 zu 8,1 %
     expect(p.tax_lines).toEqual([{ rate: 8.1, gross: 8, tax: 0.6, net: 7.4 }]);
   });
 
   it('service fee without stored rate: standard rate of the org', async () => {
-    const { service, standardRateFor } = setup('CH', 8.1);
+    const { service, countryStandardRate } = setup('CH');
     const p = await service.receiptPayload(
       'org-1',
       data({ serviceFee: 1, serviceFeeTaxRate: null, total: 9 }),
     );
-    expect(standardRateFor).toHaveBeenCalled();
+    expect(countryStandardRate).toHaveBeenCalled();
     // 5,00 Bier + 1,00 Gebuehr zu 8,1 % (Pfand und Trinkgeld ohne MWST)
     expect(p.tax_lines).toEqual([
       { rate: 8.1, gross: 6, tax: 0.45, net: 5.55 },
@@ -594,11 +599,32 @@ describe('OrderPrintService receipt payload: country VAT rules', () => {
   });
 
   it('service fee with stored rate: no lookup', async () => {
-    const { service, standardRateFor } = setup('CH', 8.1);
+    const { service, countryStandardRate } = setup('CH');
     await service.receiptPayload(
       'org-1',
       data({ serviceFee: 1, serviceFeeTaxRate: 8.1, total: 9 }),
     );
-    expect(standardRateFor).not.toHaveBeenCalled();
+    expect(countryStandardRate).not.toHaveBeenCalled();
+  });
+
+  it('org without country (VAT-liable): legacy fee at 19 %, same as the stored taxTotal', async () => {
+    const { service } = setup(null);
+    const order = data({
+      serviceFee: 1,
+      serviceFeeTaxRate: null,
+      total: 9,
+    });
+    const p = await service.receiptPayload('org-1', order);
+    const lines = p.tax_lines as { rate: number; gross: number; tax: number }[];
+    // Bier 5,00 + Pfand 2,00 + Trinkgeld 1,00 (deutsch) zu 8,1 %, Gebuehr 19 %
+    expect(lines).toEqual([
+      { rate: 19, gross: 1, tax: 0.16, net: 0.84 },
+      { rate: 8.1, gross: 8, tax: 0.6, net: 7.4 },
+    ]);
+    // orderTaxTotal/orderComposition (gespeichert) rechnen mit demselben Satz.
+    expect(serviceFeeOf(order.order)?.rate).toBe(19);
+    expect(orderTaxTotal([], 0, false, serviceFeeOf(order.order))).toBe(
+      lines[0].tax,
+    );
   });
 });

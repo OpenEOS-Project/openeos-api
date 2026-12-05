@@ -7,15 +7,17 @@ import {
   type UserOrganization,
 } from '../../database/entities/user-organization.entity';
 import type { User } from '../../database/entities/user.entity';
-import type { TaxRatesService } from '../tax-rates/tax-rates.service';
+import { seededTaxRatesService } from '../tax-rates/testing/seeded-tax-rates';
 import { PfandTypesService } from './pfand-types.service';
 
 /*
  * Satz einer Pfandart nach den Regeln des Landes (Design §4a):
  * - Schweiz: Pfand ist kein Entgelt (Art. 18 Abs. 2 lit. h MWSTG) — die
  *   Pfandart hat keinen Satz; jeder angegebene Wert ist ein Fehler.
- * - Deutschland: nur die Saetze, die die Organisation heute waehlen darf;
- *   ohne Angabe der Normalsatz des Landes.
+ * - Sonst: die Saetze des Landes (heute), unabhaengig von vatExempt — der
+ *   Satz wird auch bei Kleinunternehmern festgehalten, `vatExempt`
+ *   entscheidet erst die Auswertung. Ohne bzw. mit unbekanntem Land die
+ *   bisherigen Saetze 19/7/0. Ohne Angabe der Normalsatz (sonst 19).
  */
 describe('PfandTypesService: VAT rate by country', () => {
   const user = { id: 'user-1' } as User;
@@ -49,35 +51,8 @@ describe('PfandTypesService: VAT rate by country', () => {
         Promise.resolve({ role: OrganizationRole.ADMIN, permissions: {} }),
       ),
     } as unknown as Repository<UserOrganization>;
-    const rates: Record<string, { rate: number; labelKey: string }[]> = {
-      DE: [
-        { rate: 19, labelKey: 'standard' },
-        { rate: 7, labelKey: 'reduced' },
-        { rate: 0, labelKey: 'zeroNotTaxable' },
-      ],
-      CH: [
-        { rate: 8.1, labelKey: 'standard' },
-        { rate: 2.6, labelKey: 'reduced' },
-        { rate: 0, labelKey: 'exempt' },
-      ],
-    };
-    const taxRates = {
-      allowedFor: jest.fn((o: Partial<Organization>) =>
-        Promise.resolve(
-          o.settings?.vatExempt === false
-            ? (rates[o.country ?? ''] ?? [{ rate: 0, labelKey: 'zero' }])
-            : [{ rate: 0, labelKey: 'zero' }],
-        ),
-      ),
-      standardRateFor: jest.fn((o: Partial<Organization>) =>
-        Promise.resolve(
-          o.settings?.vatExempt === false
-            ? (rates[o.country ?? '']?.find((r) => r.labelKey === 'standard')
-                ?.rate ?? 0)
-            : 0,
-        ),
-      ),
-    } as unknown as TaxRatesService;
+    // Echte Logik ueber den Saetzen der Migration (kein Antwort-Mock).
+    const taxRates = seededTaxRatesService();
     const service = new PfandTypesService(
       pfandTypeRepository,
       membershipRepository,
@@ -146,15 +121,62 @@ describe('PfandTypesService: VAT rate by country', () => {
     expect(saved[0]).toMatchObject({ amount: 2.5, vatRate: 19 });
   });
 
-  it('DE small business: only 0 is allowed, default 0', async () => {
+  it('DE small business: rate still recorded — default 19, stored 19 echoed on edit', async () => {
+    const exemptDe = { country: 'DE', settings: { vatExempt: true } } as never;
+    const { service, saved } = setup(exemptDe);
+    await service.create('org-1', { name: 'Becher', amount: 2 }, user);
+    await service.create(
+      'org-1',
+      { name: 'Glas', amount: 2, vatRate: 19 },
+      user,
+    );
+    // Die Web-Maske schickt beim Umbenennen den gespeicherten Satz mit.
+    await service.update(
+      'org-1',
+      'pt-1',
+      { name: 'Becher 0,4', vatRate: 19 },
+      user,
+    );
+    expect(saved.map((s) => s.vatRate)).toEqual([19, 19, 19]);
+    await expect(
+      service.create('org-1', { name: 'Krug', amount: 2, vatRate: 8.1 }, user),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('org without country (VAT-liable or not): legacy 19/7/0, default 19', async () => {
+    for (const settings of [{ vatExempt: false }, {}]) {
+      const { service, saved } = setup({ country: null, settings } as never);
+      await service.create('org-1', { name: 'Becher', amount: 2 }, user);
+      await service.create(
+        'org-1',
+        { name: 'Teller', amount: 3, vatRate: 7 },
+        user,
+      );
+      await service.create(
+        'org-1',
+        { name: 'Flasche', amount: 0.15, vatRate: 0 },
+        user,
+      );
+      expect(saved.map((s) => s.vatRate)).toEqual([19, 7, 0]);
+      await expect(
+        service.create(
+          'org-1',
+          { name: 'Glas', amount: 2, vatRate: 8.1 },
+          user,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+  });
+
+  it('CH VAT-exempt: still no rate', async () => {
     const { service, saved } = setup({
-      country: 'DE',
+      country: 'CH',
       settings: { vatExempt: true },
     } as never);
     await service.create('org-1', { name: 'Becher', amount: 2 }, user);
     expect(saved[0].vatRate).toBe(0);
     await expect(
-      service.create('org-1', { name: 'Glas', amount: 2, vatRate: 19 }, user),
+      service.create('org-1', { name: 'Glas', amount: 2, vatRate: 8.1 }, user),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

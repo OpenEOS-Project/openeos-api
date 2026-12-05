@@ -5,6 +5,7 @@ import { Category, Product } from '../../database/entities';
 import type { User } from '../../database/entities';
 import type { GatewayService } from '../gateway/gateway.service';
 import type { TaxRate } from '../../database/entities/tax-rate.entity';
+import { seededTaxRatesService } from '../tax-rates/testing/seeded-tax-rates';
 import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { ProductsService, type ProductUpsertBatch } from './products.service';
 
@@ -39,6 +40,8 @@ function setup(
     settings?: Record<string, unknown>;
     country?: string | null;
     membership?: Row | null;
+    /** Saetze aller Laender aus der Migration (statt nur DE). */
+    seeded?: boolean;
   } = {},
 ) {
   const committed = { categories: [] as Row[], products: [] as Row[] };
@@ -124,9 +127,11 @@ function setup(
     {} as never,
     {} as never,
     gateway as unknown as GatewayService,
-    new TaxRatesService({
-      find: () => Promise.resolve(DE_SEED),
-    } as unknown as Repository<TaxRate>),
+    options.seeded
+      ? seededTaxRatesService()
+      : new TaxRatesService({
+          find: () => Promise.resolve(DE_SEED),
+        } as unknown as Repository<TaxRate>),
   );
   return { service, committed, transaction, gateway };
 }
@@ -248,5 +253,32 @@ describe('ProductsService.upsertMany', () => {
     expect(await setup({ settings: {} }).service.allowedTaxRates(ORG)).toEqual([
       0,
     ]);
+  });
+
+  it('hides the special rate (3.8 %, accommodation) from Swiss products', async () => {
+    const swiss = setup({
+      seeded: true,
+      country: 'CH',
+      settings: { vatExempt: false },
+    });
+    expect(await swiss.service.allowedTaxRates(ORG)).toEqual([8.1, 2.6, 0]);
+    await expect(
+      swiss.service.upsertMany(
+        EVENT,
+        batch({
+          newCategories: [],
+          create: [
+            {
+              dto: { name: 'Zimmer', price: 80, taxRate: 3.8, categoryId: CAT },
+            },
+          ],
+          update: [],
+        }),
+        user,
+      ),
+    ).rejects.toMatchObject({
+      response: { reason: 'TAX_RATE_NOT_ALLOWED', params: { rate: 3.8 } },
+    });
+    expect(swiss.transaction).not.toHaveBeenCalled();
   });
 });

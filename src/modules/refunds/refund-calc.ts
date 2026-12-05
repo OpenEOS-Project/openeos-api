@@ -148,7 +148,7 @@ export function discountFactor(
  * (Kleinunternehmer) gilt wie fuer alles der § 19-Hinweis.
  *
  * Neue Bestellungen speichern den Normalsatz ihres Landes
- * (`TaxRatesService.standardRateFor`) in `serviceFeeTaxRate`. Dieser Wert
+ * (`TaxRatesService.countryStandardRate`) in `serviceFeeTaxRate`. Dieser Wert
  * gilt nur noch fuer Bestand ohne gespeicherten Satz (alles deutsche
  * Bestellungen) und wo kein Normalsatz zur Hand ist.
  */
@@ -367,7 +367,7 @@ export const TIP_FALLBACK_RATE = 19;
  * (analog Abschn. 10.1 Abs. 8 Satz 4 UStAE), Pfand zaehlt nicht mit.
  * Rundungsrest auf den groessten Anteil. Ohne Ware (z. B. reine
  * Trinkgeld-Erstattung) `fallback`, sonst `fallbackRate` — der Normalsatz
- * des Landes der Organisation (`TaxRatesService.standardRateFor`; ohne
+ * des Landes der Organisation (`TaxRatesService.countryStandardRate`; ohne
  * Angabe 19 %, Regel der Verfahrensdokumentation fuer Trinkgeld ohne Bon).
  * Laender, in denen Trinkgeld kein Entgelt ist (`CountryVatRules`), rufen
  * das gar nicht erst auf.

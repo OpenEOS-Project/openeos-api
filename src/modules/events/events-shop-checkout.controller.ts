@@ -686,7 +686,7 @@ export class EventsShopCheckoutController {
     const serviceFeeTaxRate =
       fee > 0
         ? this.taxRates && organization
-          ? await this.taxRates.standardRateFor(organization)
+          ? await this.taxRates.countryStandardRate(organization)
           : SERVICE_FEE_TAX_RATE
         : null;
     const feeNote =

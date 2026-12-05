@@ -20,7 +20,10 @@ import {
 } from '../../database/entities';
 import { formatMoney, orgCurrency } from '../../common/currency';
 import { Organization } from '../../database/entities/organization.entity';
-import { TaxRatesService } from '../tax-rates/tax-rates.service';
+import {
+  PRODUCT_HIDDEN_TAX_LABEL,
+  TaxRatesService,
+} from '../tax-rates/tax-rates.service';
 import { StockMovementType } from '../../database/entities/stock-movement.entity';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
@@ -766,14 +769,17 @@ export class ProductsService {
    * sonst ueber die API 19 % an ein Produkt schreiben und haette einen
    * Satz im Bestand, den er nie erheben darf. Die Agenten-Werkzeuge
    * fragen das fuer ihre Vorschau ebenfalls hier ab.
+   *
+   * Der Sondersatz (`special`, CH 3,8 % Beherbergung) gilt nicht fuer
+   * Speisen und Getraenke und ist fuer Produkte ausgeblendet (Design §4).
    */
   async allowedTaxRates(organizationId: string): Promise<number[]> {
     const organization = await this.organizationRepository.findOne({
       where: { id: organizationId },
     });
-    return (await this.taxRates.allowedFor(organization ?? {})).map(
-      (option) => option.rate,
-    );
+    return (await this.taxRates.allowedFor(organization ?? {}))
+      .filter((option) => option.labelKey !== PRODUCT_HIDDEN_TAX_LABEL)
+      .map((option) => option.rate);
   }
 
   private async assertTaxRateAllowed(

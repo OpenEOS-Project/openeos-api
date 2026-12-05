@@ -31,7 +31,10 @@ import {
   mergeExtractions,
   validateExtraction,
 } from './menu-extraction.schema';
-import { TaxRatesService } from '../../tax-rates/tax-rates.service';
+import {
+  PRODUCT_HIDDEN_TAX_LABEL,
+  TaxRatesService,
+} from '../../tax-rates/tax-rates.service';
 import { mapExtraction } from './menu-suggestion.mapper';
 
 /** Nach so langer Zeit gilt ein `processing` als abgebrochen. */
@@ -264,22 +267,19 @@ export class MenuImportWorkerService {
 
   /**
    * Saetze, die das Modell vorschlagen darf: die des Landes der
-   * Organisation (heute). Steuerbefreite Organisationen bekommen dieselben
-   * Saetze zur Auswahl — den Vorschlag setzt `mapExtraction` dann auf 0,
-   * wie bisher. Ohne bekanntes Land die deutschen Saetze (wie bisher).
+   * Organisation (heute), ohne den Sondersatz (Beherbergung, fuer Produkte
+   * ausgeblendet). Steuerbefreite Organisationen bekommen dieselben Saetze
+   * zur Auswahl — den Vorschlag setzt `mapExtraction` dann auf 0, wie
+   * bisher. Ohne bekanntes Land die deutschen Saetze (wie bisher).
    */
   private async menuRates(
     organization: Organization | null,
   ): Promise<readonly number[]> {
-    if (!this.taxRates || !organization?.country) return MENU_TAX_RATES;
-    const options = await this.taxRates.allowedFor({
-      country: organization.country,
-      settings: { ...organization.settings, vatExempt: false },
-    });
-    const rates = options.map((option) => option.rate);
-    return rates.length > 0 && rates.some((rate) => rate > 0)
-      ? rates
-      : MENU_TAX_RATES;
+    if (!this.taxRates || !organization) return MENU_TAX_RATES;
+    const rates = (await this.taxRates.countryRates(organization))
+      .filter((option) => option.labelKey !== PRODUCT_HIDDEN_TAX_LABEL)
+      .map((option) => option.rate);
+    return rates.some((rate) => rate > 0) ? rates : MENU_TAX_RATES;
   }
 
   /**

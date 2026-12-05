@@ -106,11 +106,36 @@ describe('TaxRatesService', () => {
     ).toEqual([{ rate: 0, labelKey: 'zero' }]);
   });
 
-  it('standardRateFor', async () => {
+  it('countryRates: rates of the country today, ignoring vatExempt', async () => {
     const { service: s } = service();
-    expect(await s.standardRateFor(taxable('DE'), NOW)).toBe(19);
-    expect(await s.standardRateFor(taxable('CH'), NOW)).toBe(8.1);
-    expect(await s.standardRateFor({ country: 'CH' }, NOW)).toBe(0);
-    expect(await s.standardRateFor(taxable('FR'), NOW)).toBe(0);
+    expect(
+      (await s.countryRates({ country: 'DE', settings: {} }, NOW)).map(
+        (o) => o.rate,
+      ),
+    ).toEqual([19, 7, 0]);
+    expect(
+      (await s.countryRates({ country: 'ch' }, NOW)).map((o) => o.labelKey),
+    ).toEqual(['standard', 'reduced', 'special', 'exempt']);
+    expect(await s.countryRates({ country: 'FR' }, NOW)).toEqual([]);
+    expect(await s.countryRates({}, NOW)).toEqual([]);
+  });
+
+  it('countryStandardRate: standard row of the country, ignoring vatExempt; legacy 19 without country', async () => {
+    const { service: s } = service();
+    expect(await s.countryStandardRate(taxable('DE'), NOW)).toBe(19);
+    // Kleinunternehmer: der Satz wird trotzdem festgehalten.
+    expect(await s.countryStandardRate({ country: 'DE' }, NOW)).toBe(19);
+    expect(await s.countryStandardRate(taxable('CH'), NOW)).toBe(8.1);
+    expect(
+      await s.countryStandardRate(
+        { country: 'CH', settings: { vatExempt: true } },
+        NOW,
+      ),
+    ).toBe(8.1);
+    // Ohne oder mit unbekanntem Land: wie vatRulesFor(null) deutsch.
+    expect(
+      await s.countryStandardRate({ settings: { vatExempt: false } }),
+    ).toBe(19);
+    expect(await s.countryStandardRate(taxable('FR'), NOW)).toBe(19);
   });
 });

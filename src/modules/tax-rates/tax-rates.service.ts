@@ -36,6 +36,18 @@ const LABEL_ORDER: TaxLabelKey[] = [
 
 const ZERO: TaxRateOption = { rate: 0, labelKey: 'zero' };
 
+/**
+ * Normalsatz ohne bzw. mit unbekanntem Land: wie `vatRulesFor(null)`
+ * deutsch — der Satz, der vor den Laenderregeln fest im Code stand.
+ */
+export const LEGACY_STANDARD_RATE = 19;
+
+/**
+ * Satz-Art, die fuer Produkte (und den Speisekarten-Import) nicht
+ * waehlbar ist: der Sondersatz (CH 3,8 %) gilt nur fuer Beherbergung.
+ */
+export const PRODUCT_HIDDEN_TAX_LABEL: TaxLabelKey = 'special';
+
 /** Kalendertag (`YYYY-MM-DD`) des Zeitpunkts in der Zeitzone. */
 export function localDate(at: Date, timeZone: string): string {
   const format = (zone: string) =>
@@ -73,12 +85,27 @@ export class TaxRatesService {
     at: Date = new Date(),
   ): Promise<TaxRateOption[]> {
     if (org.settings?.vatExempt !== false) return [ZERO];
+    const options = await this.countryRates(org, at);
+    return options.length > 0 ? options : [ZERO];
+  }
+
+  /**
+   * Saetze des Landes der Organisation, gueltig an ihrem heutigen
+   * Kalendertag — unabhaengig von `vatExempt`. Fuer Satz-Snapshots, die
+   * auch Kleinunternehmer festhalten (Pfandart, Servicegebuehr, Trinkgeld
+   * ohne Ware): ob MwSt ausgewiesen wird, entscheidet erst die Auswertung.
+   * Leer ohne bzw. mit unbekanntem Land.
+   */
+  async countryRates(
+    org: TaxRatesOrg,
+    at: Date = new Date(),
+  ): Promise<TaxRateOption[]> {
     const country = (org.country || '').toUpperCase();
-    if (!country) return [ZERO];
+    if (!country) return [];
 
     const today = localDate(at, org.settings?.timezone || DEFAULT_TIMEZONE);
     const rows = await this.repository.find({ where: { country } });
-    const options = rows
+    return rows
       .filter(
         (row) =>
           String(row.validFrom) <= today &&
@@ -89,12 +116,17 @@ export class TaxRatesService {
           LABEL_ORDER.indexOf(a.labelKey) - LABEL_ORDER.indexOf(b.labelKey),
       )
       .map((row) => ({ rate: Number(row.rate), labelKey: row.labelKey }));
-    return options.length > 0 ? options : [ZERO];
   }
 
-  /** Normalsatz; 0 fuer steuerbefreite Organisationen und unbekannte Laender. */
-  async standardRateFor(org: TaxRatesOrg, at?: Date): Promise<number> {
-    const options = await this.allowedFor(org, at);
-    return options.find((o) => o.labelKey === 'standard')?.rate ?? 0;
+  /**
+   * Normalsatz des Landes der Organisation (heute), unabhaengig von
+   * `vatExempt`; ohne bzw. mit unbekanntem Land `LEGACY_STANDARD_RATE` (19).
+   */
+  async countryStandardRate(org: TaxRatesOrg, at?: Date): Promise<number> {
+    const options = await this.countryRates(org, at);
+    return (
+      options.find((o) => o.labelKey === 'standard')?.rate ??
+      LEGACY_STANDARD_RATE
+    );
   }
 }

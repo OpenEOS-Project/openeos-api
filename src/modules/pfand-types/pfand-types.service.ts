@@ -20,6 +20,9 @@ import { vatRulesFor } from '../../common/vat/country-vat-rules';
 import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { CreatePfandTypeDto, UpdatePfandTypeDto } from './dto';
 
+/** Saetze ohne bzw. mit unbekanntem Land (wie vor den Laenderregeln). */
+const LEGACY_PFAND_VAT_RATES = [19, 7, 0] as const;
+
 @Injectable()
 export class PfandTypesService {
   private readonly logger = new Logger(PfandTypesService.name);
@@ -176,9 +179,12 @@ export class PfandTypesService {
    * - Schweiz: Pfand ist kein Entgelt (Art. 18 Abs. 2 lit. h MWSTG) — die
    *   Pfandart hat keinen Satz. Jeder angegebene Wert ist ein Fehler;
    *   gespeichert wird 0 (die Spalte ist Pflicht), auch beim Aendern.
-   * - Sonst: nur Saetze, die die Organisation heute waehlen darf
-   *   (`TaxRatesService.allowedFor`); ohne Angabe beim Anlegen der
-   *   Normalsatz des Landes, beim Aendern bleibt der Satz.
+   * - Sonst: die Saetze des Landes (heute), unabhaengig von `vatExempt` —
+   *   der Satz wird auch bei Kleinunternehmern festgehalten (siehe
+   *   `pfandVatRate`), ob MwSt ausgewiesen wird, entscheidet erst die
+   *   Auswertung. Ohne bzw. mit unbekanntem Land die bisherigen 19/7/0.
+   *   Ohne Angabe beim Anlegen der Normalsatz des Landes (sonst 19), beim
+   *   Aendern bleibt der Satz.
    * Liefert den zu speichernden Satz oder `undefined` (unveraendert).
    */
   private async resolveVatRate(
@@ -208,9 +214,13 @@ export class PfandTypesService {
     }
     const org = organization ?? {};
     if (!given) {
-      return creating ? this.taxRates.standardRateFor(org) : undefined;
+      return creating ? this.taxRates.countryStandardRate(org) : undefined;
     }
-    const allowed = (await this.taxRates.allowedFor(org)).map((o) => o.rate);
+    const countryRates = (await this.taxRates.countryRates(org)).map(
+      (o) => o.rate,
+    );
+    const allowed =
+      countryRates.length > 0 ? countryRates : [...LEGACY_PFAND_VAT_RATES];
     if (!allowed.includes(Number(requested))) {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
