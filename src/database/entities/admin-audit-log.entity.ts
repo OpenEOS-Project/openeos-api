@@ -58,6 +58,8 @@ export enum AdminAction {
   SET_OPERATING_MODE = 'set_operating_mode',
   /** Land einer Organisation geaendert (nur Support, mit Grund). */
   SET_ORGANIZATION_COUNTRY = 'set_organization_country',
+  /** Waehrung einer Organisation per Super-Admin gesetzt, auch abweichend vom Land (mit Grund). */
+  ORGANIZATION_CURRENCY_OVERRIDE = 'organization_currency_override',
   /** @deprecated Bargeld-Regel der Zwischenloesung (2026-11-01); nur noch Altdaten. */
   SET_CASH_POLICY = 'set_cash_policy',
   // Cloud-TSE (tse-swissbit-plan.md §8)

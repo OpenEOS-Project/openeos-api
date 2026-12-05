@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 
+import { CURRENCIES, allowedCurrencies } from '../../../common/currency';
 import {
   ErrorCodes,
   ErrorReasons,
@@ -40,9 +41,10 @@ const section: Check = (value) => {
 };
 
 const currency: Check = (value) =>
-  typeof value === 'string' && /^[A-Z]{3}$/.test(value)
+  typeof value === 'string' &&
+  Object.prototype.hasOwnProperty.call(CURRENCIES, value)
     ? null
-    : 'ISO 4217 code';
+    : `currency code (${Object.keys(CURRENCIES).join(', ')})`;
 
 const timezone: Check = (value) => {
   if (typeof value !== 'string' || value.length > 64) return 'time zone';
@@ -130,6 +132,12 @@ function sameValue(a: unknown, b: unknown): boolean {
 export function filterOrganizationSettingsUpdate(
   incoming: Record<string, unknown> | null | undefined,
   stored: Record<string, unknown> | null | undefined,
+  /**
+   * Land der Organisation: dann muss die Waehrung dazu passen. Ausser ein
+   * Super-Admin hat sie ausdruecklich gesetzt (`settings.currencyOverride`).
+   * Ohne Angabe entfaellt die Laenderpruefung.
+   */
+  organization?: { country: string | null; currencyOverride?: boolean },
 ): Record<string, unknown> | undefined {
   if (!incoming) return undefined;
   const current = stored ?? {};
@@ -163,6 +171,27 @@ export function filterOrganizationSettingsUpdate(
         ],
       });
     }
+  }
+  const requestedCurrency = incoming.currency;
+  if (
+    organization &&
+    !organization.currencyOverride &&
+    typeof requestedCurrency === 'string' &&
+    !sameValue(requestedCurrency, current.currency) &&
+    !allowedCurrencies(organization.country).includes(requestedCurrency)
+  ) {
+    throw new BadRequestException({
+      code: ErrorCodes.VALIDATION_ERROR,
+      reason: ErrorReasons.CURRENCY_NOT_ALLOWED,
+      message:
+        'Diese Währung ist für das Land der Organisation nicht zulässig.',
+      params: {
+        currency: requestedCurrency,
+        country: organization.country,
+        allowed: allowedCurrencies(organization.country),
+      },
+      details: [{ field: 'settings.currency', code: 'notAllowed' }],
+    });
   }
   // Nur Schluessel aus der festen Liste uebernehmen. Unveraenderte
   // aenderbare Abschnitte bleiben drin: die Normalisierung danach (z. B.

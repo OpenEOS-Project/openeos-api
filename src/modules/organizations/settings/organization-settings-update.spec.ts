@@ -135,4 +135,72 @@ describe('organization settings update', () => {
       }),
     ).toEqual({ printerIds: ['p1', 'p2'], templateIds: ['t1'] });
   });
+
+  describe('currency', () => {
+    function errorOf(fn: () => unknown): BadRequestException | undefined {
+      try {
+        fn();
+      } catch (error) {
+        return error as BadRequestException;
+      }
+      return undefined;
+    }
+
+    it('rejects codes outside the registry', () => {
+      const error = errorOf(() =>
+        filterOrganizationSettingsUpdate({ currency: 'USD' }, stored),
+      );
+      expect(error).toBeInstanceOf(BadRequestException);
+      const body = error!.getResponse() as {
+        reason: string;
+        params: { key: string };
+      };
+      expect(body.reason).toBe(ErrorReasons.ORGANIZATION_SETTINGS_INVALID);
+      expect(body.params.key).toBe('currency');
+    });
+
+    it('rejects CHF for a DE organization', () => {
+      const error = errorOf(() =>
+        filterOrganizationSettingsUpdate({ currency: 'CHF' }, stored, {
+          country: 'DE',
+        }),
+      );
+      expect((error!.getResponse() as { reason: string }).reason).toBe(
+        ErrorReasons.CURRENCY_NOT_ALLOWED,
+      );
+    });
+
+    it('accepts CHF for a CH organization', () => {
+      expect(
+        filterOrganizationSettingsUpdate({ currency: 'CHF' }, stored, {
+          country: 'CH',
+        }),
+      ).toEqual({ currency: 'CHF' });
+    });
+
+    it('skips the country check while a super-admin override is set', () => {
+      expect(
+        filterOrganizationSettingsUpdate({ currency: 'CHF' }, stored, {
+          country: 'DE',
+          currencyOverride: true,
+        }),
+      ).toEqual({ currency: 'CHF' });
+    });
+
+    it('ignores an unchanged currency', () => {
+      expect(
+        filterOrganizationSettingsUpdate({ currency: 'EUR' }, stored, {
+          country: 'CH',
+        }),
+      ).toEqual({ currency: 'EUR' });
+    });
+
+    it('does not let org admins write the override flag', () => {
+      expect(
+        reasonOf(() =>
+          filterOrganizationSettingsUpdate({ currencyOverride: true }, stored),
+        ),
+      ).toBe(ErrorReasons.ORGANIZATION_SETTING_NOT_UPDATABLE);
+    });
+  });
 });
