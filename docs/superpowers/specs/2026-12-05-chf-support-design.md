@@ -359,10 +359,13 @@ currency/country mapping):
   export, webhooks: use the org currency/step/allowed rates and expose
   `rounding_amount`.
 
-### 6d. "External" payment method (decided)
+### 6d. "External" payment method (OPTIONAL — not in initial scope)
 
-Replaces the earlier idea of booking TWINT as cash, which would have
-corrupted the cashbook's expected cash.
+Parked by the product owner: a direct TWINT integration may be built
+instead. Not part of the implementation plan for this design; kept here
+as the agreed fallback if TWINT integration doesn't happen. (It replaced
+the earlier idea of booking TWINT as cash, which would corrupt the
+cashbook's expected cash — booking TWINT as cash is not an option.)
 
 - New `PaymentMethod.EXTERNAL = 'external'` (provider `EXTERNAL`): a
   non-cash payment confirmed by hand at the till, with no integration —
@@ -419,10 +422,10 @@ rounding switch.
   prompt gets CH rules instead of German ones; `special` (3.8 %,
   accommodation) is hidden from products.
 - Interface and receipts in German and English only (no French/Italian).
-- No TWINT integration: clubs use static TWINT QR codes that can't
-  connect to the API; they book via the "External" method (§6d).
-- "External" is not offered to DE orgs until a Steuerberater approves it
-  (TSE/DSFinV-K mapping, cashless positive list).
+- TWINT is not covered by this design. Options for later: a direct TWINT
+  integration (product owner's preference to evaluate) or the optional
+  "External" method (§6d, non-DE only). Until then, CH orgs have no clean
+  way to book TWINT sales; booking them as cash corrupts the cashbook.
 
 ## Left to the builder
 
