@@ -359,6 +359,32 @@ currency/country mapping):
   export, webhooks: use the org currency/step/allowed rates and expose
   `rounding_amount`.
 
+### 6d. "External" payment method (decided)
+
+Replaces the earlier idea of booking TWINT as cash, which would have
+corrupted the cashbook's expected cash.
+
+- New `PaymentMethod.EXTERNAL = 'external'` (provider `EXTERNAL`): a
+  non-cash payment confirmed by hand at the till, with no integration —
+  for TWINT QR codes, bank QR codes and similar.
+- **Opt-in per org**, off by default: org setting `payments.external =
+  { enabled, label }`. `label` is free text (max ~20 chars, default
+  "Extern" / "External"); a Swiss club sets "TWINT". The label is used on
+  the till button, the done screen, receipts (payment line), the order
+  detail, reports and the CSV export. The method value stays `external`
+  in data and APIs.
+- **Only for non-DE orgs** for now: the setting is refused and the method
+  rejected by the API (`payments-batch`, split payments, device orders)
+  for country DE, so TSE, DSFinV-K and the cashless positive list
+  (`CASHLESS_PAYMENT_METHODS`) stay untouched. For non-DE orgs it counts
+  as non-cash in every operating mode.
+- **Behaves like manual card**: no change/amount received, rounded like
+  every CHF total, never in the cash drawer, the cashbook's expected cash
+  or the waiter's cash to hand over; reports and waiter settlements show
+  it as its own non-cash line. Refunds of an external payment are booked
+  back as external (confirmed by hand). Not offered in the online shop.
+- Test mode keeps its own simulated methods; no "External (test)".
+
 ### 7. Rollout order
 
 No org uses CHF productively today (confirmed: without this feature it is
@@ -375,8 +401,9 @@ rounding switch.
 2. Printer agent release.
 3. Web and shop: formatting, server-quoted totals, VAT from API, price
    steps, admin page.
-4. Enable: CH tax rates are visible once rows exist; CHF orgs get rounding
-   as soon as the API ships.
+4. Enable: CHF orgs get rounding as soon as the API ships. CH VAT rates
+   and rules ship disabled and are enabled once the product owner has
+   approved the Swiss VAT research (`2026-12-05-ch-vat-research.md`).
 
 ## Known limits (stated, not built)
 
@@ -392,11 +419,10 @@ rounding switch.
   prompt gets CH rules instead of German ones; `special` (3.8 %,
   accommodation) is hidden from products.
 - Interface and receipts in German and English only (no French/Italian).
-- **TWINT** (decided): no own payment method; clubs use static TWINT QR
-  codes that can't connect to the API, so cashiers book TWINT as cash
-  (Bar). Consequence: the expected cash at closing includes TWINT
-  amounts, so the cash count shows a difference equal to the TWINT sales.
-  A dedicated "TWINT (manual)" method can come later.
+- No TWINT integration: clubs use static TWINT QR codes that can't
+  connect to the API; they book via the "External" method (§6d).
+- "External" is not offered to DE orgs until a Steuerberater approves it
+  (TSE/DSFinV-K mapping, cashless positive list).
 
 ## Left to the builder
 
