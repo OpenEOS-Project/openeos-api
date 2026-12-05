@@ -485,3 +485,120 @@ describe('OrderPrintService receipt payload: tip per payment, service fee', () =
     ]);
   });
 });
+
+/*
+ * Laenderregeln auf dem Bon (Design §4a): Schweizer Organisationen weisen
+ * Pfand und Trinkgeld ohne MWST aus; die Servicegebuehr ohne gespeicherten
+ * Satz traegt den Normalsatz des Landes (TaxRatesService), nicht 19 %.
+ */
+describe('OrderPrintService receipt payload: country VAT rules', () => {
+  function setup(country: string, standardRate: number) {
+    const organization = {
+      id: 'org-1',
+      name: 'Verein',
+      country,
+      settings: {
+        vatExempt: false,
+        orderFlow: { receiptPrinting: { enabled: true } },
+      },
+    } as unknown as Organization;
+    const query = jest.fn((sql: string) =>
+      Promise.resolve(
+        sql.includes('tip_amount') ? [{ id: 'pay-1', tip_amount: '1.00' }] : [],
+      ),
+    );
+    const organizationRepository = {
+      findOne: jest.fn(() => Promise.resolve(organization)),
+      manager: { query },
+    } as unknown as Repository<Organization>;
+    const orderItemRepository = {
+      find: jest.fn(() =>
+        Promise.resolve([
+          item({
+            id: 'i-1',
+            totalPrice: 5,
+            taxRate: 8.1,
+            depositAmount: 2,
+            depositTaxRate: 8.1,
+          }),
+        ]),
+      ),
+    } as unknown as Repository<OrderItem>;
+    const standardRateFor = jest.fn(() => Promise.resolve(standardRate));
+    const service = new OrderPrintService(
+      organizationRepository,
+      orderItemRepository,
+      {} as Repository<Device>,
+      {
+        findOne: jest.fn(() => Promise.resolve(null)),
+      } as unknown as Repository<Event>,
+      {} as PrintJobsService,
+      {} as PrintRoutingService,
+      undefined,
+      { standardRateFor } as never,
+    );
+    return { service, standardRateFor };
+  }
+
+  const data = (extra: Partial<Order> = {}) => ({
+    orderId: 'order-1',
+    orderNumber: 'A-1',
+    paymentId: 'pay-1',
+    amount: 9,
+    paymentMethod: 'cash',
+    isFullyPaid: true,
+    order: {
+      id: 'order-1',
+      orderNumber: 'A-1',
+      eventId: null,
+      subtotal: 5,
+      discountAmount: 0,
+      pfandTotal: 2,
+      tipAmount: 1,
+      total: 8,
+      paidAmount: 8,
+      paymentStatus: 'paid',
+      ...extra,
+    } as unknown as Order,
+  });
+
+  it('CH: Pfand and tip print without MWST — one 8.1 line over the beer', async () => {
+    const { service } = setup('CH', 8.1);
+    const p = await service.receiptPayload('org-1', data());
+    expect(p.tip_amount).toBe(1);
+    expect(p.pfand_total).toBe(2);
+    expect(p.tax_lines).toEqual([
+      { rate: 8.1, gross: 5, tax: 0.37, net: 4.63 },
+    ]);
+    expect(p.tax_rate).toBe(8.1);
+  });
+
+  it('DE: same order keeps Pfand and club tip in the VAT', async () => {
+    const { service } = setup('DE', 19);
+    const p = await service.receiptPayload('org-1', data());
+    // 5,00 + 2,00 Pfand + 1,00 Trinkgeld an den Verein = 8,00 zu 8,1 %
+    expect(p.tax_lines).toEqual([{ rate: 8.1, gross: 8, tax: 0.6, net: 7.4 }]);
+  });
+
+  it('service fee without stored rate: standard rate of the org', async () => {
+    const { service, standardRateFor } = setup('CH', 8.1);
+    const p = await service.receiptPayload(
+      'org-1',
+      data({ serviceFee: 1, serviceFeeTaxRate: null, total: 9 }),
+    );
+    expect(standardRateFor).toHaveBeenCalled();
+    // 5,00 Bier + 1,00 Gebuehr zu 8,1 % (Pfand und Trinkgeld ohne MWST)
+    expect(p.tax_lines).toEqual([
+      { rate: 8.1, gross: 6, tax: 0.45, net: 5.55 },
+    ]);
+  });
+
+  it('service fee with stored rate: no lookup', async () => {
+    const { service, standardRateFor } = setup('CH', 8.1);
+    await service.receiptPayload(
+      'org-1',
+      data({ serviceFee: 1, serviceFeeTaxRate: 8.1, total: 9 }),
+    );
+    expect(standardRateFor).not.toHaveBeenCalled();
+  });
+});

@@ -3,6 +3,10 @@ import {
   formatMoney,
   type CurrencyDefinition,
 } from '../../common/currency';
+import {
+  DE_VAT_RULES,
+  type CountryVatRules,
+} from '../../common/vat/country-vat-rules';
 import { PaymentMethod } from '../../database/entities/payment.entity';
 import {
   depositRateOf,
@@ -56,7 +60,11 @@ const round2 = (value: number): number => Math.round(value * 100) / 100;
  *   Trinkgeld einer angestellten Bedienung (TrinkgeldAN) bleibt aussen vor
  *   (`tip.toClub = false`). Steuerberater 2026-11-10, Fragen 3–5.
  * - Die Servicegebuehr des Shops ist eine eigene Leistung mit eigenem Satz
- *   (`serviceFee`, Standard 19 %); ein Rabatt mindert sie nicht.
+ *   (`serviceFee`, ohne gespeicherten Satz der Normalsatz des Landes, siehe
+ *   `serviceFeeOf`); ein Rabatt mindert sie nicht.
+ * - Laenderregeln (`rules`, Standard Deutschland): in der Schweiz ist Pfand
+ *   kein Entgelt und Trinkgeld steht dem Personal zu — beides bleibt
+ *   aussen vor (Design §4a). Positionen mit 0 % bekommen nie eine Zeile.
  * - Steuerbefreite Organisationen (Kleinunternehmer, viele Vereine) duerfen
  *   keine MwSt ausweisen. Wie bei `TaxRatesService.allowedFor` gilt nur ein ausdrueckliches
  *   `vatExempt: false` als steuerpflichtig.
@@ -91,6 +99,8 @@ export function buildReceiptTax(
   tip: { amount: number | null | undefined; toClub: boolean } | null = null,
   /** Servicegebuehr (Shop) mit eigenem Satz. */
   serviceFee: ServiceFeeLine | null = null,
+  /** Regeln des Landes der Organisation (`vatRulesFor(org.country)`). */
+  rules: CountryVatRules = DE_VAT_RULES,
 ): ReceiptTax {
   if (vatExempt !== false) return {};
 
@@ -103,7 +113,9 @@ export function buildReceiptTax(
     const rate = Number(item.taxRate) || 0;
     subtotal += gross;
     grossByRate.set(rate, (grossByRate.get(rate) ?? 0) + gross);
-    const deposit = (Number(item.depositAmount) || 0) * (item.quantity ?? 0);
+    const deposit = rules.pfandTaxable
+      ? (Number(item.depositAmount) || 0) * (item.quantity ?? 0)
+      : 0;
     if (deposit) {
       const depositRate = depositRateOf(item);
       depositByRate.set(
@@ -119,7 +131,7 @@ export function buildReceiptTax(
   // Trinkgeld an den Verein anteilig auf die Warensaetze (nach Rabatt).
   const tipByRateEuro = new Map<number, number>();
   const tipCents = Math.round((Number(tip?.amount) || 0) * 100);
-  if (tip?.toClub && tipCents > 0) {
+  if (rules.tipsTaxable && tip?.toClub && tipCents > 0) {
     const goodsCents = new Map<number, number>();
     for (const [rate, gross] of grossByRate) {
       goodsCents.set(rate, Math.round(gross * factor * 100));
@@ -166,6 +178,20 @@ export function buildReceiptTax(
 }
 
 /**
+ * Satz einer Position fuer den Druck (z. B. Gegenbeleg). In der Schweiz
+ * zeigt eine ausgenommene Position (0 %) keinen Satz — ein gedruckter Satz
+ * gilt als Option fuer die Versteuerung (Art. 22 MWSTG). Sonst der Satz.
+ */
+export function printableItemRate(
+  rate: number | string | null | undefined,
+  rules: CountryVatRules = DE_VAT_RULES,
+): number | undefined {
+  const value = Number(rate) || 0;
+  if (value === 0 && !rules.exemptPrintsRate) return undefined;
+  return value;
+}
+
+/**
  * Rueckgeld einer Barzahlung. Nur bekannt, wenn die Kasse den erhaltenen
  * Betrag mitgeschickt hat (`payment.metadata.amountReceived`).
  */
@@ -205,18 +231,20 @@ export function cashReceivedMetadata(
  * `order.taxTotal` — dieselbe Rechnung wie auf dem Bon, damit Beleg und
  * gespeicherte Summe nicht auseinanderlaufen koennen: im Bruttopreis
  * enthaltene Steuer je Satz, Rabatt anteilig, Pfand mit dem Satz seiner
- * Pfandart (Bestand: 0 %), Servicegebuehr mit ihrem Satz, Trinkgeld
- * aussen vor, und 0 fuer jede Organisation, die nicht ausdruecklich
- * `vatExempt: false` hat.
+ * Pfandart (Bestand: 0 %; Schweiz: gar nicht), Servicegebuehr mit ihrem
+ * Satz, Trinkgeld aussen vor, und 0 fuer jede Organisation, die nicht
+ * ausdruecklich `vatExempt: false` hat.
  */
 export function orderTaxTotal(
   items: ReceiptTaxItem[],
   discountAmount: number | null | undefined,
   vatExempt: boolean | undefined,
   serviceFee: ServiceFeeLine | null = null,
+  /** Regeln des Landes der Organisation (`vatRulesFor(org.country)`). */
+  rules: CountryVatRules = DE_VAT_RULES,
 ): number {
   return (
-    buildReceiptTax(items, discountAmount, vatExempt, null, serviceFee)
+    buildReceiptTax(items, discountAmount, vatExempt, null, serviceFee, rules)
       .tax_amount ?? 0
   );
 }

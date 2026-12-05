@@ -10,8 +10,11 @@ import {
   pfandSum,
   refundTaxLines,
   scaleComposition,
+  serviceFeeOf,
   subtractComposition,
+  tipByRate,
 } from './refund-calc';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
 
 function item(
   over: Partial<OrderItem> & { totalPrice: number; quantity: number },
@@ -260,5 +263,60 @@ describe('refund-calc: Pfand mit Steuersatz (ab 2026-11)', () => {
       true,
     );
     expect([...composition.pfand.entries()]).toEqual([[19, 200]]);
+  });
+});
+
+/*
+ * Laenderregeln (Design §4a) und Normalsatz des Landes statt fester 19 %.
+ */
+describe('refund-calc with the country of the organization', () => {
+  it('tip without goods falls back to the standard rate of the org (DE 19, CH 8.1)', () => {
+    expect(Object.fromEntries(tipByRate(new Map(), 50, null, 19))).toEqual({
+      19: 50,
+    });
+    expect(Object.fromEntries(tipByRate(new Map(), -50, null, 8.1))).toEqual({
+      8.1: -50,
+    });
+    // Ohne Angabe wie bisher 19 %.
+    expect(Object.fromEntries(tipByRate(new Map(), 50))).toEqual({ 19: 50 });
+  });
+
+  it('CH: a tips-only refund carries no VAT, even with tip shares', () => {
+    const c = { goods: new Map(), pfand: new Map(), tip: 300 };
+    expect(
+      refundTaxLines(c, false, new Map([[8.1, 300]]), vatRulesFor('CH')),
+    ).toEqual([]);
+    // DE: Trinkgeld an den Verein mindert das Entgelt.
+    expect(
+      refundTaxLines(c, false, new Map([[19, 300]]), vatRulesFor('DE')),
+    ).toEqual([{ rate: 19, gross: -3, tax: -0.48, net: -2.52 }]);
+  });
+
+  it('CH: a Pfand refund carries no VAT; goods keep theirs', () => {
+    const c = {
+      goods: new Map([[8.1, 500]]),
+      pfand: new Map([[8.1, 200]]),
+      tip: 0,
+    };
+    expect(refundTaxLines(c, false, null, vatRulesFor('CH'))).toEqual([
+      { rate: 8.1, gross: -5, tax: -0.37, net: -4.63 },
+    ]);
+    expect(refundTaxLines(c, false)).toEqual([
+      { rate: 8.1, gross: -7, tax: -0.52, net: -6.48 },
+    ]);
+  });
+
+  it('service fee without stored rate: the given default (standard rate of the org)', () => {
+    expect(
+      serviceFeeOf({ serviceFee: 1, serviceFeeTaxRate: null }, 8.1),
+    ).toEqual({ amount: 1, rate: 8.1 });
+    expect(serviceFeeOf({ serviceFee: 1, serviceFeeTaxRate: 19 }, 8.1)).toEqual(
+      {
+        amount: 1,
+        rate: 19,
+      },
+    );
+    // Ohne Angabe wie bisher (Bestand).
+    expect(serviceFeeOf({ serviceFee: 1 })).toEqual({ amount: 1, rate: 19 });
   });
 });

@@ -32,6 +32,14 @@ import type {
  * - Kleinunternehmer: immer wie Mehrzweck (Einheitlichkeit).
  * - Annahme „an Geldes statt“ ist Kassenfunktion (AEAO zu § 146a Nr. 1.2):
  *   nur in „Alle Funktionen“, in Deutschland nur mit aktiver Cloud-TSE.
+ *
+ * Schweiz (Design §4a, MWST-Info 04 Ziff. 2.7.6): dieselbe Mechanik unter
+ * anderen Namen — Mehrzweck = **Wertgutschein** (Zahlungsmittel, MWST erst
+ * bei der Einloesung, auf dem Verkaufsbeleg keine MWST), Einzweck =
+ * **Leistungsgutschein** (Vorauszahlung fuer eine bestimmbare Leistung,
+ * MWST beim Verkauf, Art. 40 Abs. 1 lit. c MWSTG). Eine Getraenkemarke, die
+ * auch fuer alkoholische Getraenke gilt, ist ein Wertgutschein (ESTV,
+ * Beispiel 4). Standard auch dort: Wertgutschein.
  */
 
 export const cents = (value: number | string | null | undefined): number =>
@@ -65,6 +73,38 @@ export function assertTokensAllowed(
   if (mode === 'orders_only') throw orderOnlyModeError();
   if (mode === 'cashless') throw paymentMethodNotAllowedCashlessError('tokens');
   if (!isTokensAllowed(org)) throw tseRequiredForTokensError();
+}
+
+// ---------------------------------------------------------- Laender
+
+const isSwiss = (country: string | null | undefined): boolean =>
+  (country ?? '').toUpperCase() === 'CH';
+
+/** Art, wenn beim Anlegen keine angegeben ist: in DE und CH Mehrzweck. */
+export function defaultTokenKind(
+  _country: string | null | undefined,
+): TokenKind {
+  return 'multi_purpose';
+}
+
+/** Hilfetexte zu den Markenarten in den Begriffen des Landes. */
+export function tokenKindHelp(
+  country: string | null | undefined,
+): Record<TokenKind, string> {
+  if (isSwiss(country)) {
+    return {
+      multi_purpose:
+        'Wertgutschein (Standard): Die Marke hat einen Wert und gilt nicht für eine bestimmte Leistung. Beim Verkauf keine MWST, die MWST entsteht bei der Einlösung zum Satz der Ware (ESTV, MWST-Info 04 Ziff. 2.7.6). Eine Getränkemarke, die für alkoholische und alkoholfreie Getränke gilt, ist ein Wertgutschein (ESTV, Beispiel 4).',
+      single_purpose:
+        'Leistungsgutschein: nur für eine bestimmbare Leistung mit genau einem Steuersatz (z. B. Take-away-Mahlzeiten zu 2.6 %). Die MWST entsteht beim Verkauf der Marke (Vorauszahlung, Art. 40 Abs. 1 lit. c MWSTG). Gilt die Marke auch für Getränke mit Alkohol, ist sie ein Wertgutschein (ESTV, Beispiel 4).',
+    };
+  }
+  return {
+    multi_purpose:
+      'Mehrzweckgutschein (Standard, § 3 Abs. 15 UStG): Verkauf nicht steuerbar, die Umsatzsteuer entsteht bei der Einlösung zum Satz der Ware.',
+    single_purpose:
+      'Einzweckgutschein (§ 3 Abs. 14 UStG): nur für Artikel mit genau einem Steuersatz; die Umsatzsteuer entsteht beim Verkauf der Marke.',
+  };
 }
 
 // ---------------------------------------------------------------- Typen
@@ -144,24 +184,29 @@ export function singlePurposeProblem(input: {
   vatExempt: boolean | undefined | null;
   /** Saetze der Artikel, die die Beschraenkung trifft (leer = keine Beschraenkung). */
   restrictedRates: number[] | null;
+  /** Land der Organisation (Begriffe in den Meldungen). */
+  country?: string | null;
 }): {
   reason: string;
   message: string;
   params?: Record<string, unknown>;
 } | null {
+  const swiss = isSwiss(input.country);
   if (input.vatExempt !== false) {
     return {
       reason: ErrorReasons.TOKEN_SINGLE_PURPOSE_SMALL_BUSINESS,
-      message:
-        'Als Kleinunternehmer buchst du Wertmarken immer als Mehrzweckgutschein (keine Umsatzsteuer, einheitlich).',
+      message: swiss
+        ? 'Ohne MWST-Pflicht buchst du Wertmarken immer als Wertgutschein (keine MWST, einheitlich).'
+        : 'Als Kleinunternehmer buchst du Wertmarken immer als Mehrzweckgutschein (keine Umsatzsteuer, einheitlich).',
     };
   }
   const rate = Number(input.vatRate);
   if (input.vatRate === null || input.vatRate === undefined || !(rate > 0)) {
     return {
       reason: ErrorReasons.TOKEN_SINGLE_PURPOSE_RATE_REQUIRED,
-      message:
-        'Ein Einzweckgutschein braucht den einen Steuersatz, für den er gilt (z. B. 19 % für Getränke).',
+      message: swiss
+        ? 'Ein Leistungsgutschein braucht den einen Steuersatz, für den er gilt (z. B. 2.6 % für Take-away-Mahlzeiten).'
+        : 'Ein Einzweckgutschein braucht den einen Steuersatz, für den er gilt (z. B. 19 % für Getränke).',
     };
   }
   if (input.restrictedRates) {
@@ -176,9 +221,12 @@ export function singlePurposeProblem(input: {
       ...new Set(input.restrictedRates.map((r) => Math.round(r * 100) / 100)),
     ].sort((a, b) => b - a);
     if (distinct.length > 1 || distinct[0] !== Math.round(rate * 100) / 100) {
+      const found = distinct.map((r) => `${r} %`).join(', ');
       return {
         reason: ErrorReasons.TOKEN_SINGLE_PURPOSE_MIXED_RATES,
-        message: `Ein Einzweckgutschein geht nur, wenn alle zugeordneten Artikel denselben Steuersatz haben (${rate} %). Gefunden: ${distinct.map((r) => `${r} %`).join(', ')}. Nimm einen Mehrzweckgutschein oder passe die Auswahl an.`,
+        message: swiss
+          ? `Ein Leistungsgutschein geht nur, wenn alle zugeordneten Artikel denselben Steuersatz haben (${rate} %). Gefunden: ${found}. Nimm einen Wertgutschein oder passe die Auswahl an – eine Marke für Getränke mit und ohne Alkohol ist ein Wertgutschein (ESTV, MWST-Info 04 Ziff. 2.7.6, Beispiel 4).`
+          : `Ein Einzweckgutschein geht nur, wenn alle zugeordneten Artikel denselben Steuersatz haben (${rate} %). Gefunden: ${found}. Nimm einen Mehrzweckgutschein oder passe die Auswahl an.`,
         params: { rates: distinct, rate },
       };
     }

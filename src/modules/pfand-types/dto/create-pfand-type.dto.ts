@@ -4,14 +4,12 @@ import {
   IsNumber,
   IsBoolean,
   IsInt,
-  IsIn,
+  Max,
   Min,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-
-/** Zulaessige Steuersaetze fuer Pfand (Deutschland: 19, 7, 0). */
-export const PFAND_VAT_RATES = [19, 7, 0] as const;
 
 export class CreatePfandTypeDto {
   @ApiProperty({ example: 'Becher', description: 'Name des Pfand-Typs' })
@@ -26,14 +24,16 @@ export class CreatePfandTypeDto {
 
   @ApiPropertyOptional({
     example: 19,
-    enum: PFAND_VAT_RATES,
-    default: 19,
+    nullable: true,
     description:
-      'Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt (meist 19). Pfand gehört zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen (Kleinunternehmer) weisen trotzdem keine MwSt aus.',
+      'Umsatzsteuersatz des Pfands in Prozent: der Satz der Getränke/Waren, für die dieses Pfand gilt — einer der Sätze der Organisation (GET /organizations/:id/tax-rates, sonst 400 TAX_RATE_NOT_ALLOWED); ohne Angabe der Normalsatz des Landes. Pfand gehört in Deutschland zum Entgelt; die Rückgabe mindert Umsatz und Umsatzsteuer zum selben Satz. Steuerbefreite Organisationen (Kleinunternehmer) weisen trotzdem keine MwSt aus. Schweiz: Pfand ist kein Entgelt (Art. 18 Abs. 2 lit. h MWSTG) — Feld weglassen oder null; jeder Wert ergibt 400 TAX_RATE_NOT_ALLOWED.',
   })
   @IsOptional()
-  @IsIn([...PFAND_VAT_RATES])
-  vatRate?: number;
+  @ValidateIf((_, v) => v !== null)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  vatRate?: number | null;
 
   @ApiPropertyOptional({
     example: true,

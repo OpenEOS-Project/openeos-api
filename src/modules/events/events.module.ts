@@ -21,6 +21,7 @@ import { PrintJobsModule } from '../print-jobs/print-jobs.module';
 import { OrganizationsModule } from '../organizations/organizations.module';
 import { TseModule } from '../tse/tse.module';
 import { LegalModule } from '../legal/legal.module';
+import { TaxRatesModule } from '../tax-rates/tax-rates.module';
 import {
   Event,
   Organization,
@@ -66,6 +67,8 @@ import { ShopWithdrawalService } from './shop-withdrawal.service';
     TseModule,
     // Buchungsbestaetigung mit AGB/AVV-Fassungen und ELSTER-Angaben.
     LegalModule,
+    // Normalsatz des Landes fuer die Servicegebuehr des Shops.
+    TaxRatesModule,
   ],
   controllers: [
     EventsController,

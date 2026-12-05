@@ -72,6 +72,12 @@ import {
 } from '../print-jobs/order-print.service';
 import { orderTaxTotal } from '../print-jobs/receipt-tax.util';
 import { SumUpApiService } from '../sumup/sumup-api.service';
+import { TaxRatesService } from '../tax-rates/tax-rates.service';
+import {
+  DE_VAT_RULES,
+  vatRulesFor,
+  type CountryVatRules,
+} from '../../common/vat/country-vat-rules';
 import type { Operator } from '../waiters/waiter-operator';
 import { WaiterSessionsService } from '../waiters/waiter-sessions.service';
 import type {
@@ -100,6 +106,7 @@ import {
   rateMapFrom,
   rateRecord,
   refundTaxLines,
+  TIP_FALLBACK_RATE,
   tipByRate,
   round2,
   scaleComposition,
@@ -186,6 +193,7 @@ export function recalcOrderTotals(
   order: Order,
   items: OrderItem[],
   vatExempt: boolean | undefined,
+  rules: CountryVatRules = DE_VAT_RULES,
 ): void {
   let subtotal = 0;
   let pfandTotal = 0;
@@ -213,6 +221,7 @@ export function recalcOrderTotals(
     discount,
     vatExempt,
     serviceFeeOf(order),
+    rules,
   );
 }
 
@@ -257,6 +266,9 @@ export class RefundsService {
     private readonly tseSigning?: TseSigningService,
     @Optional()
     private readonly waiterSessions?: WaiterSessionsService,
+    // Normalsatz des Landes fuer Trinkgeld ohne Ware (ohne: 19 %, Tests).
+    @Optional()
+    private readonly taxRates?: TaxRatesService,
   ) {}
 
   // ---------------------------------------------------------------------
@@ -415,7 +427,7 @@ export class RefundsService {
   ): Promise<CancelOutcome> {
     const reason = refundReasonLabel(dto.reasonCode, dto.reasonText);
     const outcome = await this.dataSource.transaction(async (manager) => {
-      const { order, items, vatExempt } = await this.lockOrder(
+      const { order, items, vatExempt, organization } = await this.lockOrder(
         manager,
         actor.organizationId,
         orderId,
@@ -439,6 +451,7 @@ export class RefundsService {
         actor,
         reason,
         vatExempt,
+        vatRulesFor(organization?.country),
       );
 
       const held = cents(order.paidAmount) - cents(order.refundedAmount || 0);
@@ -485,7 +498,7 @@ export class RefundsService {
     const reason =
       refundReasonLabel(dto.reasonCode, dto.reason) ?? dto.reason ?? null;
     const outcome = await this.dataSource.transaction(async (manager) => {
-      const { order, items, vatExempt } = await this.lockOrder(
+      const { order, items, vatExempt, organization } = await this.lockOrder(
         manager,
         actor.organizationId,
         orderId,
@@ -530,6 +543,7 @@ export class RefundsService {
         actor,
         reason,
         vatExempt,
+        vatRulesFor(organization?.country),
       );
       this.finishOrderState(order, items, cancelled, reason, true);
       await manager.save(order);
@@ -639,6 +653,8 @@ export class RefundsService {
   ): Promise<RefundOutcome> {
     const { order, items, vatExempt, organization, isTestMode } =
       await this.lockOrder(manager, actor.organizationId, orderId);
+    // Laenderregeln (Schweiz: Pfand und Trinkgeld ohne MWST).
+    const vatRules = vatRulesFor(organization?.country);
 
     const payments = await manager.find(Payment, {
       where: { orderId: order.id },
@@ -725,6 +741,7 @@ export class RefundsService {
         actor,
         reason,
         vatExempt,
+        vatRulesFor(organization?.country),
       );
       const after = orderComposition(items, order);
       // Bei `full` geht alles zurueck, was noch gehalten wird (inkl.
@@ -962,14 +979,22 @@ export class RefundsService {
           });
       number += 1;
       // Trinkgeld an den Verein mindert das Entgelt zum Satz der Ware
-      // (spiegelbildlich zum Bon); TrinkgeldAN (Arbeitnehmer) nicht.
+      // (spiegelbildlich zum Bon); TrinkgeldAN (Arbeitnehmer) nicht. Ohne
+      // Ware der Normalsatz des Landes; in der Schweiz ist Trinkgeld nie
+      // Entgelt (Laenderregeln).
       const tipShares =
         part.tip > 0 &&
         vatExempt === false &&
+        vatRules.tipsTaxable &&
         (await this.tseSigning?.tipRecipientFor(
           payment.processedByWaiterId,
         )) !== 'employee'
-          ? tipByRate(part.goods, part.tip, composition.goods)
+          ? tipByRate(
+              part.goods,
+              part.tip,
+              composition.goods,
+              await this.tipFallbackRate(part, composition, organization),
+            )
           : null;
       // Einzweckgutschein: die Steuer entstand beim Verkauf der Marke — die
       // Rueckgabe der damit bezahlten Ware mindert sie nicht.
@@ -982,6 +1007,7 @@ export class RefundsService {
           : part,
         vatExempt,
         tipShares,
+        vatRules,
       );
       const refund = manager.create(Refund, {
         organizationId: actor.organizationId,
@@ -1231,6 +1257,27 @@ export class RefundsService {
     }
   }
 
+  /**
+   * Satz fuer Trinkgeld, wenn weder die Erstattung noch die Bestellung Ware
+   * hat (`tipByRate`): Normalsatz des Landes der Organisation. Nur dann
+   * wird nachgeschlagen.
+   */
+  private async tipFallbackRate(
+    part: Composition,
+    composition: Composition,
+    organization: Organization | null,
+  ): Promise<number> {
+    // Dieselben Bedingungen wie in tipByRate: dort reicht die Ware.
+    const goods = [...part.goods.values()].some((value) => value > 0);
+    const fallback = [...composition.goods.values()].some(
+      (value) => Math.abs(value) > 0,
+    );
+    if (goods || fallback || !this.taxRates || !organization) {
+      return TIP_FALLBACK_RATE;
+    }
+    return this.taxRates.standardRateFor(organization);
+  }
+
   private exceeds(held: number, currency: CurrencyDefinition) {
     return new BadRequestException({
       code: ErrorCodes.VALIDATION_ERROR,
@@ -1431,6 +1478,7 @@ export class RefundsService {
     actor: RefundActor,
     reason: string | null,
     vatExempt: boolean | undefined,
+    rules: CountryVatRules = DE_VAT_RULES,
   ): Promise<CancelResult> {
     const lines: CancelLine[] = [];
     const restocked = new Map<string, Product>();
@@ -1520,7 +1568,7 @@ export class RefundsService {
     }
 
     await manager.save(items);
-    recalcOrderTotals(order, items, vatExempt);
+    recalcOrderTotals(order, items, vatExempt, rules);
     const orderCancelled = items.every(
       (i) => i.status === OrderItemStatus.CANCELLED,
     );

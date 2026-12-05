@@ -94,6 +94,11 @@ import {
   orderTaxTotal,
 } from '../print-jobs/receipt-tax.util';
 import { serviceFeeOf } from '../refunds/refund-calc';
+import {
+  DE_VAT_RULES,
+  vatRulesFor,
+  type CountryVatRules,
+} from '../../common/vat/country-vat-rules';
 import { assertTestPaymentAllowed } from '../../common/utils/test-payment.util';
 import { PrintJobsService } from '../print-jobs/print-jobs.service';
 import { OrdersService } from '../orders/orders.service';
@@ -821,6 +826,9 @@ export class DeviceApiController {
               organization?.settings,
             );
 
+          // Laenderregeln (Schweiz: Pfand und Trinkgeld ohne MWST).
+          const vatRules = vatRulesFor(organization?.country);
+
           const stockChanges: Product[] = [];
           if (createDto.items && createDto.items.length > 0) {
             for (const itemDto of createDto.items) {
@@ -831,12 +839,14 @@ export class DeviceApiController {
                 chargePfand,
                 stockChanges,
                 attribution,
+                vatRules,
               );
             }
             await this.recalculateOrderTotals(
               manager,
               order.id,
               organization?.settings?.vatExempt,
+              vatRules,
             );
           }
 
@@ -2083,6 +2093,8 @@ export class DeviceApiController {
     chargePfand: boolean,
     stockChanges: Product[],
     attribution: Attribution,
+    /** Laenderregeln: in der Schweiz ist Pfand kein Entgelt (Satz 0). */
+    vatRules: CountryVatRules = DE_VAT_RULES,
   ): Promise<OrderItem> {
     const productRepository = manager.getRepository(Product);
     const orderItemRepository = manager.getRepository(OrderItem);
@@ -2138,7 +2150,7 @@ export class DeviceApiController {
     const pfandTypeId = depositAmount > 0 ? product.pfandTypeId : null;
     // Steuersatz des Pfands festhalten (Teil des Entgelts, Satz der Pfandart).
     const depositTaxRate =
-      depositAmount > 0 ? pfandVatRate(product.pfandType) : null;
+      depositAmount > 0 ? pfandVatRate(product.pfandType, vatRules) : null;
 
     // Determine the next sort order
     const existingItems = await orderItemRepository.count({
@@ -2196,6 +2208,7 @@ export class DeviceApiController {
     manager: EntityManager,
     orderId: string,
     vatExempt: boolean | undefined,
+    vatRules: CountryVatRules = DE_VAT_RULES,
   ): Promise<void> {
     const order = await manager.findOne(Order, {
       where: { id: orderId },
@@ -2240,6 +2253,7 @@ export class DeviceApiController {
       effectiveDiscount,
       vatExempt,
       serviceFeeOf(order),
+      vatRules,
     );
 
     await manager.save(order);

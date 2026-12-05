@@ -1,5 +1,6 @@
 import { pfandLegacyBalance } from './pfand-legacy-balance';
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   ForbiddenException,
@@ -7,16 +8,16 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import {
-  DEFAULT_PFAND_VAT_RATE,
-  PfandType,
-} from '../../database/entities/pfand-type.entity';
+import { PfandType } from '../../database/entities/pfand-type.entity';
+import { Organization } from '../../database/entities/organization.entity';
 import { User } from '../../database/entities/user.entity';
 import {
   UserOrganization,
   OrganizationRole,
 } from '../../database/entities/user-organization.entity';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
+import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { CreatePfandTypeDto, UpdatePfandTypeDto } from './dto';
 
 @Injectable()
@@ -28,6 +29,7 @@ export class PfandTypesService {
     private readonly pfandTypeRepository: Repository<PfandType>,
     @InjectRepository(UserOrganization)
     private readonly userOrganizationRepository: Repository<UserOrganization>,
+    private readonly taxRates: TaxRatesService,
   ) {}
 
   async create(
@@ -36,12 +38,14 @@ export class PfandTypesService {
     user: User,
   ): Promise<PfandType> {
     await this.checkPermission(organizationId, user.id);
+    const vatRate =
+      (await this.resolveVatRate(organizationId, createDto.vatRate, true)) ?? 0;
 
     const pfandType = this.pfandTypeRepository.create({
       organizationId,
       name: createDto.name,
       amount: createDto.amount,
-      vatRate: createDto.vatRate ?? DEFAULT_PFAND_VAT_RATE,
+      vatRate,
       isActive: createDto.isActive ?? true,
       sortOrder: createDto.sortOrder ?? 0,
     });
@@ -131,12 +135,17 @@ export class PfandTypesService {
     await this.checkPermission(organizationId, user.id);
 
     const pfandType = await this.findOne(organizationId, pfandTypeId, user);
+    const vatRate = await this.resolveVatRate(
+      organizationId,
+      updateDto.vatRate,
+      false,
+    );
 
     if (updateDto.name !== undefined) pfandType.name = updateDto.name;
     if (updateDto.amount !== undefined) pfandType.amount = updateDto.amount;
     // Gilt nur fuer neue Buchungen: Positionen und Auszahlungen halten
     // ihren Satz als Snapshot fest.
-    if (updateDto.vatRate !== undefined) pfandType.vatRate = updateDto.vatRate;
+    if (vatRate !== undefined) pfandType.vatRate = vatRate;
     if (updateDto.isActive !== undefined)
       pfandType.isActive = updateDto.isActive;
     if (updateDto.sortOrder !== undefined)
@@ -159,6 +168,58 @@ export class PfandTypesService {
     await this.pfandTypeRepository.remove(pfandType);
 
     this.logger.log(`Pfand type deleted: ${pfandType.name} (${pfandTypeId})`);
+  }
+
+  /**
+   * Satz einer Pfandart nach den Regeln des Landes der Organisation
+   * (Design §4a):
+   * - Schweiz: Pfand ist kein Entgelt (Art. 18 Abs. 2 lit. h MWSTG) — die
+   *   Pfandart hat keinen Satz. Jeder angegebene Wert ist ein Fehler;
+   *   gespeichert wird 0 (die Spalte ist Pflicht), auch beim Aendern.
+   * - Sonst: nur Saetze, die die Organisation heute waehlen darf
+   *   (`TaxRatesService.allowedFor`); ohne Angabe beim Anlegen der
+   *   Normalsatz des Landes, beim Aendern bleibt der Satz.
+   * Liefert den zu speichernden Satz oder `undefined` (unveraendert).
+   */
+  private async resolveVatRate(
+    organizationId: string,
+    requested: number | null | undefined,
+    creating: boolean,
+  ): Promise<number | undefined> {
+    const organization = await this.pfandTypeRepository.manager.findOne(
+      Organization,
+      {
+        where: { id: organizationId },
+        select: { id: true, country: true, settings: true },
+      },
+    );
+    const given = requested !== undefined && requested !== null;
+    if (!vatRulesFor(organization?.country).pfandTaxable) {
+      if (given) {
+        throw new BadRequestException({
+          code: ErrorCodes.VALIDATION_ERROR,
+          reason: ErrorReasons.TAX_RATE_NOT_ALLOWED,
+          message:
+            'In der Schweiz ist Pfand kein Entgelt (Art. 18 Abs. 2 lit. h MWSTG) und hat keinen Steuersatz. Lass den Satz leer.',
+          params: { rate: requested },
+        });
+      }
+      return 0;
+    }
+    const org = organization ?? {};
+    if (!given) {
+      return creating ? this.taxRates.standardRateFor(org) : undefined;
+    }
+    const allowed = (await this.taxRates.allowedFor(org)).map((o) => o.rate);
+    if (!allowed.includes(Number(requested))) {
+      throw new BadRequestException({
+        code: ErrorCodes.VALIDATION_ERROR,
+        reason: ErrorReasons.TAX_RATE_NOT_ALLOWED,
+        message: `Steuersatz ${requested} % ist für diese Organisation nicht zulässig`,
+        params: { rate: requested },
+      });
+    }
+    return Number(requested);
   }
 
   private async checkMembership(

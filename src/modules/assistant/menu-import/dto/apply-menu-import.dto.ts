@@ -87,9 +87,15 @@ export class ApplyMenuProductDto {
   @Max(100000)
   price: number;
 
-  @ApiProperty({ example: 19, enum: [0, 7, 19] })
-  @IsIn([0, 7, 19])
-  taxRate: 0 | 7 | 19;
+  @ApiProperty({
+    example: 19,
+    description:
+      'Steuersatz in Prozent: einer der Sätze der Organisation (GET /organizations/:id/tax-rates), sonst 400 TAX_RATE_NOT_ALLOWED',
+  })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  taxRate: number;
 
   @ApiPropertyOptional({ example: 'pos-icon:currywurst-pommes' })
   @IsOptional()

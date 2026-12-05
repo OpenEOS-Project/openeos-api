@@ -59,6 +59,7 @@ import {
 import { SumUpService } from '../sumup/sumup.service';
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { orderTaxTotal } from '../print-jobs/receipt-tax.util';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
 import { saveOrderWithNumbers } from '../orders/order-numbering';
 import { assertLegalInfoComplete } from '../organizations/legal/legal-settings.util';
 import { TseSigningService } from '../tse/tse-signing.service';
@@ -519,12 +520,14 @@ export class OnlineOrdersService {
     // Enthaltene Steuer wie an der Kasse und auf dem Bon.
     const organization = await this.organizationRepository.findOne({
       where: { id: session.organizationId },
-      select: ['id', 'settings'],
+      select: ['id', 'settings', 'country'],
     });
     order.taxTotal = orderTaxTotal(
       createdItems,
       0,
       organization?.settings?.vatExempt,
+      null,
+      vatRulesFor(organization?.country),
     );
     await this.orderRepository.save(order);
 

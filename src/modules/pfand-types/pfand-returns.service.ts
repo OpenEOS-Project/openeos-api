@@ -30,6 +30,7 @@ import { TseSigningService } from '../tse/tse-signing.service';
 import type { TseReceiptView } from '../tse/tse-view';
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { pfandVatRate } from '../../common/utils/pfand-policy';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
 import { CreatePfandReturnDto } from './dto';
 import {
   pfandReturnTaxLines,
@@ -121,8 +122,9 @@ export class PfandReturnsService {
         name: type.name,
         unitAmount,
         quantity: line.quantity,
-        // Rueckgabe mindert das Entgelt zum Satz der Pfandart (Snapshot).
-        vatRate: pfandVatRate(type),
+        // Rueckgabe mindert das Entgelt zum Satz der Pfandart (Snapshot);
+        // in der Schweiz ist Pfand kein Entgelt (0).
+        vatRate: pfandVatRate(type, vatRulesFor(organization?.country)),
       });
       totalAmount += unitAmount * line.quantity;
     }

@@ -3,6 +3,10 @@ import {
   OrderItemStatus,
 } from '../../database/entities/order-item.entity';
 import type { RefundTaxLine } from '../../database/entities/refund.entity';
+import {
+  DE_VAT_RULES,
+  type CountryVatRules,
+} from '../../common/vat/country-vat-rules';
 
 /**
  * Reine Rechenhilfen fuer Storno und Erstattung (ohne Datenbank, in
@@ -142,10 +146,15 @@ export function discountFactor(
  * des Vereins (Abwicklung der Online-Bestellung), keine Ware: eigene Zeile
  * mit dem Regelsatz statt anteilig in den Saetzen der Waren. Steuerbefreit
  * (Kleinunternehmer) gilt wie fuer alles der § 19-Hinweis.
+ *
+ * Neue Bestellungen speichern den Normalsatz ihres Landes
+ * (`TaxRatesService.standardRateFor`) in `serviceFeeTaxRate`. Dieser Wert
+ * gilt nur noch fuer Bestand ohne gespeicherten Satz (alles deutsche
+ * Bestellungen) und wo kein Normalsatz zur Hand ist.
  */
 export const SERVICE_FEE_TAX_RATE = 19;
 
-/** Servicegebuehr einer Bestellung (brutto, Euro) mit ihrem Satz. */
+/** Servicegebuehr einer Bestellung (brutto) mit ihrem Satz. */
 export interface ServiceFeeLine {
   amount: number;
   rate: number;
@@ -159,17 +168,33 @@ export function serviceFeeOf(
       }
     | null
     | undefined,
+  /** Satz ohne gespeicherten Wert: Normalsatz des Landes der Organisation. */
+  defaultRate: number = SERVICE_FEE_TAX_RATE,
 ): ServiceFeeLine | null {
   const amount = Number(order?.serviceFee) || 0;
   if (amount <= 0) return null;
   const rate = order?.serviceFeeTaxRate;
   return {
     amount,
-    rate:
-      rate === null || rate === undefined
-        ? SERVICE_FEE_TAX_RATE
-        : Number(rate) || 0,
+    rate: rate === null || rate === undefined ? defaultRate : Number(rate) || 0,
   };
+}
+
+/** Braucht `serviceFeeOf` fuer diese Bestellung einen Normalsatz? */
+export function needsServiceFeeDefault(
+  order:
+    | {
+        serviceFee?: number | string | null;
+        serviceFeeTaxRate?: number | string | null;
+      }
+    | null
+    | undefined,
+): boolean {
+  return (
+    (Number(order?.serviceFee) || 0) > 0 &&
+    (order?.serviceFeeTaxRate === null ||
+      order?.serviceFeeTaxRate === undefined)
+  );
 }
 
 /**
@@ -331,6 +356,9 @@ export function taxableByRate(c: Composition): Map<number, number> {
   return out;
 }
 
+/** Satz fuer Trinkgeld ohne Ware, wenn kein Normalsatz mitgegeben wird. */
+export const TIP_FALLBACK_RATE = 19;
+
 /**
  * Trinkgeld je Steuersatz (Cent) — Trinkgeld an den umsatzsteuerpflichtigen
  * Verein (`TrinkgeldAG`) ist Entgelt (Abschn. 10.1 Abs. 5 UStAE) und teilt
@@ -338,8 +366,11 @@ export function taxableByRate(c: Composition): Map<number, number> {
  * gemischten Bons im Verhaeltnis der **Nettoentgelte** der Waren je Satz
  * (analog Abschn. 10.1 Abs. 8 Satz 4 UStAE), Pfand zaehlt nicht mit.
  * Rundungsrest auf den groessten Anteil. Ohne Ware (z. B. reine
- * Trinkgeld-Erstattung) `fallback` (Standard: Satz 19 %, Regel der
- * Verfahrensdokumentation fuer Trinkgeld ohne Bon).
+ * Trinkgeld-Erstattung) `fallback`, sonst `fallbackRate` — der Normalsatz
+ * des Landes der Organisation (`TaxRatesService.standardRateFor`; ohne
+ * Angabe 19 %, Regel der Verfahrensdokumentation fuer Trinkgeld ohne Bon).
+ * Laender, in denen Trinkgeld kein Entgelt ist (`CountryVatRules`), rufen
+ * das gar nicht erst auf.
  *
  * Vorzeichen bleibt erhalten (Erstattung negativ).
  */
@@ -347,6 +378,7 @@ export function tipByRate(
   goods: Map<number, number>,
   tipCents: number,
   fallback: Map<number, number> | null = null,
+  fallbackRate: number = TIP_FALLBACK_RATE,
 ): Map<number, number> {
   const out = new Map<number, number>();
   const tip = Math.round(tipCents);
@@ -363,7 +395,7 @@ export function tipByRate(
   }
   const total = weights.reduce((sum, [, w]) => sum + w, 0);
   if (total <= 0) {
-    out.set(19, sign * abs);
+    out.set(fallbackRate, sign * abs);
     return out;
   }
   let assigned = 0;
@@ -379,16 +411,23 @@ export function tipByRate(
   return out;
 }
 
-/** MwSt-Zeilen (negativ) aus einer Zusammensetzung (Cent, positiv). */
+/**
+ * MwSt-Zeilen (negativ) aus einer Zusammensetzung (Cent, positiv). Mit den
+ * Regeln des Landes: in der Schweiz mindern weder Pfand noch Trinkgeld die
+ * Steuer (beides kein Entgelt).
+ */
 export function refundTaxLines(
   c: Composition,
   vatExempt: boolean | undefined,
   /** Trinkgeld an den Verein: Anteile je Satz (Cent, positiv). */
   tipShares: Map<number, number> | null = null,
+  rules: CountryVatRules = DE_VAT_RULES,
 ): RefundTaxLine[] {
   if (vatExempt !== false) return [];
-  const taxable = taxableByRate(c);
-  for (const [rate, value] of tipShares ?? []) addTo(taxable, rate, value);
+  const taxable = rules.pfandTaxable ? taxableByRate(c) : new Map(c.goods);
+  if (rules.tipsTaxable) {
+    for (const [rate, value] of tipShares ?? []) addTo(taxable, rate, value);
+  }
   return [...taxable.entries()]
     .filter(([rate, value]) => rate > 0 && value > 0)
     .sort(([a], [b]) => b - a)

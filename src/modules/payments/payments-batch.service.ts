@@ -61,6 +61,7 @@ import {
   tokenOverpaymentError,
   type TokenOrderInput,
 } from '../tokens/token-rules';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
 import { BatchPaymentDto } from './dto/batch-payment.dto';
 import { NO_ATTRIBUTION, type Attribution } from '../waiters/waiter-operator';
 
@@ -420,6 +421,7 @@ export class PaymentsBatchService {
           order.discountAmount,
           organization?.settings?.vatExempt,
           serviceFeeOf(order),
+          vatRulesFor(organization?.country),
         );
         adjusted.set(order.id, {
           discountAmount: order.discountAmount,

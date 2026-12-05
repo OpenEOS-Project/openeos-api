@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { privateStorageFromConfig } from '../../../common/storage/private-storage';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -23,13 +23,15 @@ import { IconSuggestionService } from '../icon-suggestion.service';
 import { describeMenuImportFailure } from './menu-import-errors';
 import { deleteFiles, readFiles } from './menu-import-files';
 import {
-  MENU_EXTRACTION_SCHEMA,
   MENU_EXTRACTION_SCHEMA_NAME,
-  MENU_EXTRACTION_SYSTEM_PROMPT,
+  MENU_TAX_RATES,
   RawMenuExtraction,
+  menuExtractionSchema,
+  menuExtractionSystemPrompt,
   mergeExtractions,
   validateExtraction,
 } from './menu-extraction.schema';
+import { TaxRatesService } from '../../tax-rates/tax-rates.service';
 import { mapExtraction } from './menu-suggestion.mapper';
 
 /** Nach so langer Zeit gilt ein `processing` als abgebrochen. */
@@ -74,6 +76,9 @@ export class MenuImportWorkerService {
     private readonly cronLock: CronLockService,
     configService: ConfigService,
     private readonly inputFiles: AiInputFilesService,
+    // Saetze des Landes fuer das Schema (ohne: deutsche Saetze, Tests).
+    @Optional()
+    private readonly taxRates?: TaxRatesService,
   ) {
     this.storageDir = privateStorageFromConfig(configService).root;
     this.maxPages = readAiConfig(configService).menuPagesPerImport;
@@ -165,6 +170,14 @@ export class MenuImportWorkerService {
     });
     const batches = files.length > 0 ? this.inputFiles.batches(files) : [[]];
 
+    // Saetze und Vorschlagsregel nach dem Land der Organisation.
+    const organization = await this.organizationRepository.findOne({
+      where: { id: menuImport.organizationId },
+    });
+    const rates = await this.menuRates(organization);
+    const system = menuExtractionSystemPrompt(organization?.country);
+    const schema = menuExtractionSchema(rates);
+
     const parts: RawMenuExtraction[] = [];
     let lastValue: unknown = null;
     const usage = { inputTokens: 0, outputTokens: 0, durationMs: 0 };
@@ -173,7 +186,7 @@ export class MenuImportWorkerService {
     for (const [index, batch] of batches.entries()) {
       const result = await this.provider.extractStructured<unknown>({
         purpose: 'extract',
-        system: MENU_EXTRACTION_SYSTEM_PROMPT,
+        system,
         text: this.promptFor(menuImport, {
           batch,
           batchCount: batches.length,
@@ -183,7 +196,7 @@ export class MenuImportWorkerService {
         }),
         files: batch,
         schemaName: MENU_EXTRACTION_SCHEMA_NAME,
-        schema: MENU_EXTRACTION_SCHEMA,
+        schema,
       });
       usage.inputTokens += result.inputTokens;
       usage.outputTokens += result.outputTokens;
@@ -194,7 +207,7 @@ export class MenuImportWorkerService {
       // Teilergebnis gleich pruefen: die naechsten Seiten bekommen dessen
       // Kategorien und Hinweise als Kontext mit.
       if (index < batches.length - 1) {
-        parts.push(validateExtraction(result.value));
+        parts.push(validateExtraction(result.value, rates));
       }
     }
 
@@ -224,22 +237,18 @@ export class MenuImportWorkerService {
 
     const extraction = mergeExtractions([
       ...parts,
-      validateExtraction(lastValue),
+      validateExtraction(lastValue, rates),
     ]);
-    const [existingCategories, existingProducts, organization] =
-      await Promise.all([
-        this.categoryRepository.find({
-          where: { eventId: menuImport.eventId },
-          select: ['id', 'name'],
-        }),
-        this.productRepository.find({
-          where: { eventId: menuImport.eventId },
-          select: ['id', 'name'],
-        }),
-        this.organizationRepository.findOne({
-          where: { id: menuImport.organizationId },
-        }),
-      ]);
+    const [existingCategories, existingProducts] = await Promise.all([
+      this.categoryRepository.find({
+        where: { eventId: menuImport.eventId },
+        select: ['id', 'name'],
+      }),
+      this.productRepository.find({
+        where: { eventId: menuImport.eventId },
+        select: ['id', 'name'],
+      }),
+    ]);
 
     const suggestion = mapExtraction({
       extraction,
@@ -251,6 +260,26 @@ export class MenuImportWorkerService {
     // der Vorschlag bleibt leer und traegt den Hinweis aus validateExtraction.
     if (suggestion.products.length === 0) return suggestion;
     return this.attachIcons(menuImport, suggestion);
+  }
+
+  /**
+   * Saetze, die das Modell vorschlagen darf: die des Landes der
+   * Organisation (heute). Steuerbefreite Organisationen bekommen dieselben
+   * Saetze zur Auswahl — den Vorschlag setzt `mapExtraction` dann auf 0,
+   * wie bisher. Ohne bekanntes Land die deutschen Saetze (wie bisher).
+   */
+  private async menuRates(
+    organization: Organization | null,
+  ): Promise<readonly number[]> {
+    if (!this.taxRates || !organization?.country) return MENU_TAX_RATES;
+    const options = await this.taxRates.allowedFor({
+      country: organization.country,
+      settings: { ...organization.settings, vatExempt: false },
+    });
+    const rates = options.map((option) => option.rate);
+    return rates.length > 0 && rates.some((rate) => rate > 0)
+      ? rates
+      : MENU_TAX_RATES;
   }
 
   /**

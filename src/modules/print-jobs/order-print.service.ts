@@ -14,12 +14,15 @@ import {
   OrderItemStatus,
 } from '../../database/entities/order-item.entity';
 import { Order, PaymentStatus } from '../../database/entities/order.entity';
-import { serviceFeeOf } from '../refunds/refund-calc';
+import { needsServiceFeeDefault, serviceFeeOf } from '../refunds/refund-calc';
+import { TaxRatesService } from '../tax-rates/tax-rates.service';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
 import { Event, EventStatus } from '../../database/entities/event.entity';
 import { PrintJobsService } from './print-jobs.service';
 import { PrintRoutingService } from './print-routing.service';
 import {
   buildReceiptTax,
+  printableItemRate,
   cashChange,
   vatExemptNotice,
   receiptTokenBlock,
@@ -113,6 +116,9 @@ export class OrderPrintService {
     private readonly printRoutingService: PrintRoutingService,
     @Optional()
     private readonly eventPhaseService?: EventPhaseService,
+    // Normalsatz des Landes fuer die Servicegebuehr ohne gespeicherten Satz.
+    @Optional()
+    private readonly taxRates?: TaxRatesService,
   ) {}
 
   /**
@@ -646,11 +652,21 @@ export class OrderPrintService {
   private async orgVatExempt(
     organizationId: string,
   ): Promise<boolean | undefined> {
+    return (await this.orgVatSettings(organizationId)).vatExempt;
+  }
+
+  /** `settings.vatExempt` und Land (Laenderregeln) der Organisation. */
+  private async orgVatSettings(
+    organizationId: string,
+  ): Promise<{ vatExempt: boolean | undefined; country: string | null }> {
     const org = await this.organizationRepository.findOne({
       where: { id: organizationId },
-      select: ['id', 'settings'],
+      select: ['id', 'settings', 'country'],
     });
-    return org?.settings?.vatExempt;
+    return {
+      vatExempt: org?.settings?.vatExempt,
+      country: org?.country ?? null,
+    };
   }
 
   /** Gab es fuer diese Zahlung schon einen Kassenbon (Druckauftrag)? */
@@ -686,7 +702,7 @@ export class OrderPrintService {
     // Receipt template needs organization + monetary detail. Load org once.
     const org = await this.organizationRepository.findOne({
       where: { id: organizationId },
-      select: ['id', 'name', 'settings'],
+      select: ['id', 'name', 'settings', 'country'],
     });
     const orgPayload = org ? organizationPrintBlock(org) : undefined;
     // The receipt's items_list iterates a top-level `items` array
@@ -700,7 +716,13 @@ export class OrderPrintService {
     // Trinkgeld nur auf dem Beleg der Zahlung, die es gebracht hat (bei
     // Teilzahlungen nicht auf jedem Teilbeleg).
     const tip = await this.tipOfPayment(data.paymentId, data.order);
-    const serviceFee = serviceFeeOf(data.order);
+    // Ohne gespeicherten Satz (Bestand) der Normalsatz des Landes.
+    const serviceFee = serviceFeeOf(
+      data.order,
+      needsServiceFeeDefault(data.order) && this.taxRates && org
+        ? await this.taxRates.standardRateFor(org)
+        : undefined,
+    );
     // Wertmarken dieser Zahlung: „bezahlt mit Wertmarken: n x 2,00 EUR“;
     // Einzweck-Marken ohne erneute MwSt (die stand auf dem Verkaufsbeleg).
     const tokens = await this.tokensOfPayment(data.paymentId);
@@ -714,6 +736,7 @@ export class OrderPrintService {
           toClub: !(await this.tipToEmployee(data.paymentId)),
         },
         serviceFee,
+        vatRulesFor(org?.country),
       ),
       tokens,
     );
@@ -850,6 +873,8 @@ export class OrderPrintService {
       if (!printerId) return false;
       const isTest = refund.isTest || (await this.isTestOrder(order));
       const taxLines = refund.taxLines ?? [];
+      const vat = await this.orgVatSettings(organizationId);
+      const vatRules = vatRulesFor(vat.country);
       // `device_name` bleibt hier das Geraet der Erstattung (unten).
       const staff = await this.orderStaff(order);
       await this.printJobsService.createFromWorkflow(
@@ -871,13 +896,14 @@ export class OrderPrintService {
             name: item.productName,
             total: Number(item.amount),
             unit_price: Number(item.unitPrice),
-            tax_rate: Number(item.taxRate),
+            // Schweiz: ausgenommene Positionen (0 %) ohne Satz.
+            tax_rate: printableItemRate(item.taxRate, vatRules),
             cancelled: item.cancelled,
           })),
           pfand_amount: Number(refund.pfandAmount) || 0,
           tip_amount: Number(refund.tipAmount) || 0,
           tax_lines: taxLines,
-          ...vatExemptNotice(await this.orgVatExempt(organizationId)),
+          ...vatExemptNotice(vat.vatExempt),
           tax_amount: Number(refund.taxTotal) || 0,
           total: Number(refund.amount),
           payment_method: refund.paymentMethod,

@@ -2,9 +2,12 @@ import { amountBlocks } from '../receipts/receipt-blocks';
 import { receiptDocumentFromPayload } from '../receipts/receipt-document';
 import { OrderItemStatus } from '../../database/entities/order-item.entity';
 import { tipByRate } from '../refunds/refund-calc';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
 import {
   VAT_EXEMPT_NOTICE,
   buildReceiptTax,
+  orderTaxTotal,
+  printableItemRate,
   vatExemptNotice,
 } from './receipt-tax.util';
 
@@ -107,5 +110,126 @@ describe('digital receipt (same payload as the printed one)', () => {
       value: expect.stringContaining('1,00') as unknown,
     });
     expect(blocks).toContainEqual({ type: 'center', text: VAT_EXEMPT_NOTICE });
+  });
+});
+
+/*
+ * Laenderregeln (Design §4a): Schweizer Organisationen rechnen Pfand und
+ * Trinkgeld nicht in die MWST, steuerbefreite Positionen tragen keinen
+ * Satz. Ohne `rules` gilt Deutschland (alle bestehenden Aufrufer).
+ */
+describe('buildReceiptTax with country VAT rules', () => {
+  const CH = vatRulesFor('CH');
+  const DE = vatRulesFor('DE');
+  // Bier 5,00 zu 8,1 % plus Pfand 2,00 (Pfandart mit Satz 8,1).
+  const beerWithPfand = [
+    {
+      totalPrice: 5,
+      taxRate: 8.1,
+      quantity: 1,
+      depositAmount: 2,
+      depositTaxRate: 8.1,
+      status: OrderItemStatus.PENDING,
+    },
+  ];
+
+  it('CH: Pfand is not consideration — one 8.1 line over the beer only', () => {
+    const tax = buildReceiptTax(
+      beerWithPfand as never,
+      0,
+      false,
+      null,
+      null,
+      CH,
+    );
+    expect(tax).toEqual({
+      // 5,00 * 8,1 / 108,1 = 0,37
+      tax_amount: 0.37,
+      tax_rate: 8.1,
+      tax_lines: [{ rate: 8.1, gross: 5, tax: 0.37, net: 4.63 }],
+    });
+    expect(orderTaxTotal(beerWithPfand as never, 0, false, null, CH)).toBe(
+      0.37,
+    );
+  });
+
+  it('DE (explicit or default): Pfand at its type rate as today', () => {
+    const de = buildReceiptTax(
+      beerWithPfand as never,
+      0,
+      false,
+      null,
+      null,
+      DE,
+    );
+    expect(de.tax_lines).toEqual([
+      // 7,00 * 8,1 / 108,1 = 0,52
+      { rate: 8.1, gross: 7, tax: 0.52, net: 6.48 },
+    ]);
+    expect(buildReceiptTax(beerWithPfand as never, 0, false)).toEqual(de);
+    expect(orderTaxTotal(beerWithPfand as never, 0, false)).toBe(0.52);
+  });
+
+  it('CH: a tip (even to the club) stays outside VAT; DE unchanged', () => {
+    const items = [
+      { totalPrice: 9, taxRate: 19, status: OrderItemStatus.PENDING },
+      { totalPrice: 2.9, taxRate: 7, status: OrderItemStatus.PENDING },
+    ];
+    const tip = { amount: 1, toClub: true };
+    const ch = buildReceiptTax(items as never, 0, false, tip, null, CH);
+    expect(ch.tax_lines?.map((l) => l.gross)).toEqual([9, 2.9]);
+    const de = buildReceiptTax(items as never, 0, false, tip, null, DE);
+    expect(de.tax_lines?.map((l) => l.gross)).toEqual([9.74, 3.16]);
+  });
+
+  it('CH: an exempt item (rate 0) gets no tax line and no tax_rate 0', () => {
+    const items = [
+      { totalPrice: 5, taxRate: 8.1, status: OrderItemStatus.PENDING },
+      { totalPrice: 10, taxRate: 0, status: OrderItemStatus.PENDING },
+    ];
+    const tax = buildReceiptTax(items as never, 0, false, null, null, CH);
+    expect(tax.tax_lines?.map((l) => l.rate)).toEqual([8.1]);
+    expect(tax.tax_rate).toBe(8.1);
+
+    const onlyExempt = buildReceiptTax(
+      [items[1]] as never,
+      0,
+      false,
+      null,
+      null,
+      CH,
+    );
+    expect(onlyExempt).toEqual({});
+    expect('tax_rate' in onlyExempt).toBe(false);
+  });
+
+  it('a service fee keeps its own line under CH rules', () => {
+    const tax = buildReceiptTax(
+      beerWithPfand as never,
+      0,
+      false,
+      null,
+      { amount: 1, rate: 8.1 },
+      CH,
+    );
+    expect(tax.tax_lines).toEqual([
+      // 5,00 + 1,00 = 6,00 * 8,1 / 108,1 = 0,45
+      { rate: 8.1, gross: 6, tax: 0.45, net: 5.55 },
+    ]);
+  });
+});
+
+describe('printableItemRate', () => {
+  it('CH: an exempt line (rate 0) prints no rate; taxed lines print theirs', () => {
+    const CH = vatRulesFor('CH');
+    expect(printableItemRate(0, CH)).toBeUndefined();
+    expect(printableItemRate('0.00', CH)).toBeUndefined();
+    expect(printableItemRate(8.1, CH)).toBe(8.1);
+    expect(printableItemRate('2.60', CH)).toBe(2.6);
+  });
+
+  it('DE prints every rate including 0 as today', () => {
+    expect(printableItemRate(0, vatRulesFor('DE'))).toBe(0);
+    expect(printableItemRate(19)).toBe(19);
   });
 });

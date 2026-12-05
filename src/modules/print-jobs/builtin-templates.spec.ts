@@ -203,3 +203,16 @@ describe('builtin print templates and the Cloud-TSE block', () => {
     }
   });
 });
+
+describe('builtin templates print only the VAT rate the API sends', () => {
+  // Kein fester Rueckfall auf 19 %: in der Schweiz gibt es den Satz nicht,
+  // und steuerbefreite Positionen duerfen gar keinen Satz zeigen.
+  it('has no hardcoded tax_rate fallback', () => {
+    for (const source of Object.values(BUILTIN_PRINT_TEMPLATES)) {
+      expect(source).not.toMatch(/tax_rate\s*\|\s*default\(/);
+    }
+    const receipt = BUILTIN_PRINT_TEMPLATES[RECEIPT_TEMPLATE];
+    expect(receipt).toContain('tax_lines');
+    expect(receipt).toMatch(/tax_rate is defined/);
+  });
+});

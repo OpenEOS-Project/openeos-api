@@ -69,6 +69,8 @@ import { escapeHtml } from '../email/email-template';
 import { assertTestEventOrderLimitNotReached } from '../../common/utils/test-event-order-limit.util';
 import { assertLegalInfoComplete } from '../organizations/legal/legal-settings.util';
 import { TseSigningService } from '../tse/tse-signing.service';
+import { TaxRatesService } from '../tax-rates/tax-rates.service';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
 import type { TseReceiptView } from '../tse/tse-view';
 import { withdrawalUrl } from './shop-withdrawal.service';
 
@@ -130,6 +132,9 @@ export class EventsShopCheckoutController {
     // Cloud-TSE: Kassenbeleg der Online-Zahlung (ohne aktive TSE nichts).
     @Optional()
     private readonly tseSigning?: TseSigningService,
+    // Normalsatz des Landes fuer die Servicegebuehr (ohne: 19 %, Tests).
+    @Optional()
+    private readonly taxRates?: TaxRatesService,
   ) {}
 
   private get eventPhase(): EventPhaseService {
@@ -672,6 +677,18 @@ export class EventsShopCheckoutController {
     const total = Number(checkout.totalAmount);
     const fee = Number(checkout.serviceFee || 0);
     const subtotal = Number((total - fee).toFixed(2));
+    // Steuer, Laenderregeln und Satz der Servicegebuehr haengen an der
+    // Organisation (Normalsatz ihres Landes, heute).
+    const organization = await this.organizationRepository.findOne({
+      where: { id: checkout.organizationId },
+      select: ['id', 'settings', 'country'],
+    });
+    const serviceFeeTaxRate =
+      fee > 0
+        ? this.taxRates && organization
+          ? await this.taxRates.standardRateFor(organization)
+          : SERVICE_FEE_TAX_RATE
+        : null;
     const feeNote =
       fee > 0 ? ` · Servicegebühr: ${fee.toFixed(2)} ${checkout.currency}` : '';
 
@@ -719,7 +736,7 @@ export class EventsShopCheckoutController {
         // Eigene Leistung des Vereins mit eigenem Satz (Bon, Kassenbeleg,
         // DSFinV-K), nicht anteilig in den Waren.
         serviceFee: fee,
-        serviceFeeTaxRate: fee > 0 ? SERVICE_FEE_TAX_RATE : null,
+        serviceFeeTaxRate,
         discountAmount: 0,
         // Wird nach dem Anlegen der Positionen berechnet (unten).
         taxTotal: 0,
@@ -768,15 +785,12 @@ export class EventsShopCheckoutController {
 
     /* Die Steuer ergibt sich erst aus den Positionen; die Servicegebuehr
        (nicht in `subtotal`) zaehlt mit ihrem eigenen Satz. */
-    const organization = await this.organizationRepository.findOne({
-      where: { id: order.organizationId },
-      select: ['id', 'settings'],
-    });
     order.taxTotal = orderTaxTotal(
       items,
       0,
       organization?.settings?.vatExempt,
       serviceFeeOf(order),
+      vatRulesFor(organization?.country),
     );
     await this.orderRepository.save(order);
 
