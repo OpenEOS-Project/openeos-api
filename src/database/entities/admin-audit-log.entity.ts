@@ -82,6 +82,12 @@ export enum AdminAction {
   DSFINVK_CLOSING_REQUESTED = 'dsfinvk_closing_requested',
   /** Kleinunternehmer ↔ umsatzsteuerpflichtig (nach Kassenabschluss, DSFinV-K Tz. 3). */
   VAT_STATUS_CHANGED = 'vat_status_changed',
+  /** Super-Admin hat einen Steuersatz angelegt (schliesst den Vorgaenger). */
+  TAX_RATE_CREATED = 'tax_rate_created',
+  /** Super-Admin hat einen Steuersatz beendet. */
+  TAX_RATE_CLOSED = 'tax_rate_closed',
+  /** Der Job hat Artikel, Pfandarten und Tokenarten auf den Nachfolgesatz gesetzt. */
+  TAX_RATE_SUCCEEDED = 'tax_rate_succeeded',
   DSFINVK_EXPORTED = 'dsfinvk_exported',
   // Bedienungen (bedienungen-plan.md §11)
   WAITER_CREATED = 'waiter_created',

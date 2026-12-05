@@ -22,7 +22,7 @@ export interface TaxRatesOrg {
   settings?: { vatExempt?: boolean; timezone?: string } | null;
 }
 
-const DEFAULT_TIMEZONE = 'Europe/Berlin';
+export const DEFAULT_TIMEZONE = 'Europe/Berlin';
 
 /** Reihenfolge in der Auswahl. */
 const LABEL_ORDER: TaxLabelKey[] = [
@@ -37,7 +37,7 @@ const LABEL_ORDER: TaxLabelKey[] = [
 const ZERO: TaxRateOption = { rate: 0, labelKey: 'zero' };
 
 /** Kalendertag (`YYYY-MM-DD`) des Zeitpunkts in der Zeitzone. */
-function localDate(at: Date, timeZone: string): string {
+export function localDate(at: Date, timeZone: string): string {
   const format = (zone: string) =>
     new Intl.DateTimeFormat('en-CA', {
       timeZone: zone,
