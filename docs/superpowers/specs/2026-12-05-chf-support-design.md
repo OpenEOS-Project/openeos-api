@@ -1,8 +1,8 @@
 # CHF support (Swiss organizations) — design
 
-Status: draft for approval · 2026-12-05
+Status: ready for approval · 2026-12-05
 Repos: `openeos-api`, `openeos-web`, `openeos-shop`, `openeos-printer-agent`
-Reviews: builder check; conceptual review (Fable 5.2) — findings folded in; open owner questions pending
+Reviews: builder check; conceptual review (Fable 5.2) — findings folded in; owner decisions recorded
 
 ## Intent
 
@@ -33,8 +33,8 @@ while seeing €. That inconsistency is fixed as part of this work.
 ## Non-goals
 
 - Hiding or adapting German-only features for CH orgs (Kleinunternehmer
-  § 19 UStG warnings, Bewirtungsbeleg, DSFinV-K/TSE wording). Explicitly
-  deferred.
+  § 19 UStG warnings and revenue limits, Bewirtungsbeleg, DSFinV-K/TSE
+  wording). Explicitly deferred — **except** the receipt items in §4b.
 - OpenEOS platform event billing in CHF: it stays EUR for every org.
 - Shipping USD (or any third currency) now.
 - Several currencies within one org, currency conversion, per-order
@@ -253,6 +253,38 @@ Seed migration: DE 19 / 7 / 0 (`zeroNotTaxable`) open-ended; CH 8.1
   writes an audit log entry. Order items keep their stored rate (history is
   untouched).
 
+### 4a. Country VAT rules (decided)
+
+VAT is not only rates: the computation encodes German rules. Next to the
+rate table, a per-country rule set (code constant in the API, next to the
+currency/country mapping):
+
+| rule | DE (today, unchanged) | CH |
+|---|---|---|
+| Pfand part of the taxable amount | yes, at the Pfand type's rate (`pfand-policy.ts`) | **no** — deposits are outside VAT (Art. 18 Abs. 2 lit. h MWSTG); Pfand lines carry no VAT and are excluded from VAT figures |
+| Token kinds allowed | multi- and single-purpose (§ 3 Abs. 14 UStG) | **multi-purpose only**, taxed on redemption; creating single-purpose tokens is refused |
+| Tip without goods | 19 % fallback (`refund-calc.ts:366`) | tips outside VAT (builder to confirm with the Treuhänder) |
+
+- Pfand type DTO/entity rate literals `[19, 7, 0]` and default 19 become
+  "allowed by the country rules"; for CH the Pfand rate field is hidden.
+- **Must be confirmed by a Swiss Treuhänder before CH VAT rates are
+  enabled in production.** Until confirmed, the CH rate rows can exist but
+  stay unseeded / inactive (builder: an `active` flag or seed only after
+  sign-off).
+
+### 4b. Swiss receipt content (decided exception to the deferral)
+
+- The § 19 UStG notice (`receipt-tax.util.ts` `VAT_EXEMPT_NOTICE`, the
+  built-in templates, `receipt-blocks.ts`) prints only for country DE.
+  Non-registered CH orgs print no tax notice.
+- Accept the Swiss UID/MWST number format `CHE-123.456.789 MWST`
+  (`purchase-master-data.ts` `isValidVatId` by country) in org settings.
+- VAT-registered CH orgs print their MWST number in the receipt header
+  (Art. 26 MWSTG): API templates, agent built-ins, PDF receipt, and the
+  org-template send-time patch (§6).
+- The VAT-switch dialog text (`messages/de.json` ~779–790: "7 % bzw. 19 %",
+  € 25,000 / 100,000 limits) becomes country-neutral or country-specific.
+
 ### 5. Web
 
 - `formatCurrency(amount, locale)` → `formatMoney(amount, currency, {form})`
@@ -360,6 +392,11 @@ rounding switch.
   prompt gets CH rules instead of German ones; `special` (3.8 %,
   accommodation) is hidden from products.
 - Interface and receipts in German and English only (no French/Italian).
+- **TWINT** (decided): no own payment method; clubs use static TWINT QR
+  codes that can't connect to the API, so cashiers book TWINT as cash
+  (Bar). Consequence: the expected cash at closing includes TWINT
+  amounts, so the cash count shows a difference equal to the TWINT sales.
+  A dedicated "TWINT (manual)" method can come later.
 
 ## Left to the builder
 
