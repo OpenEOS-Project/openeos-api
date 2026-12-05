@@ -21,6 +21,7 @@ import {
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import { User } from '../../database/entities';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
+import { PLATFORM_CURRENCY } from '../../common/currency';
 import { OrganizationsService } from '../organizations/organizations.service';
 import {
   countBillableDays,
@@ -822,7 +823,7 @@ export class EventBillingService {
           invoiceId: issued.snapshot.stripeInvoiceId,
           invoiceNumber: issued.snapshot.stripeInvoiceNumber,
           amount: finalPrice,
-          currency: organization.settings?.currency || 'EUR',
+          currency: PLATFORM_CURRENCY,
           days,
           dueAt: issued.snapshot.invoiceDueAt?.toISOString() ?? null,
           ...(tse.surcharge > 0 ? { tseSurcharge: tse.surcharge } : {}),
@@ -837,7 +838,7 @@ export class EventBillingService {
           eventDate: event.startDate,
           timeZone: organization.settings?.timezone || 'Europe/Berlin',
           amount: finalPrice,
-          currency: organization.settings?.currency || 'EUR',
+          currency: PLATFORM_CURRENCY,
           invoiceNumber: issued.snapshot.stripeInvoiceNumber,
           dueAt: issued.snapshot.invoiceDueAt,
           hostedUrl: issued.snapshot.invoiceHostedUrl,
@@ -957,7 +958,7 @@ export class EventBillingService {
     this.assertNotOver(event, organization);
 
     const price = await this.resolvePrice(organization, event);
-    const currency = organization.settings?.currency || 'EUR';
+    const currency = PLATFORM_CURRENCY;
     const tse = this.tseChoice(organization, options.withTse);
     this.assertPurchaseMasterData(organization, tse.included === true);
 
