@@ -1,5 +1,6 @@
 import { Injectable, Optional } from '@nestjs/common';
 
+import { orgCurrency, type CurrencyDefinition } from '../../common/currency';
 import {
   operatingModeView,
   type OperatingModeOrg,
@@ -28,6 +29,8 @@ export type OrganizationLike = OperatingModeOrg &
 export type OrganizationView<T extends OrganizationLike = Organization> = T &
   OperatingModeView & {
     tse: TseSummary | null;
+    /** Aufgeloeste Waehrungsdefinition (Code, Symbol, Format, Rundung). */
+    currency: CurrencyDefinition;
     /**
      * Nur bei geloeschten Organisationen: bis zur endgueltigen Loeschung
      * nur noch lesend nutzbar (AGB 10.4), sonst `null`.
@@ -65,9 +68,7 @@ export class OrganizationViewService {
    * Nur die abgeleiteten Felder — fuer Antworten, die bewusst eine
    * Teilmenge der Organisation zeigen (`GET /device-api/organization`).
    */
-  async derived(
-    organization: OrganizationLike,
-  ): Promise<OperatingModeView & { tse: TseSummary | null }> {
+  async derived(organization: OrganizationLike): Promise<DerivedFields> {
     const summaries = this.tseStatus
       ? await this.tseStatus.summaries([organization])
       : new Map<string, TseSummary>();
@@ -157,11 +158,20 @@ export class OrganizationViewService {
   }
 }
 
+type DerivedFields = OperatingModeView & {
+  tse: TseSummary | null;
+  currency: CurrencyDefinition;
+};
+
 function derivedFields(
   organization: OrganizationLike,
   tse: TseSummary | null,
-): OperatingModeView & { tse: TseSummary | null } {
-  return { ...operatingModeView(organization), tse };
+): DerivedFields {
+  return {
+    ...operatingModeView(organization),
+    tse,
+    currency: orgCurrency(organization),
+  };
 }
 
 /** Rein: Organisation plus abgeleitete Felder, ohne die verborgenen. */

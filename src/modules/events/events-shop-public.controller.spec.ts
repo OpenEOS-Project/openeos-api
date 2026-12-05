@@ -123,6 +123,9 @@ describe('EventsShopPublicController.getShop — legal information', () => {
 
     const { data } = await controller.getShop(event.id);
 
+    expect(data.currency).toBe('EUR');
+    expect(data.currencyDefinition.code).toBe('EUR');
+
     expect(data.legal).toEqual({
       organizationName: 'TSV Musterstadt',
       imprintUrl: 'https://tsv.example/impressum',
@@ -140,5 +143,30 @@ describe('EventsShopPublicController.getShop — legal information', () => {
       },
     });
     expect(JSON.stringify(data)).not.toContain('sup_sk_live_secret');
+  });
+});
+
+describe('EventsShopPublicController.getShop — currency', () => {
+  it('sends the currency definition next to the code', async () => {
+    const event = {
+      id: '2ef07d24-536b-4209-9248-afa3e260e934',
+      organizationId: 'org-1',
+      name: 'Fest',
+      status: 'active',
+      startDate: new Date('2026-10-24T08:00:00Z'),
+      endDate: new Date('2026-10-24T20:00:00Z'),
+      settings: { shop: { enabled: true } },
+    };
+    const organization = { name: 'Verein', settings: { currency: 'CHF' } };
+    const controller = new EventsShopPublicController(
+      { findOne: () => Promise.resolve(event) } as never,
+      { findOne: () => Promise.resolve(organization) } as never,
+      undefined as never,
+      undefined as never,
+      { platformLegal: {} } as never,
+    );
+    const { data } = await controller.getShop(event.id);
+    expect(data.currency).toBe('CHF');
+    expect(data.currencyDefinition.short).toBe('Fr.');
   });
 });

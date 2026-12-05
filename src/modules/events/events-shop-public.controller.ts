@@ -1,3 +1,4 @@
+import { orgCurrency } from '../../common/currency';
 import {
   OPERATING_MODE_SELECT,
   getOperatingMode,
@@ -119,6 +120,7 @@ export class EventsShopPublicController {
           realSalesUntil: phase.realSalesUntil,
         },
         currency,
+        currencyDefinition: orgCurrency(organization),
         shop: {
           hoursMode,
           windows,
