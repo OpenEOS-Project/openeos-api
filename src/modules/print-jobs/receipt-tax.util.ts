@@ -324,12 +324,17 @@ export function tokenCountLabel(count: number): string {
 
 /**
  * Zeilen „bezahlt mit Wertmarken“ fuer Bon und digitalen Beleg sowie der
- * Hinweis zur Steuer (Steuerberater 2026-11-10, Frage 13).
+ * Hinweis zur Steuer (Steuerberater 2026-11-10, Frage 13). In der Schweiz
+ * in den Begriffen der ESTV (Wertgutschein/Leistungsgutschein, „MWST“,
+ * ohne deutsche Paragraphen); nicht eingetragene Organisationen bekommen
+ * wie ueberall keinen Hinweis (Design §4b).
  */
 export function receiptTokenBlock(
   tokens: ReceiptTokenLine[],
   vatExempt: boolean | undefined,
   currency: CurrencyDefinition = currencyOf('EUR'),
+  /** Land der Organisation; ohne Angabe Deutschland. */
+  country: string | null | undefined = null,
 ): {
   tokens?: {
     label: string;
@@ -347,12 +352,19 @@ export function receiptTokenBlock(
   const euro = (v: number) => formatMoney(v, currency, 'ascii');
   const single = lines.some((t) => t.kind === 'single_purpose');
   const multi = lines.some((t) => t.kind !== 'single_purpose');
+  const swiss = receiptTaxLabel(country) === 'MWST';
   const notes: string[] = [];
   if (vatExempt === false && multi)
-    notes.push('Wertmarken (Mehrzweck-Gutschein): USt mit dieser Einloesung.');
+    notes.push(
+      swiss
+        ? 'Wertmarken (Wertgutschein): MWST mit dieser Einloesung.'
+        : 'Wertmarken (Mehrzweck-Gutschein): USt mit dieser Einloesung.',
+    );
   if (vatExempt === false && single)
     notes.push(
-      'Einzweck-Wertmarken: USt bereits beim Kauf der Marken ausgewiesen.',
+      swiss
+        ? 'Leistungsgutscheine: MWST bereits beim Kauf ausgewiesen.'
+        : 'Einzweck-Wertmarken: USt bereits beim Kauf der Marken ausgewiesen.',
     );
   return {
     tokens: lines.map((t) => ({

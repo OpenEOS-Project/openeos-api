@@ -11,6 +11,8 @@ import { Organization } from '../../database/entities/organization.entity';
 import type { PfandReturn } from '../../database/entities/pfand-return.entity';
 import type { Refund } from '../../database/entities/refund.entity';
 import type { TokenTransaction } from '../../database/entities/token-transaction.entity';
+import { blocksToText, receiptBlocks } from '../receipts/receipt-blocks';
+import { receiptDocumentFromPayload } from '../receipts/receipt-document';
 import { OrderPrintService } from './order-print.service';
 import { PrintJobsService } from './print-jobs.service';
 import { PrintRoutingService } from './print-routing.service';
@@ -641,6 +643,8 @@ describe('OrderPrintService: Swiss receipt content', () => {
     country: string | null,
     settings: Record<string, unknown>,
     items: OrderItem[] = [item({ totalPrice: 5, taxRate: 8.1 })],
+    /** Wertmarken der Zahlung (`payments.token_lines`). */
+    tokenLines: unknown[] = [],
   ) {
     const organization = {
       id: 'org-1',
@@ -651,9 +655,14 @@ describe('OrderPrintService: Swiss receipt content', () => {
         ...settings,
       },
     } as unknown as Organization;
+    const query = jest.fn((sql: string) =>
+      Promise.resolve(
+        sql.includes('token_lines') ? [{ token_lines: tokenLines }] : [],
+      ),
+    );
     const organizationRepository = {
       findOne: jest.fn(() => Promise.resolve(organization)),
-      manager: { query: jest.fn(() => Promise.resolve([])) },
+      manager: { query },
     } as unknown as Repository<Organization>;
     const createFromWorkflow = jest.fn(() => Promise.resolve({}));
     const service = new OrderPrintService(
@@ -830,6 +839,107 @@ describe('OrderPrintService: Swiss receipt content', () => {
     await service.printTokenReceipt('org-1', { tokenTransaction: tokenSale });
     expect('vat_exempt_notice' in job()).toBe(false);
     expect(job().tax_label).toBe('MWST');
+  });
+
+  // Wertmarken in Schweizer Begriffen: keine USt, keine deutschen
+  // Paragraphen, nicht eingetragen gar kein Steuerhinweis.
+  const GERMAN_VAT = /USt|UStG|Par\.|§|steuerbar/;
+  const leistungsgutschein = {
+    tokenTypeId: 'b',
+    name: 'Menue',
+    kind: 'single_purpose',
+    unitValue: 10,
+    count: 1,
+    amount: 10,
+    vatRate: 8.1,
+  };
+  const mixedSale = {
+    ...tokenSale,
+    lines: [...tokenSale.lines, leistungsgutschein],
+    totalAmount: 12,
+  } as unknown as TokenTransaction;
+
+  it('token sale receipt of a registered CH org: Wertgutschein / Leistungsgutschein with MWST', async () => {
+    const { service, job } = setup('CH', registered);
+    await service.printTokenReceipt('org-1', { tokenTransaction: mixedSale });
+    const p = job();
+    expect(
+      (p.items as { kind_label: string }[]).map((i) => i.kind_label),
+    ).toEqual([
+      'Wertmarken (Wertgutschein)',
+      'Wertmarken (Leistungsgutschein, 8.1 % MWST)',
+    ]);
+    expect(p.token_note).toBe(
+      'Wertgutschein: Die MWST wird bei der Einloesung mit dem Satz der Ware abgerechnet.',
+    );
+    expect(JSON.stringify(p)).not.toMatch(GERMAN_VAT);
+  });
+
+  it('token sale receipt of a non-registered CH org: no tax clause, no footnote', async () => {
+    const { service, job } = setup('CH', notRegistered);
+    await service.printTokenReceipt('org-1', { tokenTransaction: mixedSale });
+    const p = job();
+    expect(
+      (p.items as { kind_label: string }[]).map((i) => i.kind_label),
+    ).toEqual([
+      'Wertmarken (Wertgutschein)',
+      'Wertmarken (Leistungsgutschein)',
+    ]);
+    expect('token_note' in p).toBe(false);
+    expect(JSON.stringify(p)).not.toMatch(GERMAN_VAT);
+  });
+
+  const paidWithTokens = [
+    {
+      name: 'Marke',
+      kind: 'multi_purpose',
+      unitValue: 2,
+      count: 1,
+      amount: 2,
+    },
+    {
+      name: 'Menue',
+      kind: 'single_purpose',
+      unitValue: 3,
+      count: 1,
+      amount: 3,
+      vatRate: 8.1,
+    },
+  ];
+
+  it('order receipt paid with tokens, registered CH org: MWST note in print and digital receipt', async () => {
+    const { service } = setup('CH', registered, undefined, paidWithTokens);
+    const p = await service.receiptPayload('org-1', data);
+    expect(p.token_note).toBe(
+      'Wertmarken (Wertgutschein): MWST mit dieser Einloesung. Leistungsgutscheine: MWST bereits beim Kauf ausgewiesen.',
+    );
+    expect(JSON.stringify(p)).not.toMatch(GERMAN_VAT);
+    const doc = receiptDocumentFromPayload(p, { showWaiter: false });
+    expect(doc.tokenNote).toBe(
+      'Wertmarken (Wertgutschein): MWST mit dieser Einlösung. Leistungsgutscheine: MWST bereits beim Kauf ausgewiesen.',
+    );
+    expect(blocksToText(receiptBlocks(doc))).not.toMatch(GERMAN_VAT);
+  });
+
+  it('order receipt paid with tokens, non-registered CH org: no token note', async () => {
+    const { service } = setup('CH', notRegistered, undefined, paidWithTokens);
+    const p = await service.receiptPayload('org-1', data);
+    expect(p.tokens).toHaveLength(2);
+    expect('token_note' in p).toBe(false);
+    expect(JSON.stringify(p)).not.toMatch(GERMAN_VAT);
+  });
+
+  it('order receipt paid with tokens, DE: German note unchanged', async () => {
+    const { service } = setup(
+      'DE',
+      { vatExempt: false },
+      undefined,
+      paidWithTokens,
+    );
+    const p = await service.receiptPayload('org-1', data);
+    expect(p.token_note).toBe(
+      'Wertmarken (Mehrzweck-Gutschein): USt mit dieser Einloesung. Einzweck-Wertmarken: USt bereits beim Kauf der Marken ausgewiesen.',
+    );
   });
 
   it('Pfand return and token receipts in Germany keep the notice', async () => {

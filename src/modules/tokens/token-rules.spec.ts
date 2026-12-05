@@ -393,6 +393,7 @@ describe('Wertmarken: VAT lines and receipts', () => {
         reason: null,
       },
       false,
+      'DE',
     );
     expect(sale).toMatchObject({
       token_kind: 'sale',
@@ -430,6 +431,7 @@ describe('Wertmarken: VAT lines and receipts', () => {
         reason: 'Ende',
       },
       false,
+      'DE',
     );
     expect(buyback).toMatchObject({
       total: -6,
@@ -645,5 +647,135 @@ describe('Wertmarken: Swiss terms (Wertgutschein / Leistungsgutschein)', () => {
     expect(de?.message).toBe(
       'Ein Einzweckgutschein braucht den einen Steuersatz, für den er gilt (z. B. 19 % für Getränke).',
     );
+  });
+});
+
+/*
+ * Schweizer Belege (Design §4a/§4b): Wertgutschein/Leistungsgutschein mit
+ * „MWST“, keine deutschen Paragraphen; nicht eingetragene Organisationen
+ * ohne jeden Steuerhinweis. Deutschland unveraendert.
+ */
+describe('Wertmarken: Swiss receipt wording', () => {
+  const FORBIDDEN = /USt|UStG|Par\.|§|steuerbar|Mehrzweck|Einzweck/;
+
+  const tx = (kind: 'sale' | 'buyback') => {
+    const sign = kind === 'buyback' ? -1 : 1;
+    return {
+      id: 't',
+      kind,
+      transactionNumber: 'W-1',
+      createdAt: new Date(),
+      lines: [
+        {
+          tokenTypeId: 'a',
+          name: 'Marke',
+          kind: 'multi_purpose' as const,
+          unitValue: 2,
+          count: sign,
+          amount: 2 * sign,
+          vatRate: null,
+        },
+        {
+          tokenTypeId: 'b',
+          name: 'Menue',
+          kind: 'single_purpose' as const,
+          unitValue: 10,
+          count: sign,
+          amount: 10 * sign,
+          vatRate: 8.1,
+        },
+      ],
+      totalAmount: 12 * sign,
+      taxLines: [],
+      paymentMethod: 'cash',
+      amountReceived: null,
+      reason: null,
+    };
+  };
+
+  const redeemed = [
+    {
+      name: 'Marke',
+      kind: 'multi_purpose' as const,
+      unitValue: 2,
+      count: 1,
+      amount: 2,
+    },
+    {
+      name: 'Menue',
+      kind: 'single_purpose' as const,
+      unitValue: 10,
+      count: 1,
+      amount: 10,
+      vatRate: 8.1,
+    },
+  ];
+
+  const labels = (data: Record<string, unknown>) =>
+    (data.items as { kind_label: string }[]).map((i) => i.kind_label);
+
+  it('CH registered: Wertgutschein / Leistungsgutschein with MWST, no statute', () => {
+    const sale = tokenTransactionPrintData(tx('sale'), false, 'CH');
+    expect(labels(sale)).toEqual([
+      'Wertmarken (Wertgutschein)',
+      'Wertmarken (Leistungsgutschein, 8.1 % MWST)',
+    ]);
+    expect(sale.token_note).toBe(
+      'Wertgutschein: Die MWST wird bei der Einloesung mit dem Satz der Ware abgerechnet.',
+    );
+    const buyback = tokenTransactionPrintData(tx('buyback'), false, 'CH');
+    expect(buyback.token_note).toBe('Ruecktausch Wertgutschein: kein Umsatz.');
+    expect(JSON.stringify([sale, buyback])).not.toMatch(FORBIDDEN);
+  });
+
+  it('CH not registered: no tax clause, no footnote', () => {
+    for (const kind of ['sale', 'buyback'] as const) {
+      const data = tokenTransactionPrintData(tx(kind), true, 'CH');
+      expect(labels(data)).toEqual([
+        'Wertmarken (Wertgutschein)',
+        'Wertmarken (Leistungsgutschein)',
+      ]);
+      expect('token_note' in data).toBe(false);
+      expect('vat_exempt_notice' in data).toBe(false);
+      expect(JSON.stringify(data)).not.toMatch(FORBIDDEN);
+    }
+  });
+
+  it('DE unchanged', () => {
+    const sale = tokenTransactionPrintData(tx('sale'), false, 'DE');
+    expect(labels(sale)).toEqual([
+      'Wertmarken (Mehrzweck-Gutschein, nicht steuerbar)',
+      'Wertmarken (Einzweck-Gutschein, 8.1 % USt)',
+    ]);
+    expect(sale.token_note).toBe(
+      'Mehrzweck-Gutschein (§ 3 Abs. 15 UStG): Die USt entsteht bei der Einloesung mit dem Satz der Ware.',
+    );
+    const buyback = tokenTransactionPrintData(tx('buyback'), false, 'DE');
+    expect(buyback.token_note).toBe(
+      'Ruecktausch Mehrzweck-Gutschein: kein Umsatz.',
+    );
+    expect(labels(tokenTransactionPrintData(tx('sale'), true, null))).toEqual([
+      'Wertmarken (Mehrzweck-Gutschein, nicht steuerbar)',
+      'Wertmarken (Mehrzweck-Gutschein, nicht steuerbar)',
+    ]);
+  });
+
+  it('order receipt paid with tokens: Swiss note for registered CH orgs', () => {
+    expect(receiptTokenBlock(redeemed, false, undefined, 'CH').token_note).toBe(
+      'Wertmarken (Wertgutschein): MWST mit dieser Einloesung. Leistungsgutscheine: MWST bereits beim Kauf ausgewiesen.',
+    );
+    const notRegistered = receiptTokenBlock(redeemed, true, undefined, 'CH');
+    expect('token_note' in notRegistered).toBe(false);
+    expect(JSON.stringify(notRegistered)).not.toMatch(FORBIDDEN);
+    // Deutschland unveraendert (auch ohne Land und ohne Angabe).
+    const de =
+      'Wertmarken (Mehrzweck-Gutschein): USt mit dieser Einloesung. Einzweck-Wertmarken: USt bereits beim Kauf der Marken ausgewiesen.';
+    expect(receiptTokenBlock(redeemed, false, undefined, 'DE').token_note).toBe(
+      de,
+    );
+    expect(receiptTokenBlock(redeemed, false, undefined, null).token_note).toBe(
+      de,
+    );
+    expect(receiptTokenBlock(redeemed, false).token_note).toBe(de);
   });
 });

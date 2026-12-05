@@ -759,7 +759,12 @@ export class OrderPrintService {
       ...vatExemptNotice(org?.settings?.vatExempt, org?.country),
       // „MwSt“ bzw. in der Schweiz „MWST“ in den Steuerzeilen.
       tax_label: receiptTaxLabel(org?.country),
-      ...receiptTokenBlock(tokens, org?.settings?.vatExempt, orgCurrency(org)),
+      ...receiptTokenBlock(
+        tokens,
+        org?.settings?.vatExempt,
+        orgCurrency(org),
+        org?.country,
+      ),
       // Trinkgeld steckt in GESAMT; eigene Zeile auf dem Bon — nur auf dem
       // Beleg der Zahlung, die es getragen hat.
       tip_amount: tip,
@@ -1328,8 +1333,12 @@ export function tokenTransactionPrintData(
     | 'reason'
   >,
   vatExempt: boolean | undefined,
-  /** Land der Organisation (§ 19-Hinweis nur DE, „MWST“ in CH). */
-  country: string | null = null,
+  /**
+   * Land der Organisation: § 19-Hinweis nur DE; in der Schweiz „MWST“ und
+   * die Begriffe der ESTV (Wertgutschein/Leistungsgutschein) ohne deutsche
+   * Paragraphen, nicht eingetragen ganz ohne Steuerhinweis (Design §4b).
+   */
+  country: string | null | undefined,
 ): Record<string, unknown> {
   const taxLines = tx.taxLines ?? [];
   const buyback = tx.kind === 'buyback';
@@ -1337,6 +1346,26 @@ export function tokenTransactionPrintData(
   const received =
     tx.amountReceived === null ? null : Number(tx.amountReceived);
   const multi = (tx.lines ?? []).some((l) => l.kind !== 'single_purpose');
+  const swiss = receiptTaxLabel(country) === 'MWST';
+  const kindLabel = (line: { kind: string; vatRate?: number | null }) => {
+    const single = line.kind === 'single_purpose';
+    if (swiss) {
+      if (!single) return 'Wertmarken (Wertgutschein)';
+      return vatExempt !== false
+        ? 'Wertmarken (Leistungsgutschein)'
+        : `Wertmarken (Leistungsgutschein, ${Number(line.vatRate)} % MWST)`;
+    }
+    return vatExempt !== false || !single
+      ? 'Wertmarken (Mehrzweck-Gutschein, nicht steuerbar)'
+      : `Wertmarken (Einzweck-Gutschein, ${Number(line.vatRate)} % USt)`;
+  };
+  const multiNote = swiss
+    ? buyback
+      ? 'Ruecktausch Wertgutschein: kein Umsatz.'
+      : 'Wertgutschein: Die MWST wird bei der Einloesung mit dem Satz der Ware abgerechnet.'
+    : buyback
+      ? 'Ruecktausch Mehrzweck-Gutschein: kein Umsatz.'
+      : 'Mehrzweck-Gutschein (§ 3 Abs. 15 UStG): Die USt entsteht bei der Einloesung mit dem Satz der Ware.';
   return {
     token_transaction_id: tx.id,
     token_kind: tx.kind,
@@ -1349,21 +1378,12 @@ export function tokenTransactionPrintData(
       total: (buyback ? -1 : 1) * Math.abs(Number(line.amount)),
       kind: line.kind,
       vat_rate: line.vatRate ?? null,
-      kind_label:
-        vatExempt !== false || line.kind !== 'single_purpose'
-          ? 'Wertmarken (Mehrzweck-Gutschein, nicht steuerbar)'
-          : `Wertmarken (Einzweck-Gutschein, ${Number(line.vatRate)} % USt)`,
+      kind_label: kindLabel(line),
     })),
     tax_lines: taxLines,
     tax_amount:
       Math.round(taxLines.reduce((sum, l) => sum + l.tax, 0) * 100) / 100,
-    ...(multi && vatExempt === false
-      ? {
-          token_note: buyback
-            ? 'Ruecktausch Mehrzweck-Gutschein: kein Umsatz.'
-            : 'Mehrzweck-Gutschein (§ 3 Abs. 15 UStG): Die USt entsteht bei der Einloesung mit dem Satz der Ware.',
-        }
-      : {}),
+    ...(multi && vatExempt === false ? { token_note: multiNote } : {}),
     ...vatExemptNotice(vatExempt, country),
     tax_label: receiptTaxLabel(country),
     total,
