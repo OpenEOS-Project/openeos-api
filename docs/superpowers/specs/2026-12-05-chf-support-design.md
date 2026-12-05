@@ -21,7 +21,8 @@ while seeing €. That inconsistency is fixed as part of this work.
 ## Goals
 
 1. All money shown to users, customers and on paper uses the org currency,
-   formatted for the org locale (`de-CH` → `CHF 1'234.50`).
+   formatted the way that currency is written (`CHF 1'234.50`; EUR stays
+   exactly as today).
 2. Every CHF total is a multiple of 0.05, for every payment method.
 3. VAT rates come from the database per country with validity dates;
    Swiss rates (8.1 / 2.6 / 3.8 / 0) available for VAT-registered CH orgs.
@@ -236,11 +237,12 @@ Seed migration: DE 19 / 7 / 0 (`zeroNotTaxable`) open-ended; CH 8.1
 ### 5. Web
 
 - `formatCurrency(amount, locale)` → `formatMoney(amount, currency, {form})`
-  taking the resolved descriptor from an org currency context (dashboard:
-  current org; device apps: device org payload). Uses `Intl.NumberFormat`
-  with the org locale and swaps in the registry symbol/short via
-  `formatToParts`. All ~83 call sites move over; default EUR when no org is
-  loaded.
+  taking the descriptor from an org currency context (dashboard: current
+  org; device apps: device org payload). Dashboard: `Intl.NumberFormat` in
+  the user's interface language with the org's currency code (unchanged
+  for EUR). Customer-facing device screens (POS, customer display): the
+  descriptor's `format` and `symbol`/`short`. All ~83 files move over;
+  default EUR when no org is loaded.
 - `short` form (`Fr.`) on POS quick buttons, customer display and other
   tight spots; `symbol` elsewhere. Builder's choice per component.
 - `price-input.tsx`: currency from context; for CHF, step 0.05 and
