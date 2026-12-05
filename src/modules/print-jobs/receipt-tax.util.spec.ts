@@ -1,4 +1,8 @@
-import { amountBlocks } from '../receipts/receipt-blocks';
+import {
+  amountBlocks,
+  blocksToText,
+  receiptBlocks,
+} from '../receipts/receipt-blocks';
 import { receiptDocumentFromPayload } from '../receipts/receipt-document';
 import { OrderItemStatus } from '../../database/entities/order-item.entity';
 import { tipByRate } from '../refunds/refund-calc';
@@ -8,6 +12,7 @@ import {
   buildReceiptTax,
   orderTaxTotal,
   printableItemRate,
+  receiptTaxLabel,
   vatExemptNotice,
 } from './receipt-tax.util';
 
@@ -83,11 +88,11 @@ describe('buildReceiptTax with tips', () => {
         toClub: true,
       }),
     ).toEqual({});
-    expect(vatExemptNotice(undefined)).toEqual({
+    expect(vatExemptNotice(undefined, 'DE')).toEqual({
       vat_exempt_notice: VAT_EXEMPT_NOTICE,
     });
-    expect(vatExemptNotice(true).vat_exempt_notice).toContain('§ 19');
-    expect(vatExemptNotice(false)).toEqual({});
+    expect(vatExemptNotice(true, 'DE').vat_exempt_notice).toContain('§ 19');
+    expect(vatExemptNotice(false, 'DE')).toEqual({});
   });
 });
 
@@ -231,5 +236,94 @@ describe('printableItemRate', () => {
   it('DE prints every rate including 0 as today', () => {
     expect(printableItemRate(0, vatRulesFor('DE'))).toBe(0);
     expect(printableItemRate(19)).toBe(19);
+  });
+});
+
+/*
+ * Schweizer Belege (Design §4b): der § 19-Hinweis ist deutsches Recht, eine
+ * nicht eingetragene Schweizer Organisation darf gar nicht auf die MWST
+ * hinweisen (Art. 27 MWSTG). Eingetragene drucken „MWST“ und ihre Nummer.
+ */
+describe('Swiss receipt content', () => {
+  it('prints the § 19 notice only for German organizations', () => {
+    expect(vatExemptNotice(true, 'CH')).toEqual({});
+    expect(vatExemptNotice(undefined, 'ch')).toEqual({});
+    expect(vatExemptNotice(true, 'AT')).toEqual({});
+    expect(vatExemptNotice(true, 'DE')).toEqual({
+      vat_exempt_notice: VAT_EXEMPT_NOTICE,
+    });
+    // Ohne Land (Bestand): deutsch wie bisher.
+    expect(vatExemptNotice(true, null)).toEqual({
+      vat_exempt_notice: VAT_EXEMPT_NOTICE,
+    });
+    expect(vatExemptNotice(false, 'CH')).toEqual({});
+  });
+
+  it('labels the tax MWST in Switzerland, MwSt elsewhere', () => {
+    expect(receiptTaxLabel('CH')).toBe('MWST');
+    expect(receiptTaxLabel('ch')).toBe('MWST');
+    expect(receiptTaxLabel('DE')).toBe('MwSt');
+    expect(receiptTaxLabel(null)).toBe('MwSt');
+    expect(receiptTaxLabel(undefined)).toBe('MwSt');
+  });
+
+  it('digital receipt of a VAT-registered CH org: MWST number in the header, MWST rows', () => {
+    const doc = receiptDocumentFromPayload(
+      {
+        order_number: '7',
+        currency: 'CHF',
+        organization: {
+          name: 'FC Muster',
+          vat_number: 'CHE-123.456.789 MWST',
+        },
+        items: [{ quantity: 1, name: 'Bier', total: 5 }],
+        tax_lines: [{ rate: 8.1, net: 4.63, tax: 0.37, gross: 5 }],
+        tax_label: 'MWST',
+        total: 5,
+      },
+      { showWaiter: false },
+    );
+    const text = blocksToText(receiptBlocks(doc)).replace(/\u00a0/g, ' ');
+    const lines = text.split('\n');
+    expect(lines.indexOf('CHE-123.456.789 MWST')).toBeGreaterThan(-1);
+    expect(lines.indexOf('CHE-123.456.789 MWST')).toBeLessThan(
+      lines.findIndex((l) => l.startsWith('Bestellung #')),
+    );
+    expect(text).toContain('enth. MWST 8,1 %:');
+    expect(text).not.toContain('MwSt');
+  });
+
+  it('digital receipt of a non-registered CH org mentions no VAT at all', () => {
+    const doc = receiptDocumentFromPayload(
+      {
+        order_number: '7',
+        currency: 'CHF',
+        organization: { name: 'FC Muster' },
+        items: [{ quantity: 1, name: 'Bier', total: 5 }],
+        tax_label: 'MWST',
+        ...vatExemptNotice(true, 'CH'),
+        total: 5,
+      },
+      { showWaiter: false },
+    );
+    const text = blocksToText(receiptBlocks(doc));
+    expect(text).not.toMatch(/MWST|MwSt|UStG/);
+  });
+
+  it('digital receipt without tax_label (DE, stored payloads) keeps „MwSt“', () => {
+    const doc = receiptDocumentFromPayload(
+      {
+        order_number: '7',
+        items: [],
+        tax_lines: [{ rate: 19, net: 10, tax: 1.9, gross: 11.9 }],
+        total: 11.9,
+      },
+      { showWaiter: false },
+    );
+    expect(amountBlocks(doc)).toContainEqual({
+      type: 'row',
+      label: 'enth. MwSt 19 %',
+      value: expect.stringContaining('1,90') as unknown,
+    });
   });
 });

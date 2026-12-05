@@ -243,6 +243,8 @@ const RECEIPT_SOURCE =
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
+{# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
+{% set tax_word = tax_label|default("MwSt", true) %}
 {% if is_test %}
 <<CENTER>><<BOLD>><<BIG>>** TESTMODUS **<</BIG>><</BOLD>><</CENTER>>
 
@@ -256,6 +258,10 @@ const RECEIPT_SOURCE =
 {% endif %}
 {% if organization.phone is defined and organization.phone %}
 <<CENTER>>{{ ("Tel: " ~ organization.phone)|wordwrap(cols, true, "\\n") }}<</CENTER>>
+{% endif %}
+{# MWST-Nummer eingetragener Schweizer Organisationen (Art. 26 MWSTG). #}
+{% if organization.vat_number is defined and organization.vat_number %}
+<<CENTER>>{{ organization.vat_number|wordwrap(cols, true, "\\n") }}<</CENTER>>
 {% endif %}
 <<CENTER>>{{ sep }}<</CENTER>>
 {% if event_name is defined %}
@@ -311,10 +317,10 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
    Leistung darf gar keinen Satz zeigen). #}
 {% if tax_lines is defined and tax_lines %}
 {% for tl in tax_lines %}
-{{ row("enth. MwSt " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
+{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
 {% endfor %}
 {% elif tax_amount is defined and tax_rate is defined %}
-{{ row("enth. MwSt " ~ tax_rate ~ "%:", tax_amount|currency) }}
+{{ row("enth. " ~ tax_word ~ " " ~ tax_rate ~ "%:", tax_amount|currency) }}
 {% endif %}
 {% if vat_exempt_notice is defined and vat_exempt_notice %}
 {{ vat_exempt_notice|replace("§", "Par.")|wordwrap(cols, true, "\\n") }}
@@ -368,6 +374,8 @@ const REFUND_RECEIPT_SOURCE =
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
+{# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
+{% set tax_word = tax_label|default("MwSt", true) %}
 {% if is_test %}
 <<CENTER>><<BOLD>><<BIG>>** TESTMODUS **<</BIG>><</BOLD>><</CENTER>>
 
@@ -378,6 +386,10 @@ const REFUND_RECEIPT_SOURCE =
 {% endif %}
 {% if organization.phone is defined and organization.phone %}
 <<CENTER>>{{ ("Tel: " ~ organization.phone)|wordwrap(cols, true, "\\n") }}<</CENTER>>
+{% endif %}
+{# MWST-Nummer eingetragener Schweizer Organisationen (Art. 26 MWSTG). #}
+{% if organization.vat_number is defined and organization.vat_number %}
+<<CENTER>>{{ organization.vat_number|wordwrap(cols, true, "\\n") }}<</CENTER>>
 {% endif %}
 <<CENTER>>{{ sep }}<</CENTER>>
 <<CENTER>><<BOLD>><<BIG>>{{ "STORNO" if refund_kind|default("refund") == "cancellation" else "ERSTATTUNG" }}<</BIG>><</BOLD>><</CENTER>>
@@ -416,7 +428,7 @@ vom {{ original_created_at|strftime("%d.%m.%Y %H:%M") }}
 {{ sep }}
 {% if tax_lines is defined and tax_lines %}
 {% for tl in tax_lines %}
-{{ row("enth. MwSt " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
+{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
 {% endfor %}
 {% endif %}
 {% if vat_exempt_notice is defined and vat_exempt_notice %}
@@ -466,6 +478,8 @@ const PFAND_RETURN_RECEIPT_SOURCE =
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
+{# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
+{% set tax_word = tax_label|default("MwSt", true) %}
 {% if is_test %}
 <<CENTER>><<BOLD>><<BIG>>** TESTMODUS **<</BIG>><</BOLD>><</CENTER>>
 
@@ -476,6 +490,10 @@ const PFAND_RETURN_RECEIPT_SOURCE =
 {% endif %}
 {% if organization.phone is defined and organization.phone %}
 <<CENTER>>{{ ("Tel: " ~ organization.phone)|wordwrap(cols, true, "\\n") }}<</CENTER>>
+{% endif %}
+{# MWST-Nummer eingetragener Schweizer Organisationen (Art. 26 MWSTG). #}
+{% if organization.vat_number is defined and organization.vat_number %}
+<<CENTER>>{{ organization.vat_number|wordwrap(cols, true, "\\n") }}<</CENTER>>
 {% endif %}
 <<CENTER>>{{ sep }}<</CENTER>>
 <<CENTER>><<BOLD>><<BIG>>PFAND<</BIG>><</BOLD>><</CENTER>>
@@ -501,7 +519,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 {{ sep }}
 {% if tax_lines is defined and tax_lines %}
 {% for tl in tax_lines %}
-{{ row("enth. MwSt " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
+{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
 {% endfor %}
 {% endif %}
 {% if vat_exempt_notice is defined and vat_exempt_notice %}
@@ -542,6 +560,8 @@ const TOKEN_RECEIPT_SOURCE =
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
+{# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
+{% set tax_word = tax_label|default("MwSt", true) %}
 {% set buyback = token_kind|default("sale") == "buyback" %}
 {% if is_test %}
 <<CENTER>><<BOLD>><<BIG>>** TESTMODUS **<</BIG>><</BOLD>><</CENTER>>
@@ -553,6 +573,10 @@ const TOKEN_RECEIPT_SOURCE =
 {% endif %}
 {% if organization.phone is defined and organization.phone %}
 <<CENTER>>{{ ("Tel: " ~ organization.phone)|wordwrap(cols, true, "\\n") }}<</CENTER>>
+{% endif %}
+{# MWST-Nummer eingetragener Schweizer Organisationen (Art. 26 MWSTG). #}
+{% if organization.vat_number is defined and organization.vat_number %}
+<<CENTER>>{{ organization.vat_number|wordwrap(cols, true, "\\n") }}<</CENTER>>
 {% endif %}
 <<CENTER>>{{ sep }}<</CENTER>>
 <<CENTER>><<BOLD>><<BIG>>WERTMARKEN<</BIG>><</BOLD>><</CENTER>>
@@ -579,7 +603,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 {{ sep }}
 {% if tax_lines is defined and tax_lines %}
 {% for tl in tax_lines %}
-{{ row("enth. MwSt " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
+{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
 {% endfor %}
 {% endif %}
 {% if token_note is defined and token_note %}

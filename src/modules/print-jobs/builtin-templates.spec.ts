@@ -216,3 +216,52 @@ describe('builtin templates print only the VAT rate the API sends', () => {
     expect(receipt).toMatch(/tax_rate is defined/);
   });
 });
+
+/*
+ * Schweizer Belege (Design §4b): eingetragene Organisationen drucken ihre
+ * MWST-Nummer im Kopf und „MWST“ statt „MwSt“ (`tax_label`); ohne
+ * `tax_label` (aeltere Auftraege, Deutschland) bleibt der Text wie bisher.
+ */
+describe('builtin templates: Swiss receipt content', () => {
+  const receiptsWithHeader = [
+    RECEIPT_TEMPLATE,
+    REFUND_RECEIPT_TEMPLATE,
+    PFAND_RETURN_RECEIPT_TEMPLATE,
+    TOKEN_RECEIPT_TEMPLATE,
+  ];
+
+  it('prints the MWST number in the header, right after phone', () => {
+    const header =
+      '{% if organization.vat_number is defined and organization.vat_number %}\n' +
+      '<<CENTER>>{{ organization.vat_number|wordwrap(cols, true, "\\n") }}<</CENTER>>\n' +
+      '{% endif %}\n<<CENTER>>{{ sep }}<</CENTER>>';
+    for (const name of receiptsWithHeader) {
+      expect({
+        name,
+        header: BUILTIN_PRINT_TEMPLATES[name].includes(header),
+      }).toEqual({ name, header: true });
+    }
+  });
+
+  it('labels the tax rows with tax_label, defaulting to MwSt', () => {
+    for (const name of receiptsWithHeader) {
+      const source = BUILTIN_PRINT_TEMPLATES[name];
+      expect({ name, fixed: source.includes('"enth. MwSt "') }).toEqual({
+        name,
+        fixed: false,
+      });
+      expect({
+        name,
+        label: source.includes(
+          '{% set tax_word = tax_label|default("MwSt", true) %}',
+        ),
+      }).toEqual({ name, label: true });
+      expect(source).toContain(
+        'row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency)',
+      );
+    }
+    expect(BUILTIN_PRINT_TEMPLATES[RECEIPT_TEMPLATE]).toContain(
+      'row("enth. " ~ tax_word ~ " " ~ tax_rate ~ "%:", tax_amount|currency)',
+    );
+  });
+});

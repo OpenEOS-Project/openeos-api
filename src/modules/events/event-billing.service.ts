@@ -22,6 +22,7 @@ import { OrganizationRole } from '../../database/entities/user-organization.enti
 import { User } from '../../database/entities';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import { PLATFORM_CURRENCY } from '../../common/currency';
+import { usesSwissVatNumber } from '../../common/vat/vat-number';
 import { OrganizationsService } from '../organizations/organizations.service';
 import {
   countBillableDays,
@@ -386,7 +387,9 @@ export class EventBillingService {
     const taxNumber =
       dto.taxNumber === undefined ? undefined : dto.taxNumber.trim();
     const vatId =
-      dto.vatId === undefined ? undefined : normalizeVatId(dto.vatId);
+      dto.vatId === undefined
+        ? undefined
+        : normalizeVatId(dto.vatId, organization.country);
     if (taxNumber && german && !isValidTaxNumber(taxNumber)) {
       throw new BadRequestException({
         code: ErrorCodes.TAX_ID_INVALID,
@@ -395,11 +398,12 @@ export class EventBillingService {
         params: { field: 'taxNumber' },
       });
     }
-    if (vatId && !isValidVatId(vatId)) {
+    if (vatId && !isValidVatId(vatId, organization.country)) {
       throw new BadRequestException({
         code: ErrorCodes.TAX_ID_INVALID,
-        message:
-          'Die USt-IdNr. hat nicht das richtige Format (z. B. DE123456789)',
+        message: usesSwissVatNumber(organization.country)
+          ? 'Die MWST-Nummer hat nicht das richtige Format (z. B. CHE-123.456.789 MWST)'
+          : 'Die USt-IdNr. hat nicht das richtige Format (z. B. DE123456789)',
         params: { field: 'vatId' },
       });
     }

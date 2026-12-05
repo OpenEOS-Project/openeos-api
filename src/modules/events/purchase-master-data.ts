@@ -1,3 +1,7 @@
+import {
+  swissVatNumber,
+  usesSwissVatNumber,
+} from '../../common/vat/vat-number';
 import type { Organization } from '../../database/entities/organization.entity';
 import { missingMasterData } from '../dsfinvk/dsfinvk-master';
 
@@ -40,13 +44,29 @@ type SettingsLike = {
 
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
-/** USt-IdNr. ohne Leerzeichen, in Grossbuchstaben (wie gespeichert). */
-export function normalizeVatId(value: string): string {
+/**
+ * USt-IdNr. ohne Leerzeichen, in Grossbuchstaben (wie gespeichert). Eine
+ * gueltige Schweizer MWST-Nummer (Organisation in CH) in der gedruckten
+ * Form `CHE-123.456.789 MWST`.
+ */
+export function normalizeVatId(value: string, country?: string | null): string {
+  if (usesSwissVatNumber(country)) {
+    const swiss = swissVatNumber(value);
+    if (swiss) return swiss;
+  }
   return value.replace(/\s+/g, '').toUpperCase();
 }
 
-/** USt-IdNr.: DE + 9 Ziffern; andere Laender: 2 Buchstaben + 2–13 Zeichen. */
-export function isValidVatId(value: string): boolean {
+/**
+ * USt-IdNr. nach dem Land der Organisation. Schweiz: MWST-Nummer
+ * `CHE-123.456.789 MWST` (auch `TVA`/`IVA`, nicht `VAT`). Sonst wie bisher:
+ * DE + 9 Ziffern; andere Laender: 2 Buchstaben + 2–13 Zeichen.
+ */
+export function isValidVatId(
+  value: string,
+  country: string | null | undefined,
+): boolean {
+  if (usesSwissVatNumber(country)) return swissVatNumber(value) !== null;
   const vat = normalizeVatId(value);
   if (!vat) return false;
   if (vat.startsWith('DE')) return /^DE\d{9}$/.test(vat);
@@ -82,7 +102,7 @@ export function purchaseMasterDataOf(org: OrgLike): PurchaseMasterDataValues {
     zip: text(billing?.zip) || text(s.contact?.zipCode) || text(s.address?.zip),
     city: text(billing?.city) || text(s.contact?.city) || text(s.address?.city),
     taxNumber: text(s.taxNumber),
-    vatId: normalizeVatId(text(s.vatId)),
+    vatId: normalizeVatId(text(s.vatId), org.country),
   };
 }
 
@@ -114,10 +134,10 @@ export function missingPurchaseMasterData(
       if (field !== 'taxNumber') missing.add(field as PurchaseMasterDataField);
     }
     const taxNumber = text(s.taxNumber);
-    const vatId = normalizeVatId(text(s.vatId));
+    const vatId = normalizeVatId(text(s.vatId), org.country);
     const german = (org.country ?? 'DE').toUpperCase() === 'DE';
     const taxOk = taxNumber && (!german || isValidTaxNumber(taxNumber));
-    const vatOk = vatId && isValidVatId(vatId);
+    const vatOk = vatId && isValidVatId(vatId, org.country);
     if (!taxOk && !vatOk) missing.add('taxNumber');
     if (vatId && !vatOk) missing.add('vatId');
   }

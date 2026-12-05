@@ -81,14 +81,33 @@ export const VAT_EXEMPT_NOTICE =
 
 /**
  * `vat_exempt_notice` fuer Bon und Gegenbeleg: bei steuerbefreiten
- * Organisationen (nur ein ausdrueckliches `vatExempt: false` ist
- * steuerpflichtig) immer, sonst nichts (§ 6 Satz 1 Nr. 5 KassenSichV, AEAO
- * zu § 146a Nr. 2.4.4 Nr. 5, § 34a UStDV). Nie Steuerbetraege (§ 14c UStG).
+ * deutschen Organisationen (nur ein ausdrueckliches `vatExempt: false` ist
+ * steuerpflichtig; ohne Land gilt Deutschland) immer, sonst nichts (§ 6
+ * Satz 1 Nr. 5 KassenSichV, AEAO zu § 146a Nr. 2.4.4 Nr. 5, § 34a UStDV).
+ * Nie Steuerbetraege (§ 14c UStG). Ausserhalb Deutschlands gilt § 19 UStG
+ * nicht; eine nicht eingetragene Schweizer Organisation darf gar nicht auf
+ * die MWST hinweisen (Art. 27 MWSTG, Design §4b).
  */
-export function vatExemptNotice(vatExempt: boolean | undefined): {
+export function vatExemptNotice(
+  vatExempt: boolean | undefined,
+  country: string | null | undefined,
+): {
   vat_exempt_notice?: string;
 } {
-  return vatExempt !== false ? { vat_exempt_notice: VAT_EXEMPT_NOTICE } : {};
+  const german = (country ?? 'DE').trim().toUpperCase() === 'DE';
+  return german && vatExempt !== false
+    ? { vat_exempt_notice: VAT_EXEMPT_NOTICE }
+    : {};
+}
+
+/**
+ * `tax_label` im Druckauftrag: das Wort in „enth. MwSt 19 %“. In der
+ * Schweiz heisst die Steuer „MWST“ (Art. 26 MWSTG, ESTV), sonst „MwSt“.
+ */
+export function receiptTaxLabel(
+  country: string | null | undefined,
+): 'MwSt' | 'MWST' {
+  return (country ?? '').trim().toUpperCase() === 'CH' ? 'MWST' : 'MwSt';
 }
 
 export function buildReceiptTax(

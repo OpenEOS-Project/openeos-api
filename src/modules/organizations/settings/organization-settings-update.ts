@@ -2,6 +2,10 @@ import { BadRequestException } from '@nestjs/common';
 
 import { CURRENCIES, allowedCurrencies } from '../../../common/currency';
 import {
+  swissVatNumber,
+  usesSwissVatNumber,
+} from '../../../common/vat/vat-number';
+import {
   ErrorCodes,
   ErrorReasons,
 } from '../../../common/constants/error-codes';
@@ -193,14 +197,59 @@ export function filterOrganizationSettingsUpdate(
       details: [{ field: 'settings.currency', code: 'notAllowed' }],
     });
   }
+  const swissVatId = swissVatIdUpdate(
+    incoming.vatId,
+    current.vatId,
+    organization,
+  );
   // Nur Schluessel aus der festen Liste uebernehmen. Unveraenderte
   // aenderbare Abschnitte bleiben drin: die Normalisierung danach (z. B.
   // rechtliche Angaben) nimmt denselben Weg wie bisher.
   return Object.fromEntries(
     Object.keys(UPDATABLE_ORGANIZATION_SETTINGS)
       .filter((key) => incoming[key] !== undefined)
-      .map((key) => [key, incoming[key]]),
+      .map((key) => [
+        key,
+        key === 'vatId' && swissVatId !== undefined
+          ? swissVatId
+          : incoming[key],
+      ]),
   );
+}
+
+/**
+ * MWST-Nummer einer Schweizer Organisation (Design §4b): eine geaenderte,
+ * nicht leere `vatId` muss das Format `CHE-123.456.789 MWST` haben (auch
+ * `TVA`/`IVA`, nicht `VAT`) und wird in dieser Form gespeichert — so steht
+ * sie im Bonkopf. Gibt die gespeicherte Form zurueck, sonst `undefined`
+ * (nichts zu aendern). Andere Laender wie bisher ohne Formatpruefung.
+ */
+function swissVatIdUpdate(
+  value: unknown,
+  stored: unknown,
+  organization: { country: string | null } | undefined,
+): string | undefined {
+  if (!organization || !usesSwissVatNumber(organization.country)) {
+    return undefined;
+  }
+  if (typeof value !== 'string' || value.trim() === '') return undefined;
+  if (sameValue(value, stored)) return undefined;
+  const formatted = swissVatNumber(value);
+  if (formatted) return formatted;
+  throw new BadRequestException({
+    code: ErrorCodes.VALIDATION_ERROR,
+    reason: ErrorReasons.ORGANIZATION_SETTINGS_INVALID,
+    message:
+      'Die MWST-Nummer hat nicht das richtige Format (z. B. CHE-123.456.789 MWST).',
+    params: { key: 'vatId' },
+    details: [
+      {
+        field: 'settings.vatId',
+        code: 'invalid',
+        expected: 'CHE-123.456.789 MWST (TVA, IVA)',
+      },
+    ],
+  });
 }
 
 /** Drucker- und Vorlagen-IDs, auf die der Bestellablauf verweist. */

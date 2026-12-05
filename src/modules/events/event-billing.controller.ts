@@ -88,7 +88,7 @@ export class EventBillingController {
     summary: 'Pflichtangaben vor dem Kauf speichern (Admins)',
     description:
       'Offizieller Name (`settings.legalName`), Rechnungsanschrift (`billingAddress`) und optional Steuernummer/USt-IdNr. ' +
-      '(`settings.taxNumber`/`vatId`, Format DE geprüft: 400 `TAX_ID_INVALID` mit `params.field`). ' +
+      '(`settings.taxNumber`/`vatId`, Format DE geprüft, MWST-Nummer bei Organisationen in der Schweiz im Format `CHE-123.456.789 MWST`: 400 `TAX_ID_INVALID` mit `params.field`). ' +
       'Ist die Anschrift der Organisation (Kontakt) noch leer, wird sie mit der Rechnungsanschrift gefüllt. ' +
       'Antwort: der neue Stand wie `masterData` in `GET …/events/:eventId/billing`.',
   })

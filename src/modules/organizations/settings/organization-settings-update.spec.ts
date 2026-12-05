@@ -203,4 +203,65 @@ describe('organization settings update', () => {
       ).toBe(ErrorReasons.ORGANIZATION_SETTING_NOT_UPDATABLE);
     });
   });
+
+  describe('vatId', () => {
+    it('CH: accepts the MWST number and stores it in the printed form', () => {
+      expect(
+        filterOrganizationSettingsUpdate(
+          { vatId: 'che 123 456 789 tva' },
+          stored,
+          { country: 'CH' },
+        ),
+      ).toEqual({ vatId: 'CHE-123.456.789 TVA' });
+    });
+
+    it('CH: rejects other formats (VAT suffix, missing suffix)', () => {
+      for (const vatId of ['CHE-123.456.789 VAT', 'CHE123456789']) {
+        expect(
+          reasonOf(() =>
+            filterOrganizationSettingsUpdate({ vatId }, stored, {
+              country: 'CH',
+            }),
+          ),
+        ).toBe(ErrorReasons.ORGANIZATION_SETTINGS_INVALID);
+      }
+    });
+
+    it('CH: clearing the number stays possible', () => {
+      expect(
+        filterOrganizationSettingsUpdate({ vatId: '' }, stored, {
+          country: 'CH',
+        }),
+      ).toEqual({ vatId: '' });
+      expect(
+        filterOrganizationSettingsUpdate({ vatId: null }, stored, {
+          country: 'CH',
+        }),
+      ).toEqual({ vatId: null });
+    });
+
+    it('CH: an unchanged stored value is not checked again', () => {
+      expect(
+        filterOrganizationSettingsUpdate(
+          { vatId: 'CHE123456789' },
+          { ...stored, vatId: 'CHE123456789' },
+          { country: 'CH' },
+        ),
+      ).toEqual({ vatId: 'CHE123456789' });
+    });
+
+    it('DE: unchanged — any short string is accepted as before', () => {
+      expect(
+        filterOrganizationSettingsUpdate({ vatId: 'de 123' }, stored, {
+          country: 'DE',
+        }),
+      ).toEqual({ vatId: 'de 123' });
+      expect(
+        filterOrganizationSettingsUpdate(
+          { vatId: 'CHE-123.456.789 VAT' },
+          stored,
+        ),
+      ).toEqual({ vatId: 'CHE-123.456.789 VAT' });
+    });
+  });
 });

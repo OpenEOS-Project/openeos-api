@@ -24,6 +24,7 @@ import {
   buildReceiptTax,
   printableItemRate,
   cashChange,
+  receiptTaxLabel,
   vatExemptNotice,
   receiptTokenBlock,
   withoutSinglePurposeTax,
@@ -262,7 +263,7 @@ export class OrderPrintService {
   ): Promise<Record<string, unknown> | undefined> {
     const org = await this.organizationRepository.findOne({
       where: { id: organizationId },
-      select: ['id', 'name', 'settings'],
+      select: ['id', 'name', 'settings', 'country'],
     });
     if (!org) return undefined;
     return organizationPrintBlock(org);
@@ -648,13 +649,6 @@ export class OrderPrintService {
     }
   }
 
-  /** `settings.vatExempt` der Organisation (fuer den § 19-Hinweis). */
-  private async orgVatExempt(
-    organizationId: string,
-  ): Promise<boolean | undefined> {
-    return (await this.orgVatSettings(organizationId)).vatExempt;
-  }
-
   /** `settings.vatExempt` und Land (Laenderregeln) der Organisation. */
   private async orgVatSettings(
     organizationId: string,
@@ -762,7 +756,9 @@ export class OrderPrintService {
       // MwSt je Satz aus den Positionen; fehlt bei steuerbefreiten
       // Organisationen ganz, damit der Bon keine MwSt-Zeile druckt.
       ...tax,
-      ...vatExemptNotice(org?.settings?.vatExempt),
+      ...vatExemptNotice(org?.settings?.vatExempt, org?.country),
+      // „MwSt“ bzw. in der Schweiz „MWST“ in den Steuerzeilen.
+      tax_label: receiptTaxLabel(org?.country),
       ...receiptTokenBlock(tokens, org?.settings?.vatExempt, orgCurrency(org)),
       // Trinkgeld steckt in GESAMT; eigene Zeile auf dem Bon — nur auf dem
       // Beleg der Zahlung, die es getragen hat.
@@ -903,7 +899,8 @@ export class OrderPrintService {
           pfand_amount: Number(refund.pfandAmount) || 0,
           tip_amount: Number(refund.tipAmount) || 0,
           tax_lines: taxLines,
-          ...vatExemptNotice(vat.vatExempt),
+          ...vatExemptNotice(vat.vatExempt, vat.country),
+          tax_label: receiptTaxLabel(vat.country),
           tax_amount: Number(refund.taxTotal) || 0,
           total: Number(refund.amount),
           payment_method: refund.paymentMethod,
@@ -973,6 +970,7 @@ export class OrderPrintService {
             select: ['id', 'name'],
           })
         : null;
+      const vat = await this.orgVatSettings(organizationId);
       await this.printJobsService.createFromWorkflow(
         organizationId,
         printerId,
@@ -982,7 +980,8 @@ export class OrderPrintService {
         {
           organization: await this.buildOrgPayload(organizationId),
           ...pfandReturnPrintData(pfandReturn),
-          ...vatExemptNotice(await this.orgVatExempt(organizationId)),
+          ...vatExemptNotice(vat.vatExempt, vat.country),
+          tax_label: receiptTaxLabel(vat.country),
           event_name: event?.name ?? null,
           device_name: data.deviceName ?? null,
           actor_name: data.actorName ?? null,
@@ -1031,6 +1030,7 @@ export class OrderPrintService {
             select: ['id', 'name'],
           })
         : null;
+      const vat = await this.orgVatSettings(organizationId);
       await this.printJobsService.createFromWorkflow(
         organizationId,
         printerId,
@@ -1039,10 +1039,7 @@ export class OrderPrintService {
         1,
         {
           organization: await this.buildOrgPayload(organizationId),
-          ...tokenTransactionPrintData(
-            tx,
-            await this.orgVatExempt(organizationId),
-          ),
+          ...tokenTransactionPrintData(tx, vat.vatExempt, vat.country),
           event_name: event?.name ?? null,
           device_name: data.deviceName ?? null,
           actor_name: data.actorName ?? null,
@@ -1331,6 +1328,8 @@ export function tokenTransactionPrintData(
     | 'reason'
   >,
   vatExempt: boolean | undefined,
+  /** Land der Organisation (§ 19-Hinweis nur DE, „MWST“ in CH). */
+  country: string | null = null,
 ): Record<string, unknown> {
   const taxLines = tx.taxLines ?? [];
   const buyback = tx.kind === 'buyback';
@@ -1365,7 +1364,8 @@ export function tokenTransactionPrintData(
             : 'Mehrzweck-Gutschein (§ 3 Abs. 15 UStG): Die USt entsteht bei der Einloesung mit dem Satz der Ware.',
         }
       : {}),
-    ...vatExemptNotice(vatExempt),
+    ...vatExemptNotice(vatExempt, country),
+    tax_label: receiptTaxLabel(country),
     total,
     payment_method: tx.paymentMethod,
     payment_label: paymentMethodLabel(tx.paymentMethod),
