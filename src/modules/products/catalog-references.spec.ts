@@ -115,7 +115,10 @@ function products() {
   const service = new ProductsService(
     repository,
     admin,
-    {} as Repository<Organization>,
+    // ohne Organisation: EUR (Schrittpruefung der Preise greift nicht)
+    {
+      findOne: () => Promise.resolve(null),
+    } as unknown as Repository<Organization>,
     {} as Repository<StockMovement>,
     events,
     {} as Repository<Category>,

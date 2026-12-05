@@ -95,6 +95,8 @@ import {
 } from '../print-jobs/receipt-tax.util';
 import { serviceFeeOf } from '../refunds/refund-calc';
 import {
+  assertFieldsOnStep,
+  assertOnStep,
   CURRENCIES,
   orgCurrency,
   type CurrencyDefinition,
@@ -128,7 +130,10 @@ import {
 import { saveOrderWithNumbers } from '../orders/order-numbering';
 import { EventPhaseService } from '../events/event-phase.service';
 import { closedWithoutPaymentError } from '../orders/close-without-payment';
-import { planSplitPayment } from '../payments/split-payment';
+import {
+  assertFreeAmountOnStep,
+  planSplitPayment,
+} from '../payments/split-payment';
 import {
   createDeviceTableLookup,
   isClientRequestConflict,
@@ -758,6 +763,9 @@ export class DeviceApiController {
         createDto.payment.paymentMethod,
       );
     }
+    // CHF: Trinkgeld und eingetippter Rabatt in 0.05-Schritten (Design §3);
+    // die Zahlung prueft PaymentsBatchService.settle.
+    await this.assertOrderInputsOnStep(organizationId, createDto);
 
     // Bestellung, Positionen, Bestand und Summen in einer Transaktion:
     // scheitert eine Position (Bestand, Produkt), bleibt keine leere
@@ -1195,6 +1203,12 @@ export class DeviceApiController {
     assertTestPaymentAllowed(createDto.paymentMethod, [order]);
 
     const remainingAmount = Number(order.total) - Number(order.paidAmount);
+    // CHF: freier Teilbetrag und erhaltenes Bargeld in 0.05-Schritten.
+    const currency = await this.currencyOf(organizationId);
+    assertFreeAmountOnStep(createDto.amount, remainingAmount, currency);
+    if (createDto.amountReceived !== undefined) {
+      assertOnStep(createDto.amountReceived, currency, 'amountReceived');
+    }
     if (createDto.amount > remainingAmount + 0.01) {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
@@ -2312,6 +2326,30 @@ export class DeviceApiController {
         where: { id: organizationId },
         select: OPERATING_MODE_SELECT,
       }),
+    );
+  }
+
+  private async currencyOf(
+    organizationId: string,
+  ): Promise<CurrencyDefinition> {
+    return orgCurrency(
+      await this.organizationRepository.findOne({
+        where: { id: organizationId },
+        select: { id: true, settings: true },
+      }),
+    );
+  }
+
+  /** CHF: Trinkgeld und Rabatt einer neuen Bestellung in 0.05-Schritten. */
+  private async assertOrderInputsOnStep(
+    organizationId: string,
+    dto: Pick<CreateDeviceOrderDto, 'tipAmount' | 'discountAmount'>,
+  ): Promise<void> {
+    if (!dto.tipAmount && !dto.discountAmount) return;
+    assertFieldsOnStep(
+      dto,
+      ['tipAmount', 'discountAmount'],
+      await this.currencyOf(organizationId),
     );
   }
 

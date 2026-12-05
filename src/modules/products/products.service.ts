@@ -18,7 +18,11 @@ import {
   Category,
   PfandType,
 } from '../../database/entities';
-import { formatMoney, orgCurrency } from '../../common/currency';
+import {
+  type CurrencyDefinition,
+  formatMoney,
+  orgCurrency,
+} from '../../common/currency';
 import { Organization } from '../../database/entities/organization.entity';
 import {
   PRODUCT_HIDDEN_TAX_LABEL,
@@ -35,6 +39,10 @@ import {
 import { CreateProductDto, UpdateProductDto, AdjustStockDto } from './dto';
 import { ImportProductsDto } from './dto/import-products.dto';
 import { parseProductCsv } from './product-csv';
+import {
+  assertProductAmountsOnStep,
+  csvRowStepProblem,
+} from './product-amount-step';
 import {
   assertReferencesInOrganization,
   type ReferenceCheck,
@@ -95,6 +103,7 @@ export class ProductsService {
       'products',
     );
     await this.assertTaxRateAllowed(event.organizationId, createDto.taxRate);
+    await this.assertAmountsOnStep(event.organizationId, [createDto]);
     await this.assertReferences(event, [createDto]);
 
     const product = this.productRepository.create({
@@ -176,6 +185,7 @@ export class ProductsService {
       'products',
     );
     await this.assertTaxRateAllowed(event.organizationId, updateDto.taxRate);
+    await this.assertAmountsOnStep(event.organizationId, [updateDto]);
     await this.assertReferences(event, [updateDto]);
 
     const product = await this.findOne(eventId, productId, user);
@@ -233,6 +243,10 @@ export class ProductsService {
       const allowed = await this.allowedTaxRates(event.organizationId);
       for (const rate of rates) assertTaxRateIn(allowed, rate);
     }
+    await this.assertAmountsOnStep(
+      event.organizationId,
+      [...batch.create, ...batch.update].map(({ dto }) => dto),
+    );
     // Kategorien prueft die Transaktion (dort entstehen auch neue);
     // Pfand-Typ und Station muessen schon vorher passen.
     await this.assertReferences(
@@ -563,6 +577,8 @@ export class ProductsService {
       existingPfand.map((p) => [roundAmount(Number(p.amount)), p]),
     );
 
+    const currency = await this.currencyOf(event.organizationId);
+
     // Collect new categories/pfand the import would introduce (preview + plan).
     const newCategoryNames: string[] = [];
     const seenNewCategory = new Set<string>();
@@ -573,9 +589,11 @@ export class ProductsService {
       let action: 'create' | 'update' | 'skip' | 'error';
       let message: string | undefined;
 
-      if (row.error) {
+      // CHF: Preis, Pfand und Aufpreise in 0.05-Schritten (Design §3).
+      const error = row.error ?? csvRowStepProblem(row, currency);
+      if (error) {
         action = 'error';
-        message = row.error;
+        message = error;
       } else {
         const catKey = row.category.trim().toLowerCase();
         if (!categoryByName.has(catKey) && !seenNewCategory.has(catKey)) {
@@ -609,12 +627,6 @@ export class ProductsService {
       error: plan.filter((p) => p.action === 'error').length,
     };
 
-    const currency = orgCurrency(
-      await this.organizationRepository.findOne({
-        where: { id: event.organizationId },
-        select: { id: true, settings: true },
-      }),
-    );
     const pfandName = (amount: number) =>
       `Pfand ${formatMoney(amount, currency)}`;
 
@@ -759,6 +771,33 @@ export class ProductsService {
     }
 
     return event;
+  }
+
+  private async currencyOf(
+    organizationId: string,
+  ): Promise<CurrencyDefinition> {
+    return orgCurrency(
+      await this.organizationRepository.findOne({
+        where: { id: organizationId },
+        select: { id: true, settings: true },
+      }),
+    );
+  }
+
+  /**
+   * CHF: Preis und Aufpreise in 0.05-Schritten (Design §3). Die
+   * Organisation wird nur geladen, wenn ein Betrag mitkommt.
+   */
+  private async assertAmountsOnStep(
+    organizationId: string,
+    dtos: readonly { price?: unknown; options?: unknown }[],
+  ): Promise<void> {
+    const withAmounts = dtos.filter(
+      (dto) => dto.price !== undefined || dto.options !== undefined,
+    );
+    if (withAmounts.length === 0) return;
+    const currency = await this.currencyOf(organizationId);
+    for (const dto of withAmounts) assertProductAmountsOnStep(dto, currency);
   }
 
   /**

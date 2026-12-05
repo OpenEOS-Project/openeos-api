@@ -16,6 +16,7 @@ import {
   OrganizationRole,
 } from '../../database/entities/user-organization.entity';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
+import { assertOnStep, orgCurrency } from '../../common/currency';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
 import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { CreatePfandTypeDto, UpdatePfandTypeDto } from './dto';
@@ -41,8 +42,11 @@ export class PfandTypesService {
     user: User,
   ): Promise<PfandType> {
     await this.checkPermission(organizationId, user.id);
+    const organization = await this.loadOrganization(organizationId);
+    // CHF: Pfand in 0.05-Schritten (Design §3).
+    assertOnStep(createDto.amount, orgCurrency(organization), 'amount');
     const vatRate =
-      (await this.resolveVatRate(organizationId, createDto.vatRate, true)) ?? 0;
+      (await this.resolveVatRate(organization, createDto.vatRate, true)) ?? 0;
 
     const pfandType = this.pfandTypeRepository.create({
       organizationId,
@@ -138,8 +142,12 @@ export class PfandTypesService {
     await this.checkPermission(organizationId, user.id);
 
     const pfandType = await this.findOne(organizationId, pfandTypeId, user);
+    const organization = await this.loadOrganization(organizationId);
+    if (updateDto.amount !== undefined) {
+      assertOnStep(updateDto.amount, orgCurrency(organization), 'amount');
+    }
     const vatRate = await this.resolveVatRate(
-      organizationId,
+      organization,
       updateDto.vatRate,
       false,
     );
@@ -173,6 +181,15 @@ export class PfandTypesService {
     this.logger.log(`Pfand type deleted: ${pfandType.name} (${pfandTypeId})`);
   }
 
+  private async loadOrganization(
+    organizationId: string,
+  ): Promise<Organization | null> {
+    return this.pfandTypeRepository.manager.findOne(Organization, {
+      where: { id: organizationId },
+      select: { id: true, country: true, settings: true },
+    });
+  }
+
   /**
    * Satz einer Pfandart nach den Regeln des Landes der Organisation
    * (Design §4a):
@@ -188,17 +205,10 @@ export class PfandTypesService {
    * Liefert den zu speichernden Satz oder `undefined` (unveraendert).
    */
   private async resolveVatRate(
-    organizationId: string,
+    organization: Organization | null,
     requested: number | null | undefined,
     creating: boolean,
   ): Promise<number | undefined> {
-    const organization = await this.pfandTypeRepository.manager.findOne(
-      Organization,
-      {
-        where: { id: organizationId },
-        select: { id: true, country: true, settings: true },
-      },
-    );
     const given = requested !== undefined && requested !== null;
     if (!vatRulesFor(organization?.country).pfandTaxable) {
       if (given) {

@@ -9,6 +9,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
+import { assertOnStep, orgCurrency } from '../../common/currency';
 import { OPERATING_MODE_SELECT } from '../../common/utils/operating-mode.util';
 import { Category } from '../../database/entities/category.entity';
 import { Event } from '../../database/entities/event.entity';
@@ -114,6 +115,7 @@ export class TokenTypesService {
       eventId: dto.eventId ?? null,
       allowedCategoryIds: dto.allowedCategoryIds ?? [],
       allowedProductIds: dto.allowedProductIds ?? [],
+      valueGiven: true,
     });
     const type = this.tokenTypeRepository.create({
       organizationId,
@@ -172,7 +174,10 @@ export class TokenTypesService {
         });
       }
     }
-    const values = await this.validated(organizationId, next);
+    const values = await this.validated(organizationId, {
+      ...next,
+      valueGiven: dto.value !== undefined,
+    });
     Object.assign(type, values);
     if (dto.color !== undefined) type.color = dto.color;
     if (dto.buybackAllowed !== undefined)
@@ -250,6 +255,8 @@ export class TokenTypesService {
       eventId: string | null;
       allowedCategoryIds: string[];
       allowedProductIds: string[];
+      /** Nennwert gesendet: auf dem Schritt pruefen (alte Werte bleiben). */
+      valueGiven: boolean;
     },
   ): Promise<{
     name: string;
@@ -264,6 +271,11 @@ export class TokenTypesService {
       where: { id: organizationId },
       select: { id: true, settings: true, country: true },
     });
+    // CHF: Nennwert in 0.05-Schritten (Design §3). Markenverkauf wird
+    // nicht gerundet — diese Pruefung haelt ihn auf dem Schritt.
+    if (input.valueGiven) {
+      assertOnStep(Number(input.value), orgCurrency(organization), 'value');
+    }
     const kind = input.kind ?? defaultTokenKind(organization?.country);
     const categories = [...new Set(input.allowedCategoryIds)];
     const products = [...new Set(input.allowedProductIds)];

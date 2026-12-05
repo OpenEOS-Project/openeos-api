@@ -19,7 +19,7 @@ import {
 } from '../../common/utils/operating-mode.util';
 import { assertSumUpAllowedInMode } from '../../common/utils/sumup-test-mode.util';
 import { Event, EventStatus } from '../../database/entities/event.entity';
-import { formatMoney, orgCurrency } from '../../common/currency';
+import { assertOnStep, formatMoney, orgCurrency } from '../../common/currency';
 import { Organization } from '../../database/entities/organization.entity';
 import { TokenType } from '../../database/entities/token-type.entity';
 import {
@@ -231,6 +231,13 @@ export class TokenTransactionsService {
     } else if (paymentMethod === 'sumup_terminal') {
       assertIntegrationEnabled(organization?.settings, 'sumup');
     }
+    // CHF: erhaltenes Bargeld in 0.05-Schritten (Design §3).
+    const amountReceived = sale
+      ? (dto as CreateTokenSaleDto).amountReceived
+      : undefined;
+    if (amountReceived !== undefined && amountReceived !== null) {
+      assertOnStep(amountReceived, currency, 'amountReceived');
+    }
 
     const event = dto.eventId
       ? await this.manager.findOne(Event, {
@@ -328,9 +335,6 @@ export class TokenTransactionsService {
         message: 'Wähle mindestens eine Marke.',
       });
     }
-    const amountReceived = sale
-      ? (dto as CreateTokenSaleDto).amountReceived
-      : undefined;
     if (
       paymentMethod === 'cash' &&
       amountReceived !== undefined &&

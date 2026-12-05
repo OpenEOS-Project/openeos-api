@@ -813,26 +813,73 @@ describe('PaymentsBatchService.payBatch — CHF rounding', () => {
     );
   });
 
-  it('an off-step discount (0.53) still leaves every order on the step', async () => {
-    const { db, pay } = swiss();
-    threeOrders(db, [
-      ['o1', 4.3, 4.3, 0],
-      ['o2', 4.3, 4.3, 0],
-      ['o3', 3.7, 3.7, 0],
-    ]);
-
-    const result = await pay({
-      orderIds: ['o1', 'o2', 'o3'],
-      paymentMethod: PaymentMethod.CARD,
-      discountAmount: 0.53,
+  /*
+   * Eingaben an der Kasse in 0.05-Schritten (Design §3): erhaltenes
+   * Bargeld, Trinkgeld und eingetippter Rabatt. Abgelehnt wird vor jeder
+   * Buchung (400 AMOUNT_NOT_ON_STEP).
+   */
+  describe('till inputs in 0.05 steps', () => {
+    const notOnStep = (field: string) => ({
+      status: 400,
+      response: {
+        code: 'AMOUNT_NOT_ON_STEP',
+        message: `«${field}» muss ein Vielfaches von CHF 0.05 sein.`,
+        params: { field, step: 0.05 },
+      },
     });
 
-    // 3,70 − 0,53 = 3,17 → 3,15
-    expect(byId(db.orders, 'o3')).toMatchObject({
-      roundingAmount: -0.02,
-      total: 3.15,
+    it('amountReceived 20.02 is rejected, nothing is booked', async () => {
+      const { db, pay } = swiss();
+      threeOrders(db, [['o1', 4.3, 4.3, 0]]);
+      await expect(
+        pay({ orderIds: ['o1'], amountReceived: 20.02 }),
+      ).rejects.toMatchObject(notOnStep('amountReceived'));
+      expect(db.payments).toHaveLength(0);
+      expect(byId(db.orders, 'o1').paymentStatus).toBe(PaymentStatus.UNPAID);
     });
-    expect(result.totalPaid).toBe(11.75);
+
+    it('tipAmount 0.50 is fine, 0.52 is rejected', async () => {
+      const { db, pay } = swiss();
+      threeOrders(db, [['o1', 4.3, 4.3, 0]]);
+      await expect(
+        pay({ orderIds: ['o1'], tipAmount: 0.52 }),
+      ).rejects.toMatchObject(notOnStep('tipAmount'));
+      expect(db.payments).toHaveLength(0);
+
+      await pay({ orderIds: ['o1'], tipAmount: 0.5, amountReceived: 5 });
+      expect(byId(db.orders, 'o1')).toMatchObject({
+        tipAmount: 0.5,
+        total: 4.8,
+        paymentStatus: PaymentStatus.PAID,
+      });
+    });
+
+    it('a cashier-typed discount 0.53 is rejected', async () => {
+      const { db, pay } = swiss();
+      threeOrders(db, [['o1', 4.3, 4.3, 0]]);
+      await expect(
+        pay({
+          orderIds: ['o1'],
+          paymentMethod: PaymentMethod.CARD,
+          discountAmount: 0.53,
+        }),
+      ).rejects.toMatchObject(notOnStep('discountAmount'));
+      expect(db.payments).toHaveLength(0);
+      expect(byId(db.orders, 'o1').discountAmount).toBe(0);
+    });
+
+    it('EUR is not affected (amountReceived 20.02, tip 0.52, discount 0.53)', async () => {
+      const { db, pay } = setup();
+      db.orders.push(order('o1'));
+      db.items.push(item('i1', 'o1'));
+      const result = await pay({
+        orderIds: ['o1'],
+        amountReceived: 20.02,
+        tipAmount: 0.52,
+        discountAmount: 0.53,
+      });
+      expect(result.totalPaid).toBe(9.99);
+    });
   });
 
   /*

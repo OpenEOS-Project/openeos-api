@@ -12,7 +12,11 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { DataSource, In, type EntityManager } from 'typeorm';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
-import { formatMoney, orgCurrency } from '../../common/currency';
+import {
+  assertFieldsOnStep,
+  formatMoney,
+  orgCurrency,
+} from '../../common/currency';
 import {
   Order,
   OrderStatus,
@@ -311,6 +315,13 @@ export class PaymentsBatchService {
       assertIntegrationEnabled(organization?.settings, 'sumup');
     }
     if (!tokensOnly) assertCashAllowed(organization, dto.paymentMethod);
+    // Eingaben an der Kasse in 0.05-Schritten (CHF, Design §3), vor jeder
+    // Buchung: erhaltenes Bargeld, Trinkgeld, eingetippter Rabatt.
+    assertFieldsOnStep(
+      dto,
+      ['amountReceived', 'tipAmount', 'discountAmount'],
+      orgCurrency(organization),
+    );
 
     const locked = await manager.find(Order, {
       where: { id: In(dto.orderIds), organizationId },

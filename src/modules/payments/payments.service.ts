@@ -38,7 +38,8 @@ import {
 } from '../../common/utils/operating-mode.util';
 import { closedWithoutPaymentError } from '../orders/close-without-payment';
 import { assertMayManageOrders } from '../orders/order-permissions';
-import { planSplitPayment } from './split-payment';
+import { assertFreeAmountOnStep, planSplitPayment } from './split-payment';
+import { assertOnStep, orgCurrency } from '../../common/currency';
 import { assertPaymentsAllowed } from '../../common/utils/operating-mode.util';
 import { assertIntegrationEnabled } from '../integrations/integration-catalog';
 import { assertTestPaymentAllowed } from '../../common/utils/test-payment.util';
@@ -107,6 +108,17 @@ export class PaymentsService {
     assertTestPaymentAllowed(createDto.paymentMethod, [order]);
 
     const remainingAmount = Number(order.total) - Number(order.paidAmount);
+    // CHF: freier Teilbetrag und erhaltenes Bargeld in 0.05-Schritten.
+    const currency = orgCurrency(
+      await this.organizationRepository.findOne({
+        where: { id: organizationId },
+        select: { id: true, settings: true },
+      }),
+    );
+    assertFreeAmountOnStep(createDto.amount, remainingAmount, currency);
+    if (createDto.amountReceived !== undefined) {
+      assertOnStep(createDto.amountReceived, currency, 'amountReceived');
+    }
     if (createDto.amount > remainingAmount) {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,

@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
+import { assertOnStep, type CurrencyDefinition } from '../../common/currency';
 import { OrderStatus } from '../../database/entities/order.entity';
 import { OrderItemStatus } from '../../database/entities/order-item.entity';
 
@@ -49,6 +50,21 @@ function invalid(
     message,
     ...(params ? { params } : {}),
   });
+}
+
+/**
+ * Freier Teilbetrag (`POST …/payments` ohne Positionen) in 0.05-Schritten
+ * (CHF, Design §3). Begleicht er die Bestellung genau, darf er krumm sein:
+ * er ist dann der Rest nach einer Teilung nach Positionen, deren Teile
+ * hier nicht abgelehnt werden.
+ */
+export function assertFreeAmountOnStep(
+  amount: number,
+  remaining: number,
+  currency: CurrencyDefinition,
+): void {
+  if (Math.round(amount * 100) === Math.round(remaining * 100)) return;
+  assertOnStep(amount, currency, 'amount');
 }
 
 /**
