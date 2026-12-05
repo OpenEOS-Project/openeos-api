@@ -29,18 +29,41 @@ const create = (over: Record<string, unknown>) => ({
   ...over,
 });
 
+/** Wie `invalidWhereValuesBehavior` der Anwendung: rohes null/undefined wirft. */
+function noNull(where: Record<string, unknown>) {
+  for (const [k, v] of Object.entries(where)) {
+    if (v === null || v === undefined) {
+      throw new Error(
+        `Null value encountered in property '${k}' of a where condition`,
+      );
+    }
+  }
+}
+
 function setup(rows: TaxRate[]) {
   const audit: Record<string, unknown>[] = [];
   const manager = {
+    find: jest.fn(
+      (_e: unknown, { where }: { where: Record<string, unknown> }) => {
+        noNull(where);
+        return Promise.resolve(
+          rows
+            .filter((r) =>
+              Object.entries(where).every(([k, v]) => r[k as 'id'] === v),
+            )
+            .sort((x, y) => x.validFrom.localeCompare(y.validFrom)),
+        );
+      },
+    ),
     findOne: jest.fn(
-      (_e: unknown, { where }: { where: Record<string, unknown> }) =>
-        Promise.resolve(
+      (_e: unknown, { where }: { where: Record<string, unknown> }) => {
+        noNull(where);
+        return Promise.resolve(
           rows.find((r) =>
-            Object.entries(where).every(([k, v]) =>
-              k === 'validTo' ? r.validTo === null : r[k as 'id'] === v,
-            ),
+            Object.entries(where).every(([k, v]) => r[k as 'id'] === v),
           ) ?? null,
-        ),
+        );
+      },
     ),
     update: jest.fn((_e: unknown, id: string, patch: Partial<TaxRate>) => {
       Object.assign(rows.find((r) => r.id === id)!, patch);
@@ -107,6 +130,32 @@ describe('TaxRatesAdminService', () => {
     await expect(
       service.create(create({}), admin, client),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects overlap with an already closed latest row (CH special 3.8)', async () => {
+    const { service } = setup([
+      row({ id: 's', rate: 3.8, labelKey: 'special', validTo: '2028-01-01' }),
+    ]);
+    await expect(
+      service.create(
+        create({ labelKey: 'special', rate: 3.5, validFrom: '2027-06-01' }),
+        admin,
+        client,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('allows a gap after an already closed latest row', async () => {
+    const { service, rows } = setup([
+      row({ id: 's', rate: 3.8, labelKey: 'special', validTo: '2028-01-01' }),
+    ]);
+    const created = await service.create(
+      create({ labelKey: 'special', rate: 3.5, validFrom: '2029-01-01' }),
+      admin,
+      client,
+    );
+    expect(created.validFrom).toBe('2029-01-01');
+    expect(rows[0].validTo).toBe('2028-01-01');
   });
 
   it('closes a rate and audits it', async () => {

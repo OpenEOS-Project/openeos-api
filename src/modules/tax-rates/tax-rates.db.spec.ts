@@ -3,6 +3,7 @@ import * as path from 'path';
 import { DataSource } from 'typeorm';
 
 import { TaxRate } from '../../database/entities/tax-rate.entity';
+import { TaxRatesAdminService } from './tax-rates-admin.service';
 import { TaxRatesService } from './tax-rates.service';
 
 /**
@@ -85,5 +86,61 @@ describeWithDb('Steuersaetze against Postgres', () => {
          VALUES ('DE', 19, 'standard', '2007-01-01')`,
       ),
     ).rejects.toThrow();
+  });
+
+  describe('admin create and close', () => {
+    const admin = { id: '00000000-0000-0000-0000-000000000001' } as never;
+    const client = { ipAddress: '127.0.0.1' };
+    let admins: TaxRatesAdminService;
+
+    beforeAll(async () => {
+      admins = new TaxRatesAdminService(ds);
+      await ds.query(
+        `INSERT INTO users (id, email, password_hash, first_name, last_name)
+         VALUES ($1, 'tax-admin@example.org', 'x', 'Test', 'Admin')
+         ON CONFLICT DO NOTHING`,
+        [(admin as { id: string }).id],
+      );
+    });
+
+    afterAll(async () => {
+      await ds.query(`DELETE FROM tax_rates WHERE country = 'LI'`);
+      await ds.query(
+        `DELETE FROM admin_audit_logs WHERE resource_type = 'tax_rate'`,
+      );
+      await ds.query(`DELETE FROM users WHERE email = 'tax-admin@example.org'`);
+    });
+
+    it('creates a successor against the real null-handling and closes the open row', async () => {
+      await ds.query(
+        `INSERT INTO tax_rates (country, rate, label_key, valid_from)
+         VALUES ('LI', 8.1, 'standard', '2024-01-01')`,
+      );
+      const created = await admins.create(
+        {
+          country: 'LI',
+          rate: 8.5,
+          labelKey: 'standard',
+          validFrom: '2099-01-01',
+        },
+        admin,
+        client,
+      );
+      const rows = await ds.getRepository(TaxRate).find({
+        where: { country: 'LI', labelKey: 'standard' },
+        order: { validFrom: 'ASC' },
+      });
+      expect(rows.map((r) => [Number(r.rate), r.validTo])).toEqual([
+        [8.1, '2099-01-01'],
+        [8.5, null],
+      ]);
+      const closed = await admins.close(
+        created.id,
+        { validTo: '2100-01-01' },
+        admin,
+        client,
+      );
+      expect(closed.validTo).toBe('2100-01-01');
+    });
   });
 });

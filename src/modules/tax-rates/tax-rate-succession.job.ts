@@ -15,13 +15,18 @@ import { Event } from '../../database/entities/event.entity';
 import { Organization } from '../../database/entities/organization.entity';
 import { PfandType } from '../../database/entities/pfand-type.entity';
 import { Product } from '../../database/entities/product.entity';
-import { TaxRate } from '../../database/entities/tax-rate.entity';
+import {
+  TAX_LABEL_KEYS,
+  TaxRate,
+} from '../../database/entities/tax-rate.entity';
 import { TokenType } from '../../database/entities/token-type.entity';
 import { DEFAULT_TIMEZONE, localDate } from './tax-rates.service';
 
-interface Succession {
-  old: TaxRate;
-  next: TaxRate;
+interface Move {
+  country: string;
+  labelKey: string;
+  from: number;
+  to: number;
 }
 
 /**
@@ -54,23 +59,22 @@ export class TaxRateSuccessionJob {
 
   async run(now: Date = new Date()): Promise<void> {
     const rates = await this.dataSource.getRepository(TaxRate).find();
-    const successions = this.successions(rates);
-    const countries = [...new Set(successions.map((s) => s.old.country))];
+    const countries = [...new Set(rates.map((r) => r.country))];
 
     for (const country of countries) {
+      const forCountry = rates.filter((r) => r.country === country);
       const orgs = await this.dataSource
         .getRepository(Organization)
         .find({ where: { country } });
-      const forCountry = successions.filter((s) => s.old.country === country);
       for (const org of orgs) {
         const today = localDate(
           now,
           org.settings?.timezone || DEFAULT_TIMEZONE,
         );
-        const due = forCountry.filter((s) => String(s.next.validFrom) <= today);
-        if (due.length === 0) continue;
+        const moves = this.movesFor(forCountry, today);
+        if (moves.length === 0) continue;
         try {
-          await this.applyToOrganization(org.id, due);
+          await this.applyToOrganization(org.id, moves);
         } catch (error) {
           this.logger.error(
             `Tax rate succession failed for organization ${org.id}: ${(error as Error).message}`,
@@ -80,29 +84,42 @@ export class TaxRateSuccessionJob {
     }
   }
 
-  /** Alte Zeile mit Nachfolger (gleiches Land und Label, `valid_from` = `valid_to`), aufsteigend. */
-  private successions(rates: TaxRate[]): Succession[] {
-    const result: Succession[] = [];
-    for (const old of rates) {
-      if (old.validTo == null) continue;
-      const next = rates.find(
-        (r) =>
-          r.country === old.country &&
-          r.labelKey === old.labelKey &&
-          String(r.validFrom) === String(old.validTo),
-      );
-      if (next && Number(next.rate) !== Number(old.rate)) {
-        result.push({ old, next });
+  /**
+   * Je Label: Ziel ist der heute gueltige Satz. Verschoben wird ein Satz,
+   * der fuer das Label schon beendet ist, heute fuer kein Label des Landes
+   * gilt und vom Ziel abweicht. Ein Satz, der heute (unter irgendeinem
+   * Label) gilt, bleibt, auch wenn er frueher einmal abgeloest wurde.
+   */
+  private movesFor(rates: TaxRate[], today: string): Move[] {
+    const current = (r: TaxRate) =>
+      String(r.validFrom) <= today &&
+      (r.validTo == null || String(r.validTo) > today);
+    const currentRates = new Set(
+      rates.filter(current).map((r) => Number(r.rate)),
+    );
+    const moves: Move[] = [];
+    for (const labelKey of TAX_LABEL_KEYS) {
+      const own = rates.filter((r) => r.labelKey === labelKey);
+      const target = own.find(current);
+      if (!target) continue;
+      const to = Number(target.rate);
+      const from = [
+        ...new Set(
+          own
+            .filter((r) => r.validTo != null && String(r.validTo) <= today)
+            .map((r) => Number(r.rate)),
+        ),
+      ].filter((rate) => rate !== to && !currentRates.has(rate));
+      for (const rate of from) {
+        moves.push({ country: target.country, labelKey, from: rate, to });
       }
     }
-    return result.sort((a, b) =>
-      String(a.next.validFrom).localeCompare(String(b.next.validFrom)),
-    );
+    return moves;
   }
 
   private async applyToOrganization(
     organizationId: string,
-    due: Succession[],
+    moves: Move[],
   ): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
       const events = await manager.find(Event, {
@@ -113,9 +130,7 @@ export class TaxRateSuccessionJob {
       const eventIds = events.map((e) => e.id);
       const changes: Record<string, unknown>[] = [];
 
-      for (const { old, next } of due) {
-        const from = Number(old.rate);
-        const to = Number(next.rate);
+      for (const { country, labelKey, from, to } of moves) {
         const products = eventIds.length
           ? ((
               await manager.update(
@@ -143,8 +158,8 @@ export class TaxRateSuccessionJob {
           ).affected ?? 0;
         if (products + pfandTypes + tokenTypes > 0) {
           changes.push({
-            country: old.country,
-            labelKey: old.labelKey,
+            country,
+            labelKey,
             from,
             to,
             products,

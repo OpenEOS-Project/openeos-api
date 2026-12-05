@@ -95,12 +95,20 @@ export class TaxRatesAdminService {
     }
 
     return this.dataSource.transaction(async (manager) => {
-      const open = await manager.findOne(TaxRate, {
-        where: { country, labelKey: input.labelKey, validTo: null as never },
+      const rows = await manager.find(TaxRate, {
+        where: { country, labelKey: input.labelKey },
+        order: { validFrom: 'ASC' },
       });
+      const open = rows.find((r) => r.validTo == null) ?? null;
       if (open && String(open.validFrom) >= validFrom) {
         throw invalid(
           'validFrom muss nach dem Beginn des aktuellen Satzes liegen.',
+        );
+      }
+      const latest = rows[rows.length - 1];
+      if (!open && latest?.validTo && validFrom < String(latest.validTo)) {
+        throw invalid(
+          'validFrom darf sich nicht mit dem bisherigen Satz überschneiden.',
         );
       }
       if (open) {

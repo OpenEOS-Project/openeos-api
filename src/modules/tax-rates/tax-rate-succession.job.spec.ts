@@ -38,7 +38,10 @@ const RATES = [
   rate({ id: 'e', country: 'DE', rate: 20, validFrom: '2031-01-01' }),
 ];
 
-function setup() {
+function setup(
+  rates: TaxRate[] = RATES,
+  extra: { products?: { id: string; eventId: string; taxRate: number }[] } = {},
+) {
   const orgs = [
     { id: 'ch', country: 'CH', settings: { timezone: 'Europe/Zurich' } },
     { id: 'de', country: 'DE', settings: {} },
@@ -47,7 +50,7 @@ function setup() {
     { id: 'ev-ch', organizationId: 'ch' },
     { id: 'ev-de', organizationId: 'de' },
   ];
-  const products = [
+  const products = extra.products ?? [
     { id: 'p1', eventId: 'ev-ch', taxRate: 8.1 },
     { id: 'p2', eventId: 'ev-ch', taxRate: 2.6 },
     { id: 'p3', eventId: 'ev-de', taxRate: 19 },
@@ -89,6 +92,8 @@ function setup() {
       ) => {
         const hits = (tables.get(entity) ?? []).filter((r) =>
           Object.entries(where).every(([k, v]) => {
+            if (v === null || v === undefined)
+              throw new Error(`Null value in ${k}`);
             const x = val(v);
             if (Array.isArray(x)) return x.includes(r[k]);
             if (typeof x === 'string') return r[k] === x;
@@ -110,7 +115,7 @@ function setup() {
       find: ({ where }: { where?: { country?: string } } = {}) =>
         Promise.resolve(
           entity === TaxRate
-            ? RATES
+            ? rates
             : entity === Organization
               ? orgs.filter((o) => o.country === where?.country)
               : [],
@@ -175,5 +180,92 @@ describe('TaxRateSuccessionJob', () => {
     await job.run(at);
     expect(products.map((p) => p.taxRate)).toEqual([8.5, 2.6, 19]);
     expect(audit).toHaveLength(1);
+  });
+
+  it('A to B to A: ends on A and a second run changes nothing', async () => {
+    const chain = [
+      rate({
+        id: '1',
+        country: 'DE',
+        rate: 19,
+        validFrom: '2007-01-01',
+        validTo: '2020-07-01',
+      }),
+      rate({
+        id: '2',
+        country: 'DE',
+        rate: 16,
+        validFrom: '2020-07-01',
+        validTo: '2021-01-01',
+      }),
+      rate({ id: '3', country: 'DE', rate: 19, validFrom: '2021-01-01' }),
+    ];
+    const products = [
+      { id: 'a', eventId: 'ev-de', taxRate: 19 },
+      { id: 'b', eventId: 'ev-de', taxRate: 16 },
+    ];
+    const { job, products: rows, audit } = setup(chain, { products });
+    const at = new Date('2026-12-05T12:00:00Z');
+    await job.run(at);
+    await job.run(at);
+    await job.run(at);
+    expect(rows.map((p) => p.taxRate)).toEqual([19, 19]);
+    expect(audit).toHaveLength(1);
+  });
+
+  it('never moves a rate that is currently valid under another label', async () => {
+    const rates = [
+      rate({
+        id: '1',
+        country: 'DE',
+        rate: 7,
+        labelKey: 'reduced',
+        validFrom: '2007-01-01',
+        validTo: '2020-01-01',
+      }),
+      rate({
+        id: '2',
+        country: 'DE',
+        rate: 5,
+        labelKey: 'reduced',
+        validFrom: '2020-01-01',
+      }),
+      rate({
+        id: '3',
+        country: 'DE',
+        rate: 7,
+        labelKey: 'special',
+        validFrom: '2020-01-01',
+      }),
+    ];
+    const products = [{ id: 'a', eventId: 'ev-de', taxRate: 7 }];
+    const { job, products: rows, audit } = setup(rates, { products });
+    await job.run(new Date('2026-12-05T12:00:00Z'));
+    expect(rows[0].taxRate).toBe(7);
+    expect(audit).toHaveLength(0);
+  });
+
+  it('treats the first later row after a gap as successor (CH special 3.8)', async () => {
+    const rates = [
+      rate({
+        id: '1',
+        country: 'CH',
+        rate: 3.8,
+        labelKey: 'special',
+        validFrom: '2024-01-01',
+        validTo: '2028-01-01',
+      }),
+      rate({
+        id: '2',
+        country: 'CH',
+        rate: 3.5,
+        labelKey: 'special',
+        validFrom: '2029-01-01',
+      }),
+    ];
+    const products = [{ id: 'a', eventId: 'ev-ch', taxRate: 3.8 }];
+    const { job, products: rows } = setup(rates, { products });
+    await job.run(new Date('2029-06-01T12:00:00Z'));
+    expect(rows[0].taxRate).toBe(3.5);
   });
 });
