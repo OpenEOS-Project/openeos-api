@@ -51,6 +51,7 @@ import type { OrderEventType } from '../../database/entities/order-event.entity'
 import { StockMovementType } from '../../database/entities/stock-movement.entity';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import {
+  assertOnStep,
   CURRENCIES,
   formatMoney,
   orgCurrency,
@@ -658,6 +659,14 @@ export class RefundsService {
       await this.lockOrder(manager, actor.organizationId, orderId);
     // Laenderregeln (Schweiz: Pfand und Trinkgeld ohne MWST).
     const vatRules = vatRulesFor(organization?.country);
+    // Rundungsschritt der Waehrung in Cent (CHF 5, EUR 1).
+    const currency = orgCurrency(organization);
+    const stepCents = Math.round(currency.roundingStep * 100);
+    // Nur mit Rundung (CHF) in fester Reihenfolge (`inItemOrder`), damit die
+    // Rundung beim selben Satz landet wie auf dem Bon. Ohne Rundung (EUR)
+    // bleibt die Reihenfolge des Laders: der Rabatt-Cent bei Gleichstand
+    // wie beim Verkauf (Bon, TSE).
+    const compositionItems = () => (stepCents > 1 ? inItemOrder(items) : items);
 
     const payments = await manager.find(Payment, {
       where: { orderId: order.id },
@@ -689,9 +698,7 @@ export class RefundsService {
 
     // Was ist noch „verkauft“: aktuelle Zusammensetzung abzueglich der
     // Kulanz-Erstattungen (Storno-Erstattungen stecken schon in der Summe).
-    // Positionen in fester Reihenfolge (`inItemOrder`): die Rundung landet
-    // beim selben Satz wie auf dem Bon, auch bei Gleichstand.
-    const before = orderComposition(inItemOrder(items), order);
+    const before = orderComposition(compositionItems(), order);
     let goodwill = emptyComposition();
     for (const r of priorRefunds) {
       if (r.kind !== 'refund') continue;
@@ -712,6 +719,8 @@ export class RefundsService {
     let cancelled: CancelResult | null = null;
 
     if (dto.mode === 'amount') {
+      // CHF: freier Betrag in 0.05-Schritten (sonst bliebe ein krummer Rest).
+      assertOnStep(dto.amount ?? 0, currency, 'amount');
       refundCents = cents(dto.amount ?? 0);
       if (refundCents > held)
         throw this.exceeds(held, orgCurrency(organization));
@@ -749,7 +758,7 @@ export class RefundsService {
         vatRulesFor(organization?.country),
         orgCurrency(organization),
       );
-      const after = orderComposition(inItemOrder(items), order);
+      const after = orderComposition(compositionItems(), order);
       // Bei `full` geht alles zurueck, was noch gehalten wird (inkl.
       // Trinkgeld); sonst der Teil, den die neue Summe nicht mehr deckt.
       refundCents =
@@ -806,7 +815,7 @@ export class RefundsService {
         selections,
         result.composition,
         order,
-        Math.round(orgCurrency(organization).roundingStep * 100),
+        stepCents,
       );
       refundCents = compositionTotal(composition);
       if (refundCents > held)

@@ -213,7 +213,9 @@ export function inItemOrder<
 /**
  * Satz, dem die Rundung der Bestellung (`roundingAmount`) zugeordnet ist.
  * Gleichstand: die Position, die in `inItemOrder` zuerst kommt — gleich,
- * in welcher Reihenfolge die Positionen geladen wurden.
+ * in welcher Reihenfolge die Positionen geladen wurden. Wird nur bei einer
+ * Rundung ungleich 0 gebraucht (Bon, Marken, Erstattung in CHF) — fuer EUR
+ * aendert die Sortierung daher nichts Sichtbares.
  */
 export function roundingRateOf(
   items: (Pick<OrderItem, 'totalPrice' | 'taxRate' | 'status'> &

@@ -374,3 +374,109 @@ describe('Refund composition uses the same tie-break as the receipt', () => {
     expect(refundGross).toEqual(receiptGross);
   });
 });
+
+describe('German refunds keep the loader order for the discount remainder (no rounding)', () => {
+  it('Wurst 7 % entered before Bier 19 %, ids sorting the other way: the cent goes to 7 % as on the sale', async () => {
+    // Eine Runde: gleiche Zeit; die ids sortieren umgekehrt zur Eingabe.
+    const t = new Date('2026-12-05T10:00:00Z');
+    const wurst = orderItem('f0000000-0000-4000-8000-000000000001', 3.5, {
+      taxRate: 7,
+      createdAt: t,
+      sortOrder: 0,
+    });
+    const bier = orderItem('00000000-0000-4000-8000-000000000002', 3.5, {
+      taxRate: 19,
+      createdAt: t,
+      sortOrder: 0,
+    });
+    // Lader: sortOrder, dann createdAt — also Eingabereihenfolge.
+    const items = [wurst, bier];
+    const order = openOrder('EUR', items);
+    order.discountAmount = 0.05;
+    recalcOrderTotals(order, items, false, vatRulesFor('DE'), CURRENCIES.EUR);
+    expect(cents(order.total)).toBe(695);
+    order.paidAmount = Number(order.total);
+    order.paymentStatus = PaymentStatus.PAID;
+    for (const i of items) i.paidQuantity = 1;
+    const state: State = {
+      order,
+      items,
+      payments: [cashPayment('payment-1', Number(order.total))],
+      refunds: [],
+      organization: {
+        ...organization('EUR'),
+        country: 'DE',
+        operatingModeLegacy: true,
+      } as unknown as Organization,
+    };
+    const { service, actor } = setup(state);
+    const outcome = await service.createRefund(actor, 'order-1', {
+      mode: 'full',
+      reasonCode: 'other',
+    } as never);
+    const refund = outcome.refunds[0];
+    expect(cents(refund.amount)).toBe(-695);
+    expect(
+      refund.taxLines.map((l) => [l.rate, cents(l.gross), cents(l.tax)]),
+    ).toEqual([
+      [19, -348, -56],
+      [7, -347, -23],
+    ]);
+    expect(
+      (refund.metadata as { composition: { goods: Record<string, number> } })
+        .composition.goods,
+    ).toEqual({ 19: 348, 7: 347 });
+  });
+});
+
+describe('Free refund amount in 0.05 steps (CHF)', () => {
+  function paid(currency: Currency): State {
+    const items = [orderItem('item-1', 4.3), orderItem('item-2', 3.7)];
+    const order = openOrder(currency, items);
+    order.paidAmount = Number(order.total);
+    order.paymentStatus = PaymentStatus.PAID;
+    for (const i of items) i.paidQuantity = 1;
+    return {
+      order,
+      items,
+      payments: [cashPayment('payment-1', Number(order.total))],
+      refunds: [],
+      organization: organization(currency),
+    };
+  }
+  const refundAmount = (state: State, amount: number) => {
+    const { service, actor } = setup(state);
+    return service.createRefund(actor, 'order-1', {
+      mode: 'amount',
+      amount,
+      reasonCode: 'other',
+    } as never);
+  };
+
+  it('CHF: 2.32 is rejected with AMOUNT_NOT_ON_STEP, nothing is booked', async () => {
+    const state = paid('CHF');
+    await expect(refundAmount(state, 2.32)).rejects.toMatchObject({
+      status: 400,
+      response: {
+        code: 'AMOUNT_NOT_ON_STEP',
+        params: { field: 'amount', step: 0.05 },
+      },
+    });
+    expect(state.refunds).toHaveLength(0);
+    expect(cents(state.order.refundedAmount)).toBe(0);
+  });
+
+  it('CHF: 2.30 is refunded', async () => {
+    const state = paid('CHF');
+    await refundAmount(state, 2.3);
+    expect(state.refunds).toHaveLength(1);
+    expect(cents(state.order.refundedAmount)).toBe(230);
+  });
+
+  it('EUR: 2.32 is refunded', async () => {
+    const state = paid('EUR');
+    await refundAmount(state, 2.32);
+    expect(state.refunds).toHaveLength(1);
+    expect(cents(state.order.refundedAmount)).toBe(232);
+  });
+});
