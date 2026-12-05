@@ -732,12 +732,15 @@ export class EventsShopCheckoutController {
       const category = product?.categoryId
         ? categories.find((c) => c.id === product.categoryId)
         : undefined;
-      const selectedOptions = (line.options ?? []).filter((o) => !o.excluded);
-      const optionsPrice = selectedOptions.reduce(
-        (acc, o) =>
-          acc + (Number(o.priceModifier) > 0 ? Number(o.priceModifier) : 0),
-        0,
-      );
+      const lineOptions = line.options ?? [];
+      // Preis wie beim Bezahlen (lineUnitPrice): entfernte Zutaten kosten nichts.
+      const optionsPrice = lineOptions
+        .filter((o) => !o.excluded)
+        .reduce(
+          (acc, o) =>
+            acc + (Number(o.priceModifier) > 0 ? Number(o.priceModifier) : 0),
+          0,
+        );
       const linePrice = line.unitPrice + optionsPrice;
       return this.orderItemRepository.create({
         orderId: order.id,
@@ -755,12 +758,23 @@ export class EventsShopCheckoutController {
         // Satz des Produkts wie an der Kasse — bisher stand hier fest 0.
         taxRate: Number(product?.taxRate) || 0,
         totalPrice: linePrice * line.quantity,
+        // „ohne X“ bleibt in der Position, damit Kuechenbon, Bon und TSE es
+        // sehen — gespeichert wie an der Kasse (Aufpreis 0, excluded: true).
         options: {
-          selected: selectedOptions.map((o) => ({
-            group: o.group,
-            option: o.option,
-            priceModifier: Number(o.priceModifier) || 0,
-          })),
+          selected: lineOptions.map((o) =>
+            o.excluded
+              ? {
+                  group: o.group,
+                  option: o.option,
+                  priceModifier: 0,
+                  excluded: true as const,
+                }
+              : {
+                  group: o.group,
+                  option: o.option,
+                  priceModifier: Number(o.priceModifier) || 0,
+                },
+          ),
         },
       });
     });

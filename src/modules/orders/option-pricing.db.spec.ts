@@ -388,4 +388,80 @@ describeWithDb('Option prices against Postgres', () => {
     );
     expect(checkout.total_amount).toBe('11.00');
   });
+
+  it('paid shop checkouts keep removed ingredients on the order item', async () => {
+    const w = await world();
+    const shop = new EventsShopCheckoutController(
+      ds.getRepository(Event),
+      ds.getRepository(Organization),
+      ds.getRepository(Product),
+      ds.getRepository(Category),
+      ds.getRepository(Order),
+      ds.getRepository(OrderItem),
+      ds.getRepository(Payment),
+      ds.getRepository(ShopCheckout),
+      {
+        createOnlineCheckout: jest.fn(() =>
+          Promise.resolve({
+            id: 'chk-2',
+            checkoutUrl: 'https://pay.example/2',
+          }),
+        ),
+      } as never,
+      { sendShopOrderConfirmationEmail: jest.fn() } as never,
+      print as never,
+      config as never,
+      gateway as never,
+    );
+    await shop.createCheckout(w.eventId, {
+      email: 'gast@example.org',
+      customerName: { firstName: 'Gast' },
+      items: [
+        {
+          productId: w.bierId,
+          quantity: 2,
+          options: [
+            { group: 'Größe', option: '0,5 l', priceModifier: 0 },
+            {
+              group: 'Zutaten',
+              option: 'Zitrone',
+              priceModifier: 0,
+              excluded: true,
+            },
+          ],
+        },
+      ],
+    });
+    const [checkout] = await sql(
+      `SELECT id FROM shop_checkouts WHERE organization_id = $1`,
+      [w.orgId],
+    );
+    // SumUp meldet die Zahlung als bezahlt.
+    const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ status: 'PAID' }),
+    } as never);
+    try {
+      await expect(shop.verifyCheckout(checkout.id!)).resolves.toMatchObject({
+        data: { status: 'paid' },
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    const [item] = await itemsOf(w.orgId);
+    expect(item).toMatchObject({ options_price: '1.50', total_price: '11.00' });
+    // „ohne Zitrone“ muss bis in die Position (Kueche, Bon, TSE) kommen.
+    expect(item.options).toEqual({
+      selected: [
+        { group: 'Größe', option: '0,5 l', priceModifier: 1.5 },
+        {
+          group: 'Zutaten',
+          option: 'Zitrone',
+          priceModifier: 0,
+          excluded: true,
+        },
+      ],
+    });
+  });
 });
