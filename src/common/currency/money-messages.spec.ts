@@ -12,7 +12,7 @@ import {
   tokenOverpaymentError,
 } from '../../modules/tokens/token-rules';
 import { orderData } from '../../modules/webhooks/webhook-payloads';
-import { currencyOf, orgCurrency } from './index';
+import { currencyOf, formatAmount, orgCurrency } from './index';
 
 const CHF = orgCurrency({ settings: { currency: 'CHF' } });
 const EUR = orgCurrency({ settings: { currency: 'EUR' } });
@@ -103,5 +103,11 @@ describe('Geld in Meldungen nach Organisationswaehrung', () => {
     expect(printableText('Summe: 12,50 €')).toBe('Summe: 12,50 EUR');
     expect(printableText('Summe: CHF 12.50', 'CHF')).toBe('Summe: CHF 12.50');
     expect(currencyOf('CHF').ascii).toBe('CHF');
+  });
+
+  it('Betrag ohne Zeichen nutzt die Trennzeichen der Waehrung', () => {
+    expect(formatAmount(12.5, EUR)).toBe('12,50');
+    expect(formatAmount(12.5, CHF)).toBe('12.50');
+    expect(formatAmount(-1234.5, CHF)).toBe("-1'234.50");
   });
 });

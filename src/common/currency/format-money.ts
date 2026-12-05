@@ -2,13 +2,7 @@ import { CurrencyDefinition } from './currencies';
 
 export type MoneyForm = 'symbol' | 'short' | 'ascii';
 
-/** Formatiert ohne Intl, damit die Ausgabe über Node-Versionen identisch bleibt. */
-export function formatMoney(
-  amount: number | string,
-  currency: CurrencyDefinition,
-  form: MoneyForm = 'symbol',
-): string {
-  const value = Number(amount);
+function formatNumber(value: number, currency: CurrencyDefinition): string {
   const fixed = Math.abs(value).toFixed(currency.minorUnits);
   const [intPart, fracPart] = fixed.split('.');
   const grouped = intPart.replace(
@@ -18,7 +12,24 @@ export function formatMoney(
   const number = fracPart
     ? `${grouped}${currency.format.decimalSeparator}${fracPart}`
     : grouped;
-  const signed = value < 0 && Number(fixed) !== 0 ? `-${number}` : number;
+  return value < 0 && Number(fixed) !== 0 ? `-${number}` : number;
+}
+
+/** Betrag ohne Waehrungszeichen, mit Trennzeichen der Waehrung (EUR „12,50“, CHF „12.50“). */
+export function formatAmount(
+  amount: number | string,
+  currency: CurrencyDefinition,
+): string {
+  return formatNumber(Number(amount), currency);
+}
+
+/** Formatiert ohne Intl, damit die Ausgabe über Node-Versionen identisch bleibt. */
+export function formatMoney(
+  amount: number | string,
+  currency: CurrencyDefinition,
+  form: MoneyForm = 'symbol',
+): string {
+  const signed = formatNumber(Number(amount), currency);
   const label = currency[form];
   return currency.format.symbolFirst
     ? `${label} ${signed}`

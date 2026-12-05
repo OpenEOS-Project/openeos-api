@@ -22,16 +22,6 @@ const EXCLUDED = [
   /(^|\/)changelog\.data\.ts$/,
 ];
 
-/**
- * Zahlen ohne Waehrungszeichen bzw. bereits waehrungsbewusste Helfer; die
- * Dezimaltrennung dort ist kein Waehrungsliteral.
- */
-const ALLOWED_FILES = [
-  'modules/waiters/waiter-export.ts',
-  'modules/waiters/waiter-settlements.service.ts',
-  'modules/event-notifications/event-notification-mails.ts',
-];
-
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name);
@@ -48,8 +38,7 @@ describe('keine hartcodierten Euro-Formatierungen', () => {
     const offenders: string[] = [];
     for (const file of files(SRC)) {
       const rel = relative(SRC, file).split(sep).join('/');
-      if (EXCLUDED.some((re) => re.test(rel)) || ALLOWED_FILES.includes(rel))
-        continue;
+      if (EXCLUDED.some((re) => re.test(rel))) continue;
       readFileSync(file, 'utf8')
         .split('\n')
         .forEach((line, i) => {

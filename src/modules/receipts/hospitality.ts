@@ -361,7 +361,10 @@ export function hospitalityBlocks(
     out.push({
       type: 'row',
       label: 'Summe USt',
-      value: euro(round2(s.taxLines.reduce((a, l) => a + l.tax, 0))),
+      value: euro(
+        round2(s.taxLines.reduce((a, l) => a + l.tax, 0)),
+        s.currency,
+      ),
     });
     out.push({
       type: 'row',

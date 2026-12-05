@@ -160,8 +160,11 @@ function tokenLabel(label: string, currency: CurrencyDefinition): string {
     : label.replace(` ${currency.ascii} `, ` ${currency.symbol} `);
 }
 
-/** „12,50 €“ bzw. „CHF 12.50“ wie auf dem Bon, je Waehrung (Standard EUR). */
-export function euro(value: number, currencyCode?: string | null): string {
+/** „12,50 €“ bzw. „CHF 12.50“ wie auf dem Bon, je Waehrung (fehlt: EUR). */
+export function euro(
+  value: number,
+  currencyCode: string | null | undefined,
+): string {
   return formatMoney(value, currencyOf(currencyCode));
 }
 
