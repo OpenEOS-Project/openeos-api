@@ -614,17 +614,37 @@ function findReplayById(
   captured: Payment[],
   dto: BatchPaymentDto,
   requestId: string | undefined,
+  requestedOrderIds: string[],
 ): BookedCharge | null {
   const transactionId = transactionIdOf(dto.providerTransactionId);
-  if (requestId) {
-    const byBatch = new Map<string, Payment[]>();
+  // Nur eine Wiederholung, wenn jede angefragte Bestellung Teil der
+  // gefundenen Buchung war — sonst der normale Weg (fuer bezahlte
+  // Bestellungen 409, nichts gebucht).
+  const coversRequest = (payments: Payment[]) => {
+    const booked = new Set<string>();
+    for (const p of payments) {
+      booked.add(p.orderId);
+      const ids = p.metadata?.batchOrderIds;
+      if (Array.isArray(ids)) {
+        for (const id of ids) if (typeof id === 'string') booked.add(id);
+      }
+    }
+    return requestedOrderIds.every((id) => booked.has(id));
+  };
+  const byBatch = (match: (p: Payment) => boolean) => {
+    const groups = new Map<string, Payment[]>();
     for (const payment of captured) {
-      if (payment.metadata?.requestId !== requestId) continue;
+      if (!match(payment)) continue;
       const batchId = payment.metadata?.batchId;
       const key = typeof batchId === 'string' ? batchId : payment.id;
-      byBatch.set(key, [...(byBatch.get(key) ?? []), payment]);
+      groups.set(key, [...(groups.get(key) ?? []), payment]);
     }
-    for (const payments of byBatch.values()) {
+    return [...groups.values()];
+  };
+  if (requestId) {
+    for (const payments of byBatch(
+      (p) => p.metadata?.requestId === requestId,
+    )) {
       const money = payments.filter((p) => Number(p.amount) > 0);
       const bookedCents = money.reduce((sum, p) => sum + cents(p.amount), 0);
       const consistent =
@@ -635,14 +655,19 @@ function findReplayById(
         }) &&
         (dto.expectedTotal === undefined ||
           cents(dto.expectedTotal) === bookedCents);
-      if (consistent) return { rule: 'request_id', payments };
+      if (consistent && coversRequest(payments)) {
+        return { rule: 'request_id', payments };
+      }
     }
   }
   if (CHARGED_PAYMENT_METHODS.has(dto.paymentMethod) && transactionId) {
-    const payments = captured.filter(
+    for (const payments of byBatch(
       (p) => transactionIdOf(p.providerTransactionId) === transactionId,
-    );
-    if (payments.length) return { rule: 'transaction_id', payments };
+    )) {
+      if (coversRequest(payments)) {
+        return { rule: 'transaction_id', payments };
+      }
+    }
   }
   return null;
 }
@@ -983,7 +1008,12 @@ export class PaymentsBatchService {
       deviceId,
       attribution,
     };
-    const replayById = findReplayById(captured, dto, options.requestId);
+    const replayById = findReplayById(
+      captured,
+      dto,
+      options.requestId,
+      dto.orderIds,
+    );
     if (replayById) {
       return this.replayedBatch(manager, replayById, replayContext);
     }
@@ -1108,6 +1138,9 @@ export class PaymentsBatchService {
             ...(dto.metadata ?? {}),
             batchId,
             batchOrderCount: orders.length,
+            // Welche Bestellungen diese Kassierung umfasste (Wiederholungen
+            // erkennen, `findReplayById`).
+            batchOrderIds: [...dto.orderIds],
             ...(withMoney
               ? cashReceivedMetadata(dto.paymentMethod, amount, received)
               : {}),
@@ -1286,7 +1319,16 @@ export class PaymentsBatchService {
       orders: orderIds.map((id) => reloadedById.get(id) ?? lockedById.get(id)!),
       payments,
       totalPaid,
-      change: 0,
+      // Bargeld: Rueckgeld der ersten Buchung (nur die letzte Zahlung traegt
+      // das erhaltene Geld, abzueglich dessen, was die anderen decken).
+      change: round2(
+        payments.reduce((sum, p) => {
+          const received = Number(p.metadata?.amountReceived);
+          return Number.isFinite(received)
+            ? sum + Math.max(0, received - Number(p.amount))
+            : sum;
+        }, 0),
+      ),
       adjusted: new Map(),
       settledWithoutPayment: [],
       tseSigned: true,

@@ -2129,6 +2129,103 @@ describe('DeviceApiController.createOrder — charged card, real settlement (CHF
       expect(db.audits).toHaveLength(1);
     });
 
+    it('a new order paid with the tx id of an earlier booking: 409, nothing committed', async () => {
+      const { db, controller, device, response, orderPrintService } = swiss();
+      const paidWithTx1 = {
+        paymentMethod: PaymentMethod.SUMUP_TERMINAL,
+        providerTransactionId: 'tx-1',
+      };
+      const { data: first } = await controller.createOrder(
+        device,
+        dto({ payment: paidWithTx1 as never }),
+        response() as never,
+      );
+      expect(first).toMatchObject({ paymentStatus: PaymentStatus.PAID });
+
+      await expect(
+        controller.createOrder(
+          device,
+          dto({
+            payment: { ...paidWithTx1, orderIds: [first.id] } as never,
+          }),
+          response() as never,
+        ),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'ORDER_ALREADY_PAID' },
+      });
+      expect(db.orders).toHaveLength(1);
+      expect(db.payments).toHaveLength(1);
+      // Kein Kuechenbon fuer die zurueckgerollte Bestellung.
+      expect(orderPrintService.handleOrderCreated).toHaveBeenCalledTimes(1);
+      expect(
+        db.orderEvents.filter((e) => e.type === 'payment_repeat_ignored'),
+      ).toEqual([]);
+    });
+
+    it('guard: a replay reported for a newly created order rolls it back (409)', async () => {
+      const { db, controller, device, response, orderPrintService, realBatch } =
+        swiss();
+      jest.spyOn(realBatch, 'settle').mockResolvedValueOnce({
+        orders: [],
+        payments: [{ orderId: 'Order-x' }],
+        totalPaid: 4,
+        change: 0,
+        adjusted: new Map(),
+        settledWithoutPayment: [],
+        replayed: true,
+      } as never);
+
+      await expect(
+        controller.createOrder(
+          device,
+          dto({ payment: sumup() as never }),
+          response() as never,
+        ),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'ORDER_ALREADY_PAID' },
+      });
+      expect(db.orders).toHaveLength(0);
+      expect(db.items).toHaveLength(0);
+      expect(orderPrintService.handleOrderCreated).not.toHaveBeenCalled();
+    });
+
+    it('a fully paid order retried with its payment: 200, paymentReplayed true', async () => {
+      const { db, controller, device, response } = swiss();
+      const body = () =>
+        dto({
+          clientRequestId: CLIENT_REQUEST,
+          payment: {
+            paymentMethod: PaymentMethod.SUMUP_TERMINAL,
+            providerTransactionId: 'tx-1',
+          } as never,
+        });
+
+      const { data: first } = await controller.createOrder(
+        device,
+        body(),
+        response() as never,
+      );
+      expect(first).toMatchObject({
+        paymentStatus: PaymentStatus.PAID,
+        paymentReplayed: false,
+      });
+      const retryResponse = response();
+      const { data } = await controller.createOrder(
+        device,
+        body(),
+        retryResponse as never,
+      );
+
+      expect(retryResponse.status).toHaveBeenCalledWith(HttpStatus.OK);
+      expect(data).toMatchObject({
+        paymentStatus: PaymentStatus.PAID,
+        paymentReplayed: true,
+      });
+      expect(db.payments).toHaveLength(1);
+    });
+
     it('a different transaction id on the partly paid order books normally', async () => {
       const { db, controller, device, response, realBatch } = swiss();
       const { data } = await controller.createOrder(

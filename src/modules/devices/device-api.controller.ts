@@ -14,6 +14,7 @@ import {
   Res,
   HttpStatus,
   BadRequestException,
+  ConflictException,
   NotFoundException,
   ForbiddenException,
   GoneException,
@@ -904,6 +905,23 @@ export class DeviceApiController {
                 offStep: orderOffStep,
               },
             );
+            // Eine neue Bestellung kann nicht Teil einer frueheren Buchung
+            // sein: nie eine unbezahlte Bestellung als „schon gebucht“
+            // anlegen — wie frueher 409, alles wird zurueckgerollt (kein
+            // Kuechenbon).
+            if (settled.replayed) {
+              throw new ConflictException({
+                code: ErrorCodes.ORDER_ALREADY_PAID,
+                reason: ErrorReasons.ORDER_ALREADY_PAID,
+                message:
+                  'Diese Zahlung ist schon für andere Bestellungen gebucht. Lade die offenen Bestellungen neu.',
+                params: {
+                  orderIds: [
+                    ...new Set(settled.payments.map((p) => p.orderId)),
+                  ],
+                },
+              });
+            }
             const paidOrder =
               settled.orders.find((o) => o.id === completeOrder.id) ??
               completeOrder;
@@ -1150,7 +1168,16 @@ export class DeviceApiController {
       (existing.paymentStatus === PaymentStatus.UNPAID ||
         existing.paymentStatus === PaymentStatus.PARTLY_PAID) &&
       !existing.closedWithoutPaymentAt;
-    if (!createDto.payment || !open) return existing;
+    if (!createDto.payment) return existing;
+    // Schon bezahlt (haeufigste Wiederholung): die Zahlung der ersten
+    // Anfrage ist gebucht, nichts neu.
+    if (!open) {
+      return Object.assign(existing, {
+        paymentReplayed:
+          existing.paymentStatus === PaymentStatus.PAID ||
+          existing.paymentStatus === PaymentStatus.REFUNDED,
+      });
+    }
 
     const organizationId = requireOrganization(device);
     const { orderIds: others = [], ...payment } = createDto.payment;

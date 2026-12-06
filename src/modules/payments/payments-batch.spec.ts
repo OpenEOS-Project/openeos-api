@@ -1446,6 +1446,57 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
       expect(byId(db.orders, 'o1').paymentStatus).toBe(PaymentStatus.PAID);
     });
 
+    it('a paid order plus an open one with the same tx id: 409, nothing booked (no partial replay)', async () => {
+      const { db, pay } = swiss();
+
+      await pay({ ...probe, expectedTotal: 4.3 });
+      expect(byId(db.orders, 'o1').paymentStatus).toBe(PaymentStatus.PAID);
+
+      await expect(
+        pay({ ...probe, orderIds: ['o1', 'o2'], expectedTotal: 3.65 }),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'ORDER_ALREADY_PAID' },
+      });
+      expect(db.payments).toHaveLength(1);
+      expect(byId(db.orders, 'o2').paymentStatus).toBe(PaymentStatus.UNPAID);
+      expect(
+        db.orderEvents.filter((e) => e.type === 'payment_repeat_ignored'),
+      ).toEqual([]);
+    });
+
+    it('same requestId on a wider set of orders: 409, nothing booked', async () => {
+      const { db, pay } = swiss();
+      const cash = {
+        paymentMethod: PaymentMethod.CASH as const,
+        amountReceived: 10,
+        requestId: 'r1',
+      };
+
+      await pay({ ...cash, orderIds: ['o1'] });
+      await expect(
+        pay({ ...cash, orderIds: ['o1', 'o2'] }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(db.payments).toHaveLength(1);
+    });
+
+    it('a replayed cash payment returns the original change', async () => {
+      const { db, pay } = swiss();
+      const cash = {
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.CASH as const,
+        amountReceived: 10,
+        requestId: 'c1',
+      };
+
+      const first = await pay(cash);
+      const again = await pay(cash);
+
+      expect(first).toMatchObject({ change: 5.7, replayed: false });
+      expect(again).toMatchObject({ change: 5.7, replayed: true });
+      expect(db.payments).toHaveLength(1);
+    });
+
     it('same requestId but a different expectedTotal is a new charge', async () => {
       const { db, pay } = swiss();
       const card = {
