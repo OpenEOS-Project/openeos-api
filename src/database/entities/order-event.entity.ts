@@ -34,6 +34,8 @@ export const ORDER_EVENT_TYPES = [
   'payment_total_mismatch',
   /** Pruefung erledigt (Verwaltung), Kennzeichen entfernt. */
   'review_resolved',
+  /** Wiederholung einer schon gebuchten Zahlung erkannt, nichts gebucht. */
+  'payment_repeat_ignored',
 ] as const;
 export type OrderEventType = (typeof ORDER_EVENT_TYPES)[number];
 

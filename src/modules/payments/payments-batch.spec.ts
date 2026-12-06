@@ -1343,6 +1343,121 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
       // Kein zweiter Bon, kein zweites Zahlungsereignis.
       expect(print.handlePaymentReceived).not.toHaveBeenCalled();
       expect(gateway.notifyPaymentReceived).not.toHaveBeenCalled();
+      expect(first.replayed).toBe(false);
+      expect(again.replayed).toBe(true);
+      // Im Verlauf: Wiederholung erkannt, nichts gebucht.
+      expect(
+        db.orderEvents.filter((e) => e.type === 'payment_repeat_ignored'),
+      ).toEqual([
+        expect.objectContaining({
+          organizationId: ORG,
+          orderId: 'o1',
+          deviceId: 'device-1',
+          data: {
+            rule: 'transaction_id',
+            paymentMethod: PaymentMethod.SUMUP_TERMINAL,
+            providerTransactionId: 'tx-1',
+            expectedTotal: 4,
+            requestId: null,
+            bookedTotal: 4,
+            bookedPaymentIds: first.payments.map((p) => p.id),
+          },
+        }),
+      ]);
+    });
+
+    it('a transaction id with whitespace matches its own first booking', async () => {
+      const { db, pay } = swiss();
+
+      await pay({ ...probe, providerTransactionId: ' tx-1 ' });
+      const again = await pay({ ...probe, providerTransactionId: 'tx-1  ' });
+
+      expect(again.replayed).toBe(true);
+      expect(db.payments).toHaveLength(1);
+      expect(db.payments[0].providerTransactionId).toBe('tx-1');
+    });
+
+    it('a multi-order SumUp retry replays although the first order is now paid', async () => {
+      const { db, pay } = swiss();
+      const both = { ...probe, orderIds: ['o1', 'o2'], expectedTotal: 6 };
+
+      const first = await pay(both);
+      expect(byId(db.orders, 'o1').paymentStatus).toBe(PaymentStatus.PAID);
+      expect(byId(db.orders, 'o2').paymentStatus).toBe(
+        PaymentStatus.PARTLY_PAID,
+      );
+      const again = await pay(both);
+
+      expect(again.replayed).toBe(true);
+      expect(again.totalPaid).toBe(6);
+      expect(again.payments.map((p) => p.id)).toEqual(
+        first.payments.map((p) => p.id),
+      );
+      expect(db.payments.map((p) => p.amount)).toEqual([4.3, 1.7]);
+      expect(db.audits).toHaveLength(1);
+    });
+
+    it('same requestId but a different transaction id is a new charge (books, PAID)', async () => {
+      const { db, pay } = swiss();
+
+      await pay({ ...probe, requestId: 'r1' });
+      const rest = await pay({
+        ...probe,
+        providerTransactionId: 'tx-2',
+        expectedTotal: 0.3,
+        requestId: 'r1',
+      });
+
+      expect(rest.replayed).toBe(false);
+      expect(rest.totalPaid).toBe(0.3);
+      expect(
+        db.payments.map((p) => [p.amount, p.providerTransactionId]),
+      ).toEqual([
+        [4, 'tx-1'],
+        [0.3, 'tx-2'],
+      ]);
+      expect(byId(db.orders, 'o1')).toMatchObject({
+        paidAmount: 4.3,
+        paymentStatus: PaymentStatus.PAID,
+      });
+    });
+
+    it('same requestId but a different payment method is a new charge', async () => {
+      const { db, pay } = swiss();
+
+      await pay({
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.CARD as const,
+        expectedTotal: 4,
+        requestId: 'r1',
+      });
+      const rest = await pay({
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.CASH as const,
+        amountReceived: 0.5,
+        requestId: 'r1',
+      });
+
+      expect(rest.replayed).toBe(false);
+      expect(db.payments.map((p) => [p.paymentMethod, p.amount])).toEqual([
+        [PaymentMethod.CARD, 4],
+        [PaymentMethod.CASH, 0.3],
+      ]);
+      expect(byId(db.orders, 'o1').paymentStatus).toBe(PaymentStatus.PAID);
+    });
+
+    it('same requestId but a different expectedTotal is a new charge', async () => {
+      const { db, pay } = swiss();
+      const card = {
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.CARD as const,
+        requestId: 'r1',
+      };
+
+      await pay({ ...card, expectedTotal: 4 });
+      await pay({ ...card, expectedTotal: 0.3 });
+
+      expect(db.payments.map((p) => p.amount)).toEqual([4, 0.3]);
     });
 
     it('card without transaction id: recognised by the stored undercharge', async () => {
@@ -1374,9 +1489,11 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
         requestId: 'checkout-1',
       };
 
-      await pay(withRequest);
-      // Andere Angaben, gleiche Kennung: dieselbe Kassierung.
-      await pay({ ...withRequest, expectedTotal: 4.3 });
+      const first = await pay(withRequest);
+      const again = await pay(withRequest);
+
+      expect(first.replayed).toBe(false);
+      expect(again.replayed).toBe(true);
 
       expect(db.payments).toHaveLength(1);
       expect(db.payments[0].metadata).toMatchObject({

@@ -2065,7 +2065,12 @@ describe('DeviceApiController.createOrder — charged card, real settlement (CHF
         const body = () =>
           dto({ clientRequestId: CLIENT_REQUEST, payment: payment as never });
 
-        await controller.createOrder(device, body(), response() as never);
+        const first = await controller.createOrder(
+          device,
+          body(),
+          response() as never,
+        );
+        expect(first.data).toMatchObject({ paymentReplayed: false });
         const retryResponse = response();
         const { data } = await controller.createOrder(
           device,
@@ -2081,8 +2086,18 @@ describe('DeviceApiController.createOrder — charged card, real settlement (CHF
           paidAmount: 8.5,
           paymentStatus: PaymentStatus.PARTLY_PAID,
         });
+        expect(data).toMatchObject({ paymentReplayed: true });
         expect(db.audits).toHaveLength(1);
         expect(batchPrint.handlePaymentReceived).toHaveBeenCalledTimes(1);
+        expect(db.orderEvents.map((e) => e.type)).toEqual([
+          'payment_total_mismatch',
+          'payment_repeat_ignored',
+        ]);
+        expect(db.orderEvents[1].data).toMatchObject({
+          rule: 'request_id',
+          requestId: CLIENT_REQUEST,
+          bookedTotal: 8.5,
+        });
       },
     );
 
@@ -2100,6 +2115,7 @@ describe('DeviceApiController.createOrder — charged card, real settlement (CHF
       } as never);
 
       expect(again.totalPaid).toBe(8.5);
+      expect(again.replayed).toBe(true);
       expect(again.payments.map((p) => p.id)).toEqual(
         db.payments.map((p) => p.id),
       );

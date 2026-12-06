@@ -590,6 +590,121 @@ export interface PaymentReview extends TotalMismatch {
   userId: string | null;
 }
 
+/** Erste Buchung einer wiederholten Kassierung. */
+interface BookedCharge {
+  rule: ReplayRule;
+  payments: Payment[];
+}
+
+const transactionIdOf = (value: string | null | undefined): string | null =>
+  value?.trim() || null;
+
+/**
+ * Wiederholung an einer Kennung erkennen (vor „schon bezahlt“):
+ *
+ * 1. dieselbe `requestId` an Zahlungen dieser Bestellungen — nur, wenn die
+ *    Anfrage der gespeicherten Buchung nicht widerspricht: gleiche
+ *    Zahlart, Transaktions-IDs gleich (oder auf einer Seite keine), und
+ *    `expectedTotal` (falls gesendet) gleich dem gebuchten Geldbetrag.
+ *    Sonst ist es eine neue Belastung und wird gebucht;
+ * 2. Karte/SumUp mit Transaktions-ID: dieselbe ID (Leerzeichen zaehlen
+ *    nicht).
+ */
+function findReplayById(
+  captured: Payment[],
+  dto: BatchPaymentDto,
+  requestId: string | undefined,
+): BookedCharge | null {
+  const transactionId = transactionIdOf(dto.providerTransactionId);
+  if (requestId) {
+    const byBatch = new Map<string, Payment[]>();
+    for (const payment of captured) {
+      if (payment.metadata?.requestId !== requestId) continue;
+      const batchId = payment.metadata?.batchId;
+      const key = typeof batchId === 'string' ? batchId : payment.id;
+      byBatch.set(key, [...(byBatch.get(key) ?? []), payment]);
+    }
+    for (const payments of byBatch.values()) {
+      const money = payments.filter((p) => Number(p.amount) > 0);
+      const bookedCents = money.reduce((sum, p) => sum + cents(p.amount), 0);
+      const consistent =
+        money.every((p) => p.paymentMethod === dto.paymentMethod) &&
+        money.every((p) => {
+          const stored = transactionIdOf(p.providerTransactionId);
+          return !transactionId || !stored || stored === transactionId;
+        }) &&
+        (dto.expectedTotal === undefined ||
+          cents(dto.expectedTotal) === bookedCents);
+      if (consistent) return { rule: 'request_id', payments };
+    }
+  }
+  if (CHARGED_PAYMENT_METHODS.has(dto.paymentMethod) && transactionId) {
+    const payments = captured.filter(
+      (p) => transactionIdOf(p.providerTransactionId) === transactionId,
+    );
+    if (payments.length) return { rule: 'transaction_id', payments };
+  }
+  return null;
+}
+
+/**
+ * Karte ohne Transaktions-ID und ohne `requestId`: die gespeicherte
+ * Unterdeckung (`metadata.totalMismatch`: gleiche Zahlart, gleiche
+ * Bestellungen, `charged` = `expectedTotal`), solange danach nichts mehr
+ * gebucht wurde. Kann eine neue Belastung genau desselben Betrags direkt
+ * danach nicht von einer Wiederholung unterscheiden — die Kasse sendet
+ * deshalb `requestId`.
+ */
+function findReplayByUndercharge(
+  captured: Payment[],
+  orders: Order[],
+  dto: BatchPaymentDto,
+  requestId: string | undefined,
+): BookedCharge | null {
+  if (
+    !CHARGED_PAYMENT_METHODS.has(dto.paymentMethod) ||
+    transactionIdOf(dto.providerTransactionId) ||
+    requestId ||
+    dto.expectedTotal === undefined
+  ) {
+    return null;
+  }
+  const requested = [...dto.orderIds].sort().join(',');
+  for (const order of orders) {
+    const stored = order.metadata?.totalMismatch as
+      | (TotalMismatch & {
+          batchId?: string;
+          paymentMethod?: string;
+          orderIds?: string[];
+        })
+      | undefined;
+    if (
+      !stored?.batchId ||
+      stored.paymentMethod !== dto.paymentMethod ||
+      cents(stored.charged) >= cents(stored.due) ||
+      cents(stored.charged) !== cents(dto.expectedTotal) ||
+      [...(stored.orderIds ?? [])].sort().join(',') !== requested
+    ) {
+      continue;
+    }
+    const batch = captured.filter(
+      (p) => p.metadata?.batchId === stored.batchId,
+    );
+    if (batch.length === 0) continue;
+    // Seither weiter kassiert (z. B. der offene Rest): keine Wiederholung.
+    const bookedAt = Math.max(
+      ...batch.map((p) => new Date(p.createdAt ?? 0).getTime()),
+    );
+    const later = captured.some(
+      (p) =>
+        p.metadata?.batchId !== stored.batchId &&
+        new Date(p.createdAt ?? 0).getTime() > bookedAt,
+    );
+    if (!later) return { rule: 'undercharge', payments: batch };
+  }
+  return null;
+}
+
 /**
  * Lassen sich die Bestellungen noch kassieren? Storniert: 400; schon
  * bezahlt (z. B. an einem anderen Geraet): 409; ohne Zahlung abgeschlossen
@@ -639,6 +754,32 @@ export interface BatchPaymentResult {
   payments: PaymentWithTse[];
   totalPaid: number;
   change: number;
+  /**
+   * `true`: diese Kassierung war schon gebucht (Wiederholung) — nichts neu
+   * gebucht, Antwort ist der gebuchte Stand. Die Sammelzahlung liefert es
+   * immer (`false` bei einer neuen Buchung).
+   */
+  replayed?: boolean;
+}
+
+/** Woran eine Wiederholung erkannt wurde. */
+export type ReplayRule = 'request_id' | 'transaction_id' | 'undercharge';
+
+/** Ignorierte Wiederholung (fuer den Verlauf der Bestellungen). */
+export interface IgnoredRepeat {
+  rule: ReplayRule;
+  orderIds: string[];
+  /** Zahlungen der ersten Buchung und ihr Geldbetrag. */
+  bookedPaymentIds: string[];
+  bookedTotal: number;
+  /** Was die Wiederholung mitbrachte. */
+  paymentMethod: PaymentMethod;
+  providerTransactionId: string | null;
+  expectedTotal: number | null;
+  requestId: string | null;
+  deviceId: string;
+  waiterId: string | null;
+  userId: string | null;
 }
 
 export interface SettledBatch extends BatchPaymentResult {
@@ -652,8 +793,8 @@ export interface SettledBatch extends BatchPaymentResult {
   tseSigned?: boolean;
   /** Belastete Karte gebucht und markiert: `afterCommit` protokolliert. */
   review?: PaymentReview;
-  /** Wiederholung einer schon gebuchten Zahlung: nichts neu gebucht. */
-  replayed?: boolean;
+  /** Wiederholung: was ignoriert wurde (`afterCommit` schreibt den Verlauf). */
+  repeat?: IgnoredRepeat;
 }
 
 /** Zusatzangaben fuer `settle` von den Aufrufern. */
@@ -710,6 +851,7 @@ export class PaymentsBatchService {
       payments: outcome.payments,
       totalPaid: outcome.totalPaid,
       change: outcome.change,
+      replayed: outcome.replayed === true,
     };
   }
 
@@ -719,10 +861,11 @@ export class PaymentsBatchService {
    * (`POST /device-api/orders` mit `payment`). Danach `afterCommit`
    * aufrufen, erst dann gehen Ereignisse und Bons hinaus.
    *
-   * Wiederholung einer schon gebuchten Kartenzahlung (gleiche
-   * Transaktions-ID, gleiche `requestId` oder — Karte ohne beides — dieselbe
-   * gespeicherte Unterdeckung): nichts wird erneut gebucht, das Ergebnis
-   * ist der gebuchte Stand (`replayed`).
+   * Wiederholung einer schon gebuchten Kassierung (gleiche `requestId`
+   * ohne Widerspruch, gleiche Transaktions-ID oder — Karte ohne beides —
+   * dieselbe gespeicherte Unterdeckung): nichts wird erneut gebucht, das
+   * Ergebnis ist der gebuchte Stand (`replayed`), im Verlauf steht
+   * `payment_repeat_ignored`.
    */
   async settle(
     manager: EntityManager,
@@ -818,21 +961,43 @@ export class PaymentsBatchService {
       }
     }
 
+    // Schon gebucht (Wiederholung nach Unterdeckung, Rueckfall der Kasse,
+    // Zeitueberschreitung): dieselbe Belastung nie ein zweites Mal buchen.
+    // Kennungen (requestId, Transaktions-ID) vor „schon bezahlt“, damit
+    // auch eine Sammelzahlung, deren erste Bestellung voll bezahlt ist,
+    // den gebuchten Stand bekommt statt 409.
+    const captured =
+      options.requestId || charged
+        ? await manager.find(Payment, {
+            where: {
+              orderId: In(orders.map((o) => o.id)),
+              status: PaymentTransactionStatus.CAPTURED,
+            },
+          })
+        : [];
+    const replayContext = {
+      orderIds: dto.orderIds,
+      locked: orders,
+      dto,
+      requestId: options.requestId,
+      deviceId,
+      attribution,
+    };
+    const replayById = findReplayById(captured, dto, options.requestId);
+    if (replayById) {
+      return this.replayedBatch(manager, replayById, replayContext);
+    }
+
     assertBatchOrdersOpen(orders);
 
-    // Schon gebucht (Wiederholung nach Unterdeckung, Rueckfall der Kasse):
-    // dieselbe Belastung nie ein zweites Mal buchen.
-    const booked = await this.findBookedCharge(
-      manager,
+    const byUndercharge = findReplayByUndercharge(
+      captured,
       orders,
       dto,
       options.requestId,
     );
-    if (booked) {
-      return this.replayedBatch(manager, dto.orderIds, orders, booked, {
-        deviceId,
-        paymentMethod: dto.paymentMethod,
-      });
+    if (byUndercharge) {
+      return this.replayedBatch(manager, byUndercharge, replayContext);
     }
 
     const items = await manager.find(OrderItem, {
@@ -936,7 +1101,7 @@ export class PaymentsBatchService {
           paymentMethod: method,
           paymentProvider: withMoney ? provider : PaymentProvider.TOKENS,
           providerTransactionId: withMoney
-            ? (dto.providerTransactionId ?? null)
+            ? dto.providerTransactionId?.trim() || null
             : null,
           status: PaymentTransactionStatus.CAPTURED,
           metadata: {
@@ -1085,106 +1250,27 @@ export class PaymentsBatchService {
     } satisfies SettledBatch;
   }
 
-  /**
-   * Ist diese Kassierung schon gebucht? Eine schon belastete Karte, deren
-   * Buchung eine Unterdeckung offen liess, sieht fuer jede Wiederholung
-   * (Sammelzahlung erneut, `clientRequestId`-Wiederholung, Rueckfall der
-   * Kasse) wie eine offene Bestellung aus — ohne diese Pruefung wuerde
-   * dieselbe Belastung ein zweites Mal gebucht. Erkannt an
-   *
-   * 1. derselben `requestId` an einer Zahlung dieser Bestellungen (jede
-   *    Zahlart),
-   * 2. bei Karte/SumUp mit Transaktions-ID: derselben ID,
-   * 3. bei Karte ohne beides: der gespeicherten Unterdeckung
-   *    (`metadata.totalMismatch`: gleiche Zahlart, gleiche Bestellungen,
-   *    `charged` = `expectedTotal`), solange danach nichts mehr gebucht
-   *    wurde.
-   *
-   * Liefert die Zahlungen der ersten Buchung oder null.
-   */
-  private async findBookedCharge(
-    manager: EntityManager,
-    orders: Order[],
-    dto: BatchPaymentDto,
-    requestId: string | undefined,
-  ): Promise<Payment[] | null> {
-    const charged = CHARGED_PAYMENT_METHODS.has(dto.paymentMethod);
-    if (!requestId && !charged) return null;
-    const existing = await manager.find(Payment, {
-      where: {
-        orderId: In(orders.map((o) => o.id)),
-        status: PaymentTransactionStatus.CAPTURED,
-      },
-    });
-    if (existing.length === 0) return null;
-    const hits = (match: (p: Payment) => boolean) => {
-      const found = existing.filter(match);
-      return found.length ? found : null;
-    };
-
-    if (requestId) {
-      const byRequest = hits((p) => p.metadata?.requestId === requestId);
-      if (byRequest) return byRequest;
-    }
-    if (!charged) return null;
-
-    const transactionId = dto.providerTransactionId?.trim();
-    if (transactionId) {
-      return hits((p) => p.providerTransactionId === transactionId);
-    }
-
-    // Eigene, neue Kennung: eine neue Kassierung, keine Wiederholung.
-    if (dto.expectedTotal === undefined || requestId) return null;
-    const requested = [...dto.orderIds].sort().join(',');
-    for (const order of orders) {
-      const stored = order.metadata?.totalMismatch as
-        | (TotalMismatch & {
-            batchId?: string;
-            paymentMethod?: string;
-            orderIds?: string[];
-          })
-        | undefined;
-      if (
-        !stored?.batchId ||
-        stored.paymentMethod !== dto.paymentMethod ||
-        cents(stored.charged) >= cents(stored.due) ||
-        cents(stored.charged) !== cents(dto.expectedTotal) ||
-        [...(stored.orderIds ?? [])].sort().join(',') !== requested
-      ) {
-        continue;
-      }
-      const batch = existing.filter(
-        (p) => p.metadata?.batchId === stored.batchId,
-      );
-      if (batch.length === 0) continue;
-      // Seither weiter kassiert (z. B. der offene Rest): keine Wiederholung.
-      const bookedAt = Math.max(
-        ...batch.map((p) => new Date(p.createdAt ?? 0).getTime()),
-      );
-      const later = existing.some(
-        (p) =>
-          p.metadata?.batchId !== stored.batchId &&
-          new Date(p.createdAt ?? 0).getTime() > bookedAt,
-      );
-      if (!later) return batch;
-    }
-    return null;
-  }
-
   /** Ergebnis einer Wiederholung: der gebuchte Stand, nichts Neues. */
   private async replayedBatch(
     manager: EntityManager,
-    orderIds: string[],
-    locked: Order[],
-    payments: Payment[],
-    context: { deviceId: string; paymentMethod: PaymentMethod },
+    booked: BookedCharge,
+    context: {
+      orderIds: string[];
+      locked: Order[];
+      dto: BatchPaymentDto;
+      requestId: string | undefined;
+      deviceId: string;
+      attribution: Attribution;
+    },
   ): Promise<SettledBatch> {
+    const { orderIds, dto, deviceId, attribution } = context;
+    const payments = booked.payments;
     const reloaded = await manager.find(Order, {
       where: { id: In(orderIds) },
       relations: ['items'],
     });
     const reloadedById = new Map(reloaded.map((o) => [o.id, o]));
-    const lockedById = new Map(locked.map((o) => [o.id, o]));
+    const lockedById = new Map(context.locked.map((o) => [o.id, o]));
     for (const p of payments) {
       p.amount = Number(p.amount);
       p.tokenAmount = Number(p.tokenAmount ?? 0);
@@ -1194,7 +1280,7 @@ export class PaymentsBatchService {
       payments.reduce((sum, p) => sum + Number(p.amount), 0),
     );
     this.logger.warn(
-      `Device ${context.deviceId}: ${context.paymentMethod} already booked (${payments.length} payment(s), ${totalPaid.toFixed(2)}) — repeat ignored`,
+      `Device ${deviceId}: ${dto.paymentMethod} already booked (${booked.rule}, ${payments.length} payment(s), ${totalPaid.toFixed(2)}) — repeat ignored`,
     );
     return {
       orders: orderIds.map((id) => reloadedById.get(id) ?? lockedById.get(id)!),
@@ -1205,6 +1291,19 @@ export class PaymentsBatchService {
       settledWithoutPayment: [],
       tseSigned: true,
       replayed: true,
+      repeat: {
+        rule: booked.rule,
+        orderIds: [...orderIds],
+        bookedPaymentIds: payments.map((p) => p.id),
+        bookedTotal: totalPaid,
+        paymentMethod: dto.paymentMethod,
+        providerTransactionId: dto.providerTransactionId?.trim() || null,
+        expectedTotal: dto.expectedTotal ?? null,
+        requestId: context.requestId ?? null,
+        deviceId,
+        waiterId: attribution.waiterId,
+        userId: attribution.userId,
+      },
     };
   }
 
@@ -1378,6 +1477,46 @@ export class PaymentsBatchService {
   }
 
   /**
+   * Verlauf jeder Bestellung: eine Wiederholung wurde erkannt und nicht
+   * gebucht (`payment_repeat_ignored`, mit Regel und Betraegen). Nach dem
+   * Commit, nie blockierend.
+   */
+  private async recordIgnoredRepeat(
+    organizationId: string,
+    repeat: IgnoredRepeat,
+  ): Promise<void> {
+    try {
+      const events = this.dataSource.getRepository(OrderEvent);
+      await events.save(
+        repeat.orderIds.map((orderId) =>
+          events.create({
+            organizationId,
+            orderId,
+            type: 'payment_repeat_ignored',
+            deviceId: repeat.deviceId,
+            userId: repeat.userId,
+            waiterId: repeat.waiterId,
+            actorName: null,
+            data: {
+              rule: repeat.rule,
+              paymentMethod: repeat.paymentMethod,
+              providerTransactionId: repeat.providerTransactionId,
+              expectedTotal: repeat.expectedTotal,
+              requestId: repeat.requestId,
+              bookedTotal: repeat.bookedTotal,
+              bookedPaymentIds: repeat.bookedPaymentIds,
+            },
+          }),
+        ),
+      );
+    } catch (error) {
+      this.logger.error(
+        `Order events payment_repeat_ignored not written: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  /**
    * Kassenbelege der Zahlungen (und Belege ueber 0,00) ueber die Cloud-TSE
    * signieren — parallel, mit Zeitbudget, nie blockierend. Laeuft vor jedem
    * Kuechenbon, damit es keine Kuechenbons ohne TSE-Spur gibt (Steuerberater
@@ -1433,9 +1572,15 @@ export class PaymentsBatchService {
       userId?: string | null;
     } = {},
   ): Promise<void> {
-    // Wiederholung einer gebuchten Zahlung: keine Ereignisse, kein Bon,
-    // kein Protokoll — alles ist bei der ersten Buchung passiert.
-    if (outcome.replayed) return;
+    // Wiederholung einer gebuchten Zahlung: keine Ereignisse, kein Bon —
+    // alles ist bei der ersten Buchung passiert. Im Verlauf der Bestellungen
+    // steht, dass eine Wiederholung ignoriert wurde.
+    if (outcome.replayed) {
+      if (outcome.repeat) {
+        await this.recordIgnoredRepeat(organizationId, outcome.repeat);
+      }
+      return;
+    }
     const orderById = new Map(outcome.orders.map((o) => [o.id, o]));
     if (outcome.review) {
       await this.auditTotalMismatch(organizationId, outcome.review);

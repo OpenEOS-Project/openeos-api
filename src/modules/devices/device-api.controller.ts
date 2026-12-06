@@ -681,7 +681,7 @@ export class DeviceApiController {
   @ApiOperation({
     summary: 'Create a new order from device',
     description:
-      'Tischbetrieb je Gerät und Veranstaltung (Spezifikation §2.3). Mit `clientRequestId` idempotent: eine Wiederholung liefert die bestehende Bestellung mit HTTP 200, ohne erneuten Küchenbon. Mit `payment` werden Bestellung und Zahlung in einer Transaktion gebucht; im Kassiermodus `immediate` ist das Pflicht (sonst 400 ORDER_PAYMENT_REQUIRED) — Küchenbon und Stationen bekommen die Bestellung dann erst nach der Zahlung.',
+      'Tischbetrieb je Gerät und Veranstaltung (Spezifikation §2.3). Mit `clientRequestId` idempotent: eine Wiederholung liefert die bestehende Bestellung mit HTTP 200, ohne erneuten Küchenbon. Mit `payment` werden Bestellung und Zahlung in einer Transaktion gebucht; im Kassiermodus `immediate` ist das Pflicht (sonst 400 ORDER_PAYMENT_REQUIRED) — Küchenbon und Stationen bekommen die Bestellung dann erst nach der Zahlung. Mit `payment` trägt die Antwort `paymentReplayed`: `true`, wenn die Zahlung (z. B. bei einer Wiederholung mit derselben `clientRequestId`) schon gebucht war und nichts neu gebucht wurde.',
   })
   @WithOperator()
   async createOrder(
@@ -1126,6 +1126,10 @@ export class DeviceApiController {
     return {
       data: Object.assign(completeOrder, {
         tseTransactions: collectTseViews(orderTse, created.settled),
+        // Mit Zahlung: war sie schon gebucht (Wiederholung), nichts neu.
+        ...(created.settled
+          ? { paymentReplayed: created.settled.replayed === true }
+          : {}),
       }),
     };
   }
@@ -1173,6 +1177,8 @@ export class DeviceApiController {
     const order = settled.orders.find((o) => o.id === existing.id) ?? existing;
     return Object.assign(order, {
       tseTransactions: collectTseViews(null, settled),
+      // Die Zahlung der ersten Anfrage war schon gebucht: nichts neu.
+      paymentReplayed: settled.replayed === true,
     });
   }
 
