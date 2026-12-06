@@ -336,11 +336,14 @@ currency/country mapping):
   `|currency(currency.ascii)` so **old agents** already print `CHF` (with
   German separators) instead of `EUR`; new agents ignore the argument in
   favour of the context and print `CHF 12.50`.
-- Adds `|currency_short` (uses `short`, e.g. `Fr. 12.50`) for narrow
-  layouts; templates choose by `cols`. Server templates override the
-  agent's own, and old agents fail on unknown filters, so API templates
-  must guard: `{% if 'currency_short' is filter %}`, and default the
-  descriptor (`currency|default({...EUR})`) for jobs queued before deploy.
+- No short form on paper (changed during implementation, Task 15 review):
+  `Fr. 1'234.50` and `CHF 1'234.50` are the same width, so receipts use
+  the `ascii` form at every width; `short` stays in the registry for web
+  and shop. API templates default the descriptor
+  (`currency|default({...EUR})`) for jobs queued before deploy. Server
+  templates override the agent's own, and old agents fail on unknown
+  filters — any future agent-only filter in an API template must be
+  guarded with `{% if '<name>' is filter %}` directly around the call.
 - Built-in templates mirror the API's (incl. the `Rundung` line).
 - **Org-designed templates** (my call): layouts built in the web template
   editor are stored as `generatedTemplate` and sent unchanged via
@@ -433,6 +436,25 @@ rounding switch.
    steps, admin page.
 4. CHF orgs get rounding as soon as the API ships; CH VAT rates and rules
    are active with the release (research approved 2026-12-05).
+
+**Before-deploy checklist (from the final review, 2026-12-06):**
+
+- Run the currency-alignment migration's dry list first: orgs whose
+  effective currency would change, and which of them already have money
+  movement (the migration skips and logs those — decide each by hand).
+- Sweep all stored org-designed templates (`generatedTemplate`) through
+  the send-time patch and compile them with the printer agent's Jinja
+  engine; fix any that fail before deploy.
+- The new partial index on `payments.provider_transaction_id` is a plain
+  `CREATE INDEX` — deploy off-hours (or switch to `CONCURRENTLY`).
+- Staging/dev databases that ran an earlier version of migration
+  `1844550000000` lack the `payment_review_resolved` enum value and the
+  index — re-run it there.
+- Confirm whether any CH-country org exists today, and that no CH org
+  template predates the per-rate tax loop.
+- Owner/Treuhänder: confirm the card-overcharge handling (excess booked
+  as tip and flagged — it currently also enters waiter card-tip payouts)
+  and the mixed-rate receipt form (gross per rate on CH receipts).
 
 ## Known limits (stated, not built)
 
