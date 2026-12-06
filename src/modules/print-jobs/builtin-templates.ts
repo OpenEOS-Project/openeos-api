@@ -39,16 +39,6 @@ export const CURRENCY_DEFAULT =
   "{% set currency = currency|default({'ascii':'EUR','short':'EUR','format':{'decimalSeparator':',','groupSeparator':'.','symbolFirst':False}}) %}";
 
 /**
- * Betrag einer Positionszeile: auf schmalen Druckern (unter 42 Zeichen) in
- * der Kurzform (`|currency_short`, z. B. „Fr. 12.50“), sofern der Agent den
- * Filter kennt — aeltere Agenten scheitern an unbekannten Filtern, daher
- * der Test `is filter`; sonst wie ueberall `currency(currency.ascii)`.
- */
-const MONEY_SHORT_MACRO =
-  "{% macro money_short(value) %}{% if cols < 42 and 'currency_short' is filter %}" +
-  '{{ value|currency_short }}{% else %}{{ value|currency(currency.ascii) }}{% endif %}{% endmacro %}';
-
-/**
  * Rundungszeile (CHF auf 0.05, Design §3) direkt ueber der Summe; nur wenn
  * die Bestellung gerundet wurde (EUR nie).
  */
@@ -139,7 +129,6 @@ ${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
-${MONEY_SHORT_MACRO}
 {% set no_prices = hide_prices|default(false) %}
 {% if is_test %}
 <<CENTER>><<BOLD>><<BIG>>** TESTMODUS **<</BIG>><</BOLD>><</CENTER>>
@@ -159,7 +148,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 {{ sep }}
 {% for item in items|default([]) %}
 {% set qty = "%-3s"|format(item.quantity ~ "x") %}
-{% set amount = "" if no_prices else money_short(item.total) %}
+{% set amount = "" if no_prices else item.total|currency(currency.ascii) %}
 {% set name_width = cols - qty|length - amount|length - (1 if no_prices else 2) %}
 {% set name_lines = (item.name|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {% if no_prices %}
@@ -280,7 +269,6 @@ ${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
-${MONEY_SHORT_MACRO}
 {# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
 {% set tax_word = tax_label|default("MwSt", true) %}
 {% if is_test %}
@@ -319,7 +307,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
    in Folgezeilen um statt den Betrag zu verschieben. #}
 {% for item in items|default([]) %}
 {% set qty = "%-3s"|format(item.quantity ~ "x") %}
-{% set amount = money_short(item.total) %}
+{% set amount = item.total|currency(currency.ascii) %}
 {% set name_width = cols - qty|length - amount|length - 2 %}
 {% set name_lines = (item.name|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {{ qty }} {{ name_lines[0].ljust(name_width) }} {{ amount }}
@@ -371,7 +359,7 @@ ${ROUNDING_ROW}<<BOLD>>{{ row("GESAMT:", total|default(0)|currency(currency.asci
 Bezahlt mit Wertmarken:
 {% for t in tokens %}
 {% set qty = "%-3s"|format(t.count_label|default(t.count) ~ "x") %}
-{% set amount = money_short(t.amount) %}
+{% set amount = t.amount|currency(currency.ascii) %}
 {% set name_width = cols - qty|length - amount|length - 2 %}
 {% set name_lines = ((t.name ~ " je " ~ t.unit_value|default(0)|currency(currency.ascii))|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {{ qty }} {{ name_lines[0].ljust(name_width) }} {{ amount }}
@@ -413,7 +401,6 @@ ${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
-${MONEY_SHORT_MACRO}
 {# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
 {% set tax_word = tax_label|default("MwSt", true) %}
 {% if is_test %}
@@ -451,7 +438,7 @@ vom {{ original_created_at|strftime("%d.%m.%Y %H:%M") }}
 {# Wie auf dem Kassenbeleg: Betrag rechtsbuendig, der Name bricht um. #}
 {% for item in items|default([]) %}
 {% set qty = "%-3s"|format("-" ~ item.quantity ~ "x") %}
-{% set amount = money_short(item.total) %}
+{% set amount = item.total|currency(currency.ascii) %}
 {% set name_width = cols - qty|length - amount|length - 2 %}
 {% set name_lines = (item.name|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {{ qty }} {{ name_lines[0].ljust(name_width) }} {{ amount }}
@@ -519,7 +506,6 @@ ${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
-${MONEY_SHORT_MACRO}
 {# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
 {% set tax_word = tax_label|default("MwSt", true) %}
 {% if is_test %}
@@ -549,7 +535,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 {{ line }}
 {% for item in items|default([]) %}
 {% set qty = "%-4s"|format("-" ~ item.quantity ~ "x") %}
-{% set amount = money_short(item.total) %}
+{% set amount = item.total|currency(currency.ascii) %}
 {% set name_width = cols - qty|length - amount|length - 2 %}
 {% set name_lines = (item.name|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {{ qty }} {{ name_lines[0].ljust(name_width) }} {{ amount }}
@@ -603,7 +589,6 @@ ${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
-${MONEY_SHORT_MACRO}
 {# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
 {% set tax_word = tax_label|default("MwSt", true) %}
 {% set buyback = token_kind|default("sale") == "buyback" %}
@@ -634,7 +619,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 {{ line }}
 {% for item in items|default([]) %}
 {% set qty = "%-4s"|format(("-" if buyback else "") ~ item.count ~ "x") %}
-{% set amount = money_short(item.total) %}
+{% set amount = item.total|currency(currency.ascii) %}
 {% set name_width = cols - qty|length - amount|length - 2 %}
 {% set name_lines = (item.name|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {{ qty }} {{ name_lines[0].ljust(name_width) }} {{ amount }}
@@ -933,9 +918,62 @@ export function withTaxLabel(source: string): string {
   );
 }
 
-/** Alle Korrekturen eigener Vorlagen beim Versand an den Agenten. */
-function patchOwnTemplate(source: string): string {
-  return withCurrency(withRoundingRow(withTaxLabel(withPaymentLabel(source))));
+/**
+ * MWST-Nummer eingetragener Schweizer Organisationen (Art. 26 MWSTG) fuer
+ * eigene Kassenbons: dieselbe Zeile wie im Kopf der mitgelieferten
+ * Vorlage, aber eigenstaendig (braucht kein `cols`; ohne `organization`
+ * oder ohne Nummer druckt sie nichts).
+ */
+export const VAT_NUMBER_LINE = [
+  '{% if organization is defined and organization.vat_number is defined and organization.vat_number %}',
+  '{% set vat_cols = cols if cols is defined else columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}',
+  '<<CENTER>>{{ organization.vat_number|wordwrap(vat_cols, true, "\\n") }}<</CENTER>>',
+  '{% endif %}',
+].join('\n');
+
+const IF_TAG = /\{%-?\s*if\s/;
+const ENDIF_TAG = /^\{%-?\s*endif\s*-?%\}$/;
+
+/**
+ * Eigene Kassenbons kennen die MWST-Nummer nicht: Sie kommt direkt hinter
+ * den Kopf der Organisation — die ersten zusammenhaengenden Zeilen mit
+ * `organization.…` samt ihren `{% if organization.… %}`-Klammern —, ohne
+ * erkennbaren Kopf ganz nach oben. Vorlagen, die `vat_number` schon
+ * verwenden, bleiben. Gedruckt wird nur, wenn die API die Nummer schickt.
+ */
+export function withVatNumber(source: string): string {
+  if (source.includes('vat_number')) return source;
+  const lines = source.split('\n');
+  const first = lines.findIndex((l) => l.includes('organization.'));
+  if (first < 0) return `${VAT_NUMBER_LINE}\n${source}`;
+  // Zeilen der im Kopf geoeffneten `{% if organization.… %}`.
+  const open: number[] = [];
+  let at = first;
+  for (; at < lines.length; at++) {
+    const line = lines[at];
+    if (ENDIF_TAG.test(line.trim())) {
+      // Schliesst eine Bedingung von vor dem Kopf: Kopf zu Ende.
+      if (!open.length) break;
+      open.pop();
+      continue;
+    }
+    if (!line.includes('organization.')) break;
+    if (IF_TAG.test(line) && !line.includes('endif')) open.push(at);
+  }
+  // Kopf endet in einer noch offenen Bedingung: vor ihr einfuegen.
+  if (open.length) at = open[0];
+  lines.splice(at, 0, VAT_NUMBER_LINE);
+  return lines.join('\n');
+}
+
+/**
+ * Alle Korrekturen eigener Vorlagen beim Versand an den Agenten; die
+ * MWST-Nummer (Schweiz, Art. 26 MWSTG) nur auf dem Kassenbon.
+ */
+function patchOwnTemplate(type: string, source: string): string {
+  let patched = withRoundingRow(withTaxLabel(withPaymentLabel(source)));
+  if (type === RECEIPT_TEMPLATE) patched = withVatNumber(patched);
+  return withCurrency(patched);
 }
 
 export const BUILTIN_PRINT_TEMPLATES: Record<string, string> = {
@@ -1009,9 +1047,9 @@ export function agentTemplateMap(
     // Vorlagen aus der Zeit vor `payment_label`; Waehrung des Auftrags,
     // Rundungszeile und „MWST“ (Schweiz) wie in den mitgelieferten.
     if (typeof tpl === 'string') {
-      templateMap[t.type] = patchOwnTemplate(tpl);
+      templateMap[t.type] = patchOwnTemplate(t.type, tpl);
     } else if (tpl && typeof tpl.generatedTemplate === 'string') {
-      templateMap[t.type] = patchOwnTemplate(tpl.generatedTemplate);
+      templateMap[t.type] = patchOwnTemplate(t.type, tpl.generatedTemplate);
     }
     // sonst: Agent nimmt seine eigene Vorlage dieses Typs.
   }

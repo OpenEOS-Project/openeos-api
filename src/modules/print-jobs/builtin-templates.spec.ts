@@ -15,6 +15,8 @@ import {
   withRoundingRow,
   withTaxLabel,
   withTseBlock,
+  withVatNumber,
+  VAT_NUMBER_LINE,
 } from './builtin-templates';
 
 describe('builtin print templates and the Cloud-TSE block', () => {
@@ -327,34 +329,33 @@ describe('builtin templates: currency and rounding row', () => {
     }
   });
 
-  it('uses the short form on narrow printers only where the agent has it', () => {
-    // Aeltere Agenten kennen `currency_short` nicht: nur hinter dem Test
-    // `is filter`, sonst `currency(currency.ascii)`.
-    const macro =
-      "{% macro money_short(value) %}{% if cols < 42 and 'currency_short' is filter %}" +
-      '{{ value|currency_short }}{% else %}{{ value|currency(currency.ascii) }}{% endif %}{% endmacro %}';
+  it('prints item amounts with currency(currency.ascii) at every width', () => {
+    // Keine Kurzform: „Fr. 1'234.50“ ist so breit wie „CHF 1'234.50“, und
+    // EUR bliebe sonst nur gleich, wenn der Agent „€“ abbildet.
     for (const name of [
       RECEIPT_TEMPLATE,
       REFUND_RECEIPT_TEMPLATE,
       PFAND_RETURN_RECEIPT_TEMPLATE,
       TOKEN_RECEIPT_TEMPLATE,
-      ORDER_TICKET_TEMPLATE,
     ]) {
-      const source = BUILTIN_PRINT_TEMPLATES[name];
-      expect({ name, macro: source.includes(macro) }).toEqual({
-        name,
-        macro: true,
-      });
       expect({
         name,
-        items: source.includes('money_short(item.total)'),
+        items: BUILTIN_PRINT_TEMPLATES[name].includes(
+          '{% set amount = item.total|currency(currency.ascii) %}',
+        ),
       }).toEqual({ name, items: true });
     }
-    for (const source of Object.values(BUILTIN_PRINT_TEMPLATES)) {
-      for (const use of source.match(/[^\n]*\|\s*currency_short[^\n]*/g) ??
-        []) {
-        expect(use).toContain("'currency_short' is filter");
-      }
+    expect(BUILTIN_PRINT_TEMPLATES[ORDER_TICKET_TEMPLATE]).toContain(
+      '{% set amount = "" if no_prices else item.total|currency(currency.ascii) %}',
+    );
+    expect(BUILTIN_PRINT_TEMPLATES[RECEIPT_TEMPLATE]).toContain(
+      '{% set amount = t.amount|currency(currency.ascii) %}',
+    );
+    for (const [name, source] of Object.entries(BUILTIN_PRINT_TEMPLATES)) {
+      expect({
+        name,
+        short: /currency_short|money_short|is filter/.test(source),
+      }).toEqual({ name, short: false });
     }
   });
 });
@@ -444,6 +445,62 @@ describe('org-designed templates are patched at send time', () => {
     expect(withTaxLabel(result)).toBe(result);
   });
 
+  it('adds the MWST number right after the organisation header', () => {
+    // Kopf wie der Generator ihn baut: Name, Anschrift, Telefon.
+    const receipt = [
+      '{% set cols = 42 %}',
+      '<<CENTER>><<BIG>>{{ organization.name|default("") }}<</BIG>><</CENTER>>',
+      '{% if organization.address is defined and organization.address %}',
+      '<<CENTER>>{{ organization.address }}<</CENTER>>',
+      '{% endif %}',
+      '{% if organization.phone is defined and organization.phone %}',
+      'Tel: {{ organization.phone }}',
+      '{% endif %}',
+      '{{ sep }}',
+      '<<BOLD>>{{ ("GESAMT:").ljust(cols - 12) }}{{ (total|default(0)|currency)|rjust(12) }}<</BOLD>>',
+      'Danke, {{ organization.name }}',
+      '<<CUT>>',
+    ].join('\n');
+    const lines = withVatNumber(receipt).split('\n');
+    expect(lines.slice(8, 13)).toEqual([
+      ...VAT_NUMBER_LINE.split('\n'),
+      '{{ sep }}',
+    ]);
+    // Nur einmal, auch beim zweiten Durchlauf.
+    const once = withVatNumber(receipt);
+    expect(withVatNumber(once)).toBe(once);
+    expect(once.split('organization.vat_number is defined')).toHaveLength(2);
+    // Gleiche Zeile wie der Kopf der mitgelieferten Vorlage, nur gesetzt.
+    expect(VAT_NUMBER_LINE).toBe(
+      [
+        '{% if organization is defined and organization.vat_number is defined and organization.vat_number %}',
+        '{% set vat_cols = cols if cols is defined else columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}',
+        '<<CENTER>>{{ organization.vat_number|wordwrap(vat_cols, true, "\\n") }}<</CENTER>>',
+        '{% endif %}',
+      ].join('\n'),
+    );
+  });
+
+  it('puts the MWST number at the top without a recognisable header', () => {
+    expect(withVatNumber('GESAMT {{ total }}\n<<CUT>>')).toBe(
+      `${VAT_NUMBER_LINE}\nGESAMT {{ total }}\n<<CUT>>`,
+    );
+    // Header inside a condition of its own: the number stays after it.
+    const wrapped = [
+      '{% if organization.name is defined and organization.name %}',
+      '{{ organization.name }}',
+      '{% endif %}',
+      'Bon',
+    ].join('\n');
+    expect(withVatNumber(wrapped).split('\n').slice(3)).toEqual([
+      ...VAT_NUMBER_LINE.split('\n'),
+      'Bon',
+    ]);
+    // Vorlage mit eigener Nummer: unveraendert.
+    const own = '{{ organization.vat_number }}\nBon';
+    expect(withVatNumber(own)).toBe(own);
+  });
+
   it('applies all patches in agentTemplateMap, once', () => {
     const map = agentTemplateMap([
       {
@@ -461,14 +518,19 @@ describe('org-designed templates are patched at send time', () => {
     expect(receipt.indexOf('Rundung:')).toBeLessThan(receipt.indexOf('GESAMT'));
     expect(receipt).toContain(TSE_PRINT_BLOCK);
     expect(receipt.split(CURRENCY_DEFAULT)).toHaveLength(2);
+    // MWST-Nummer nur auf dem Kassenbon.
+    expect(receipt).toContain(VAT_NUMBER_LINE);
     const ticket = map[ORDER_TICKET_TEMPLATE];
     expect(ticket).toContain('tax_label|default("MwSt", true)');
     expect(ticket.match(/Rundung:/g)).toHaveLength(1);
+    expect(ticket).not.toContain('vat_number');
     // Schon gepatchte Vorlage (z. B. neu gespeichert): nichts doppelt.
     const again = agentTemplateMap([
       { type: ORDER_TICKET_TEMPLATE, template: ticket },
-    ])[ORDER_TICKET_TEMPLATE];
-    expect(again).toBe(ticket);
+      { type: RECEIPT_TEMPLATE, template: receipt },
+    ]);
+    expect(again[ORDER_TICKET_TEMPLATE]).toBe(ticket);
+    expect(again[RECEIPT_TEMPLATE]).toBe(receipt);
     // Mitgelieferte Vorlagen gehen unveraendert raus.
     expect(map[REFUND_RECEIPT_TEMPLATE]).toBe(
       BUILTIN_PRINT_TEMPLATES[REFUND_RECEIPT_TEMPLATE],
