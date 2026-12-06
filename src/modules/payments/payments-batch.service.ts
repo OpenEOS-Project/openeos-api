@@ -77,6 +77,7 @@ import {
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
 import { applyOrderRounding } from '../orders/order-totals';
 import { BatchPaymentDto, BatchQuoteDto } from './dto/batch-payment.dto';
+import { clientPaymentMetadata } from './payment-metadata';
 import { NO_ATTRIBUTION, type Attribution } from '../waiters/waiter-operator';
 
 /**
@@ -444,8 +445,8 @@ export function computeBatch(
         itemsOf(order.id),
         order.discountAmount,
         organization?.settings?.vatExempt,
-        serviceFeeOf(order),
         vatRulesFor(organization?.country),
+        serviceFeeOf(order),
         order.roundingAmount,
       );
       adjusted.set(order.id, {
@@ -546,6 +547,7 @@ function payableTotalMismatchError(
 ): ConflictException {
   return new ConflictException({
     code: ErrorCodes.PAYABLE_TOTAL_MISMATCH,
+    reason: ErrorReasons.PAYABLE_TOTAL_MISMATCH,
     message: `Der Betrag hat sich geändert: zu zahlen sind jetzt ${formatMoney(due, currency)} statt ${formatMoney(expected, currency)}. Kassiere den neuen Betrag.`,
     params: { due, expected },
   });
@@ -622,6 +624,7 @@ function transactionAlreadyBookedError(
 ): ConflictException {
   return new ConflictException({
     code: ErrorCodes.PAYMENT_TRANSACTION_ALREADY_BOOKED,
+    reason: ErrorReasons.PAYMENT_TRANSACTION_ALREADY_BOOKED,
     message:
       'Diese Kartenzahlung ist schon gebucht und wurde nicht noch einmal gebucht. Lade die offenen Bestellungen neu und prüfe, was noch offen ist.',
     // Ohne die Bestellungen der ersten Buchung: sie gehen die anfragende
@@ -1221,7 +1224,8 @@ export class PaymentsBatchService {
             : null,
           status: PaymentTransactionStatus.CAPTURED,
           metadata: {
-            ...(dto.metadata ?? {}),
+            // `totalMismatch`/`reviewRequired` setzt nur der Server.
+            ...clientPaymentMetadata(dto.metadata),
             batchId,
             batchOrderCount: orders.length,
             // Welche Bestellungen diese Kassierung umfasste (Wiederholungen

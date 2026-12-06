@@ -32,11 +32,12 @@ export const TOKEN_RECEIPT_TEMPLATE = 'token_receipt';
  * `|currency(currency.ascii)` — aeltere Agenten (Filter mit Symbol als
  * Argument) drucken damit „CHF“ statt „EUR“, neuere lesen Trennzeichen und
  * Stellung aus `currency`. Auftraege von vor dem Deploy haben kein
- * `currency`: dann EUR, die Ausgabe bleibt wie bisher. Steht am Anfang
- * jeder Vorlage; die Zeile selbst druckt nichts.
+ * `currency` (oder nur den Code als Zeichenkette): dann EUR, die Ausgabe
+ * bleibt wie bisher. Steht am Anfang jeder Vorlage; die Zeile selbst
+ * druckt nichts.
  */
 export const CURRENCY_DEFAULT =
-  "{% set currency = currency|default({'ascii':'EUR','short':'EUR','format':{'decimalSeparator':',','groupSeparator':'.','symbolFirst':False}}) %}";
+  "{% set currency = currency if currency is defined and currency is mapping else {'ascii':'EUR','short':'EUR','format':{'decimalSeparator':',','groupSeparator':'.','symbolFirst':False}} %}";
 
 /**
  * Rundungszeile (CHF auf 0.05, Design §3) direkt ueber der Summe; nur wenn
@@ -46,6 +47,29 @@ const ROUNDING_ROW =
   '{% if rounding_amount is defined and rounding_amount|float != 0 %}\n' +
   '{{ row("Rundung:", rounding_amount|float|currency(currency.ascii)) }}\n' +
   '{% endif %}\n';
+
+/**
+ * Steuerzeilen je Satz. Eingetragene Schweizer Organisationen (`tax_label`
+ * „MWST“) zeigen zu jedem Satz den Betrag, auf den er sich bezieht (Satz
+ * je Position oder Gruppe, Design §4b): „enth. MWST 8.1% auf CHF 10.00:“;
+ * passt das nicht in die Zeile, steht die Steuer rechtsbuendig darunter.
+ * Ohne „MWST“ (Deutschland, aeltere Auftraege) wie bisher.
+ */
+const TAX_LINES =
+  '{% for tl in tax_lines %}\n' +
+  '{% if tax_word == "MWST" and tl.gross is defined %}\n' +
+  '{% set tl_label = "enth. MWST " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "% auf " ~ tl.gross|currency(currency.ascii) ~ ":" %}\n' +
+  '{% set tl_tax = tl.tax|currency(currency.ascii) %}\n' +
+  '{% if tl_label|length + tl_tax|length + 1 <= cols %}\n' +
+  '{{ row(tl_label, tl_tax) }}\n' +
+  '{% else %}\n' +
+  '{{ tl_label|wordwrap(cols, true, "\\n") }}\n' +
+  '{{ tl_tax|rjust(cols) }}\n' +
+  '{% endif %}\n' +
+  '{% else %}\n' +
+  '{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency(currency.ascii)) }}\n' +
+  '{% endif %}\n' +
+  '{% endfor %}\n';
 
 /**
  * Bewirtungsbeleg: Die API schickt den fertigen Aufbau als `blocks`
@@ -342,10 +366,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
    Rueckfall (in der Schweiz gibt es 19 % nicht, und eine ausgenommene
    Leistung darf gar keinen Satz zeigen). #}
 {% if tax_lines is defined and tax_lines %}
-{% for tl in tax_lines %}
-{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency(currency.ascii)) }}
-{% endfor %}
-{% elif tax_amount is defined and tax_rate is defined %}
+${TAX_LINES}{% elif tax_amount is defined and tax_rate is defined %}
 {{ row("enth. " ~ tax_word ~ " " ~ tax_rate ~ "%:", tax_amount|currency(currency.ascii)) }}
 {% endif %}
 {% if vat_exempt_notice is defined and vat_exempt_notice %}
@@ -454,10 +475,7 @@ vom {{ original_created_at|strftime("%d.%m.%Y %H:%M") }}
 {% endif %}
 {{ sep }}
 {% if tax_lines is defined and tax_lines %}
-{% for tl in tax_lines %}
-{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency(currency.ascii)) }}
-{% endfor %}
-{% endif %}
+${TAX_LINES}{% endif %}
 {% if vat_exempt_notice is defined and vat_exempt_notice %}
 {{ vat_exempt_notice|replace("§", "Par.")|wordwrap(cols, true, "\\n") }}
 {% endif %}
@@ -631,10 +649,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 {% endfor %}
 {{ sep }}
 {% if tax_lines is defined and tax_lines %}
-{% for tl in tax_lines %}
-{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency(currency.ascii)) }}
-{% endfor %}
-{% endif %}
+${TAX_LINES}{% endif %}
 {% if token_note is defined and token_note %}
 {{ token_note|replace("§", "Par.")|wordwrap(cols, true, "\\n") }}
 {% endif %}
@@ -851,18 +866,171 @@ export function withPaymentLabel(source: string): string {
   );
 }
 
-/** `|currency` ohne Argument (nicht `currency_short`, nicht `currency(…)`). */
-const BARE_CURRENCY = /\|(\s*)currency(?![\w(])/g;
+/**
+ * Ein Stueck Vorlage: freier Text, Ausdruck (`{{ … }}`), Anweisung
+ * (`{% … %}`), Kommentar (`{# … #}`) oder `{% raw %}…{% endraw %}`.
+ * `closed` ist falsch, wenn das Ende fehlt (die Vorlage ist kaputt).
+ */
+interface JinjaSegment {
+  kind: 'text' | 'expr' | 'stmt' | 'comment' | 'raw';
+  start: number;
+  end: number;
+  closed: boolean;
+}
+
+const RAW_OPEN = /^\{%-?\s*raw\s*-?%\}$/;
+const RAW_CLOSE = /\{%-?\s*endraw\s*-?%\}/g;
+
+/** Ende eines Tags (Index hinter `closer`); Zeichenketten zaehlen nicht. */
+function tagEnd(source: string, from: number, closer: string): number {
+  let quote: string | null = null;
+  for (let i = from; i < source.length; i++) {
+    const c = source[i];
+    if (quote) {
+      if (c === '\\') i++;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (source.startsWith(closer, i)) return i + closer.length;
+  }
+  return -1;
+}
+
+/** Vorlage in Text und Jinja-Tags zerlegen (ohne zu werfen). */
+function jinjaSegments(source: string): JinjaSegment[] {
+  const out: JinjaSegment[] = [];
+  let textStart = 0;
+  let i = 0;
+  const push = (
+    kind: JinjaSegment['kind'],
+    start: number,
+    end: number,
+    closed = true,
+  ) => {
+    if (end > start) out.push({ kind, start, end, closed });
+  };
+  while (i < source.length) {
+    const open = source.slice(i, i + 2);
+    if (open !== '{{' && open !== '{%' && open !== '{#') {
+      i++;
+      continue;
+    }
+    push('text', textStart, i);
+    const closer = open === '{{' ? '}}' : open === '{%' ? '%}' : '#}';
+    const end =
+      open === '{#'
+        ? ((at) => (at < 0 ? -1 : at + 2))(source.indexOf('#}', i + 2))
+        : tagEnd(source, i + 2, closer);
+    if (end < 0) {
+      // Offener Tag bis zum Ende: nichts dahinter ist sicher zu aendern.
+      push(open === '{#' ? 'comment' : 'expr', i, source.length, false);
+      return out;
+    }
+    if (open === '{%' && RAW_OPEN.test(source.slice(i, end))) {
+      RAW_CLOSE.lastIndex = end;
+      const close = RAW_CLOSE.exec(source);
+      const rawEnd = close ? close.index + close[0].length : source.length;
+      push('raw', i, rawEnd, close !== null);
+      i = textStart = rawEnd;
+      continue;
+    }
+    push(open === '{{' ? 'expr' : open === '{%' ? 'stmt' : 'comment', i, end);
+    i = textStart = end;
+  }
+  push('text', textStart, source.length);
+  return out;
+}
+
+/**
+ * Steht `offset` auf oberster Ebene, also nicht mitten in einem Tag,
+ * Kommentar oder `raw`-Block (der Text davor hat ausgeglichene `{{ }}`,
+ * `{% %}`, `{# #}`)? Nur dort darf eine Zeile eingefuegt werden.
+ */
+function atTopLevel(segments: JinjaSegment[], offset: number): boolean {
+  return !segments.some(
+    (s) =>
+      s.kind !== 'text' && s.start < offset && (offset < s.end || !s.closed),
+  );
+}
+
+/** Ist `offset` in einem geschlossenen Ausdruck bzw. einer Anweisung? */
+function inJinjaTag(segments: JinjaSegment[], offset: number): boolean {
+  return segments.some(
+    (s) =>
+      (s.kind === 'expr' || s.kind === 'stmt') &&
+      s.closed &&
+      s.start <= offset &&
+      offset < s.end,
+  );
+}
+
+/**
+ * `replacer` nur in geschlossenen Ausdruecken und Anweisungen anwenden;
+ * freier Text, Kommentare und `{% raw %}` bleiben, wie sie sind.
+ */
+function replaceInJinjaTags(
+  source: string,
+  replacer: (tag: string) => string,
+): string {
+  return jinjaSegments(source)
+    .map((s) => {
+      const part = source.slice(s.start, s.end);
+      return (s.kind === 'expr' || s.kind === 'stmt') && s.closed
+        ? replacer(part)
+        : part;
+    })
+    .join('');
+}
+
+/** Anfang jeder Zeile (Index im Quelltext). */
+function lineStarts(lines: string[]): number[] {
+  const starts: number[] = [];
+  let at = 0;
+  for (const line of lines) {
+    starts.push(at);
+    at += line.length + 1;
+  }
+  return starts;
+}
+
+/**
+ * `|currency` ohne Argument: nicht `currency_x`, nicht `currency(…)` und
+ * nicht `currency (…)` (Argument nach Leerzeichen).
+ */
+const BARE_CURRENCY = /\|(\s*)currency(?!\w|\s*\()/g;
+
+/** Fruehere Fassung von `CURRENCY_DEFAULT` (schon gespeicherte Vorlagen). */
+const LEGACY_CURRENCY_DEFAULT =
+  "{% set currency = currency|default({'ascii':'EUR','short':'EUR','format':{'decimalSeparator':',','groupSeparator':'.','symbolFirst':False}}) %}";
+
+/** Die Vorlage setzt `currency` selbst (`set`, Schleifen- oder Makro-Variable). */
+const OWN_CURRENCY =
+  /\{%-?\s*(?:set\s+(?:\w+\s*,\s*)*currency\s*(?:=|,|-?%\})|with\s+(?:[^%]*?,\s*)?currency\s*=|for\s+(?:\w+\s*,\s*)*currency\b(?:\s*,\s*\w+)*\s+in\b|macro\s+\w+\s*\([^)]*\bcurrency\b)/;
+
+function setsOwnCurrency(source: string): boolean {
+  return OWN_CURRENCY.test(
+    source
+      .split(CURRENCY_DEFAULT)
+      .join('')
+      .split(LEGACY_CURRENCY_DEFAULT)
+      .join(''),
+  );
+}
 
 /**
  * Eigene Vorlagen (Designer) rufen `|currency` ohne Argument und druckten
- * so auch in der Schweiz „EUR“. Jeder Aufruf bekommt `currency.ascii`
- * (wie die mitgelieferten Vorlagen), oben steht der EUR-Rueckfall fuer
- * Auftraege ohne `currency`. Schon mitgegebene Argumente bleiben; ein
- * zweiter Durchlauf aendert nichts.
+ * so auch in der Schweiz „EUR“. Jeder Aufruf in einem Jinja-Tag bekommt
+ * `currency.ascii` (wie die mitgelieferten Vorlagen), oben steht der
+ * EUR-Rueckfall fuer Auftraege ohne `currency`. Schon mitgegebene
+ * Argumente, freier Text und `{% raw %}` bleiben; ein zweiter Durchlauf
+ * aendert nichts. Setzt die Vorlage `currency` selbst, bleibt sie ganz.
  */
 export function withCurrency(source: string): string {
-  const patched = source.replace(BARE_CURRENCY, '|$1currency(currency.ascii)');
+  if (setsOwnCurrency(source)) return source;
+  const patched = replaceInJinjaTags(source, (tag) =>
+    tag.replace(BARE_CURRENCY, '|$1currency(currency.ascii)'),
+  );
   if (!patched.includes('currency.ascii') || patched.includes(CURRENCY_DEFAULT))
     return patched;
   return `${CURRENCY_DEFAULT}\n${patched}`;
@@ -870,7 +1038,7 @@ export function withCurrency(source: string): string {
 
 /** Summenzeile: `total` (nicht `subtotal`/`item.total`) mit `|currency`. */
 const TOTAL_LINE =
-  /(?<![\w.])total\s*(?:\|\s*default\([^)]*\)\s*)?\|\s*currency(?!_)/;
+  /(?<![\w.])total\s*(?:\|\s*default\([^)]*\)\s*)?\|\s*currency(?!_)/g;
 
 /**
  * Rundungszeile fuer eigene Vorlagen: eigenstaendig (braucht weder `row`
@@ -885,31 +1053,38 @@ const ROUNDING_LINE = [
 
 /**
  * Eigene Vorlagen kennen die Rundungszeile (CHF, Design §3) nicht: Sie
- * kommt direkt vor die erste Summenzeile (`total|currency`). Vorlagen, die
- * `rounding_amount` schon verwenden oder keine Summe drucken, bleiben.
+ * kommt direkt vor die erste Summenzeile (`total|currency` in einem
+ * Jinja-Tag). Vorlagen, die `rounding_amount` schon verwenden, keine Summe
+ * drucken oder deren Summenzeile mitten in einem mehrzeiligen Tag oder
+ * Kommentar beginnt, bleiben.
  */
 export function withRoundingRow(source: string): string {
   if (source.includes('rounding_amount')) return source;
+  const segments = jinjaSegments(source);
   const lines = source.split('\n');
-  const at = lines.findIndex((l) => TOTAL_LINE.test(l));
-  if (at < 0) return source;
+  const starts = lineStarts(lines);
+  const at = lines.findIndex((line, index) =>
+    [...line.matchAll(TOTAL_LINE)].some((m) =>
+      inJinjaTag(segments, starts[index] + m.index),
+    ),
+  );
+  if (at < 0 || !atTopLevel(segments, starts[at])) return source;
   lines.splice(at, 0, ROUNDING_LINE);
   return lines.join('\n');
 }
 
-/** Jinja-Ausdruck bzw. -Anweisung (`{{ … }}`, `{% … %}`). */
-const JINJA_TAG = /\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g;
 /** Festes „MwSt “ bzw. „enth. MwSt “ als Zeichenkette in einem Ausdruck. */
 const FIXED_TAX_WORD = /(["'])(enth\. )?MwSt \1/g;
 
 /**
  * Eigene Vorlagen schreiben „MwSt“ fest in die Steuerzeilen; in der
  * Schweiz heisst es „MWST“ (`tax_label`). Ersetzt wird nur die
- * Zeichenkette in Jinja-Ausdruecken (`"enth. MwSt " ~ …`), freier Text
- * bleibt. Ohne `tax_label` (Deutschland, aeltere Auftraege): „MwSt“.
+ * Zeichenkette in Jinja-Ausdruecken (`"enth. MwSt " ~ …`), freier Text,
+ * Kommentare und `{% raw %}` bleiben. Ohne `tax_label` (Deutschland,
+ * aeltere Auftraege): „MwSt“.
  */
 export function withTaxLabel(source: string): string {
-  return source.replace(JINJA_TAG, (tag) =>
+  return replaceInJinjaTags(source, (tag) =>
     tag.replace(FIXED_TAX_WORD, (_m, _q, prefix?: string) =>
       prefix
         ? `("${prefix}" ~ tax_label|default("MwSt", true) ~ " ")`
@@ -939,7 +1114,9 @@ const ENDIF_TAG = /^\{%-?\s*endif\s*-?%\}$/;
  * den Kopf der Organisation — die ersten zusammenhaengenden Zeilen mit
  * `organization.…` samt ihren `{% if organization.… %}`-Klammern —, ohne
  * erkennbaren Kopf ganz nach oben. Vorlagen, die `vat_number` schon
- * verwenden, bleiben. Gedruckt wird nur, wenn die API die Nummer schickt.
+ * verwenden, bleiben, ebenso solche, deren Einfuegestelle mitten in einem
+ * mehrzeiligen Tag oder Kommentar laege. Gedruckt wird nur, wenn die API
+ * die Nummer schickt.
  */
 export function withVatNumber(source: string): string {
   if (source.includes('vat_number')) return source;
@@ -962,18 +1139,83 @@ export function withVatNumber(source: string): string {
   }
   // Kopf endet in einer noch offenen Bedingung: vor ihr einfuegen.
   if (open.length) at = open[0];
+  const segments = jinjaSegments(source);
+  const offset = at < lines.length ? lineStarts(lines)[at] : source.length;
+  if (!atTopLevel(segments, offset)) return source;
   lines.splice(at, 0, VAT_NUMBER_LINE);
   return lines.join('\n');
 }
 
+/** Fester Rueckfall auf 19 % aus frueheren Designer-Vorlagen. */
+const LEGACY_TAX_RATE =
+  /tax_rate\s*\|\s*default\(\s*(["']?)19(?:[.,]0+)?\1\s*(?:,\s*(?:true|True|false|False)\s*)?\)/g;
+
+/**
+ * Fruehere Designer-Vorlagen drucken `tax_rate|default("19")`: ohne Satz
+ * im Auftrag (mehrere Saetze, nur `tax_lines`) stuende auf einem
+ * Schweizer Bon ein geratener Satz von 19 %. In der Schweiz druckt eine
+ * solche Zeile deshalb nur noch, wenn die API den Satz schickt; ist die
+ * Zeile Teil eines mehrzeiligen Tags, faellt nur der Rueckfall weg.
+ * Andere Laender bleiben unveraendert.
+ */
+export function withoutGuessedTaxRate(
+  source: string,
+  country: string | null | undefined,
+): string {
+  if ((country ?? '').trim().toUpperCase() !== 'CH') return source;
+  // `search` beachtet `lastIndex` der globalen Regex nicht (anders als `test`).
+  if (source.search(LEGACY_TAX_RATE) < 0) return source;
+  const segments = jinjaSegments(source);
+  const lines = source.split('\n');
+  const starts = lineStarts(lines);
+  const out: string[] = [];
+  lines.forEach((line, index) => {
+    const matches = [...line.matchAll(LEGACY_TAX_RATE)].filter((m) =>
+      inJinjaTag(segments, starts[index] + m.index),
+    );
+    // Nur eine Ausgabezeile fuer sich (keine Anweisung, die einen Block
+    // oeffnet oder schliesst) bekommt die Bedingung drumherum.
+    const lineEnd = starts[index] + line.length;
+    const selfContained =
+      atTopLevel(segments, starts[index]) &&
+      atTopLevel(segments, lineEnd) &&
+      !segments.some(
+        (s) => s.kind === 'stmt' && s.start < lineEnd && s.end > starts[index],
+      );
+    if (matches.length && selfContained) {
+      out.push(
+        '{% if tax_rate is defined and tax_rate %}',
+        line.replace(LEGACY_TAX_RATE, 'tax_rate'),
+        '{% endif %}',
+      );
+    } else {
+      out.push(line);
+    }
+  });
+  // Rest (Zeilen in mehrzeiligen Tags): Rueckfall nur entfernen.
+  return replaceInJinjaTags(out.join('\n'), (tag) =>
+    tag.replace(LEGACY_TAX_RATE, 'tax_rate|default("")'),
+  );
+}
+
 /**
  * Alle Korrekturen eigener Vorlagen beim Versand an den Agenten; die
- * MWST-Nummer (Schweiz, Art. 26 MWSTG) nur auf dem Kassenbon.
+ * MWST-Nummer (Schweiz, Art. 26 MWSTG) nur auf dem Kassenbon. Eine
+ * Vorlage, die sich nicht sicher anpassen laesst, geht unveraendert raus.
  */
-function patchOwnTemplate(type: string, source: string): string {
-  let patched = withRoundingRow(withTaxLabel(withPaymentLabel(source)));
-  if (type === RECEIPT_TEMPLATE) patched = withVatNumber(patched);
-  return withCurrency(patched);
+function patchOwnTemplate(
+  type: string,
+  source: string,
+  country: string | null | undefined,
+): string {
+  try {
+    let patched = withRoundingRow(withTaxLabel(withPaymentLabel(source)));
+    if (type === RECEIPT_TEMPLATE) patched = withVatNumber(patched);
+    patched = withoutGuessedTaxRate(patched, country);
+    return withCurrency(patched);
+  } catch {
+    return source;
+  }
 }
 
 export const BUILTIN_PRINT_TEMPLATES: Record<string, string> = {
@@ -1039,6 +1281,8 @@ Storniert: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
  */
 export function agentTemplateMap(
   templates: { type: string; template: unknown }[],
+  /** Land der Organisation (Schweiz: kein geratener Satz von 19 %). */
+  country: string | null | undefined,
 ): Record<string, string> {
   const templateMap: Record<string, string> = {};
   for (const t of templates) {
@@ -1047,9 +1291,13 @@ export function agentTemplateMap(
     // Vorlagen aus der Zeit vor `payment_label`; Waehrung des Auftrags,
     // Rundungszeile und „MWST“ (Schweiz) wie in den mitgelieferten.
     if (typeof tpl === 'string') {
-      templateMap[t.type] = patchOwnTemplate(t.type, tpl);
+      templateMap[t.type] = patchOwnTemplate(t.type, tpl, country);
     } else if (tpl && typeof tpl.generatedTemplate === 'string') {
-      templateMap[t.type] = patchOwnTemplate(t.type, tpl.generatedTemplate);
+      templateMap[t.type] = patchOwnTemplate(
+        t.type,
+        tpl.generatedTemplate,
+        country,
+      );
     }
     // sonst: Agent nimmt seine eigene Vorlage dieses Typs.
   }

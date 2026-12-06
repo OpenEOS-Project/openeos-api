@@ -727,12 +727,12 @@ export class OrderPrintService {
         receiptItems,
         data.order?.discountAmount,
         org?.settings?.vatExempt,
+        vatRulesFor(org?.country),
         {
           amount: tip,
           toClub: !(await this.tipToEmployee(data.paymentId)),
         },
         serviceFee,
-        vatRulesFor(org?.country),
         // Rundungszeile (CHF 0.05) zum groessten Anteil, wie in taxTotal.
         Number(data.order?.roundingAmount) || 0,
       ),
@@ -745,7 +745,9 @@ export class OrderPrintService {
     return {
       ...this.buildOrderPayload(data.order, staff),
       organization: orgPayload,
-      currency: orgCurrency(org).code,
+      // Code der Waehrung fuer den digitalen Beleg. Nicht `currency`: das
+      // traegt im Druckauftrag die Definition fuer den Agenten.
+      currency_code: orgCurrency(org).code,
       items: receiptItems
         .filter((it) => it.status !== OrderItemStatus.CANCELLED)
         .map((it) => ({

@@ -186,9 +186,12 @@ export function planSplitPayment<I extends SplitOrderItem>(
 
 /**
  * Zu buchender Teil fuer die gewaehlten Mengen (siehe `planSplitPayment`):
- * kumuliert abgerundet, der begleichende Teil nimmt den Rest.
+ * kumuliert abgerundet, der begleichende Teil nimmt den Rest. Rein (keine
+ * Seiteneffekte); die Vektoren `cumulativeSplit` in
+ * `common/currency/rounding-vectors.json` beschreiben die Regel fuer die
+ * Kassen.
  */
-function steppedPart<I extends SplitOrderItem>(
+export function steppedPart<I extends SplitOrderItem>(
   order: SplitOrder<I>,
   requested: Map<string, number>,
   currency: CurrencyDefinition,

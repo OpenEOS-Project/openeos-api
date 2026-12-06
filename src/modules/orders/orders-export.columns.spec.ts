@@ -48,14 +48,12 @@ const cell = (line: string, header: string) =>
   line.replace(/\r\n$/, '').split(';')[headers.indexOf(header)];
 
 describe('orders CSV: rounding and currency', () => {
-  it('has the columns Währung (before the amounts) and Rundung (before Gesamt)', () => {
+  it('appends Währung and Rundung at the end (EUR column positions unchanged)', () => {
     expect(headers.slice(headers.indexOf('Zahlungsreferenz') + 1)).toEqual([
-      'Währung',
       'Zwischensumme',
       'Rabatt',
       'Pfand',
       'Trinkgeld',
-      'Rundung',
       'Gesamt',
       'Bezahlt',
       'Erstattet',
@@ -64,6 +62,8 @@ describe('orders CSV: rounding and currency', () => {
       'Testbestellung',
       'Gastname',
       'Anmerkung',
+      'Währung',
+      'Rundung',
     ]);
   });
 

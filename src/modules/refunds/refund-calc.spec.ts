@@ -20,6 +20,8 @@ import {
 } from './refund-calc';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
 
+const DE = vatRulesFor('DE');
+
 function item(
   over: Partial<OrderItem> & { totalPrice: number; quantity: number },
 ): OrderItem {
@@ -129,9 +131,9 @@ describe('refund-calc', () => {
 
   it('tax lines are negative and only for taxable orgs', () => {
     const c = orderComposition(items, order);
-    expect(refundTaxLines(c, undefined)).toEqual([]);
-    expect(refundTaxLines(c, true)).toEqual([]);
-    const lines = refundTaxLines(c, false);
+    expect(refundTaxLines(c, undefined, null, DE)).toEqual([]);
+    expect(refundTaxLines(c, true, null, DE)).toEqual([]);
+    const lines = refundTaxLines(c, false, null, DE);
     expect(lines).toEqual([
       { rate: 19, gross: -34.2, tax: -5.46, net: -28.74 },
       { rate: 7, gross: -1.8, tax: -0.12, net: -1.68 },
@@ -233,14 +235,14 @@ describe('refund-calc: Pfand mit Steuersatz (ab 2026-11)', () => {
 
   it('tax lines include the deposit at its rate', () => {
     const c = orderComposition([beer, soup], order);
-    expect(refundTaxLines(c, false)).toEqual([
+    expect(refundTaxLines(c, false, null, DE)).toEqual([
       // 8 + 4 = 12 brutto, 12 * 19 / 119 = 1.92
       { rate: 19, gross: -12, tax: -1.92, net: -10.08 },
       // 5 + 1 = 6 brutto, 6 * 7 / 107 = 0.39
       { rate: 7, gross: -6, tax: -0.39, net: -5.61 },
     ]);
     // Kleinunternehmer: keine MwSt.
-    expect(refundTaxLines(c, true)).toEqual([]);
+    expect(refundTaxLines(c, true, null, DE)).toEqual([]);
   });
 
   it('a discount reduces goods only, the deposit stays whole', () => {
@@ -305,7 +307,7 @@ describe('refund-calc with the country of the organization', () => {
     expect(refundTaxLines(c, false, null, vatRulesFor('CH'))).toEqual([
       { rate: 8.1, gross: -5, tax: -0.37, net: -4.63 },
     ]);
-    expect(refundTaxLines(c, false)).toEqual([
+    expect(refundTaxLines(c, false, null, DE)).toEqual([
       { rate: 8.1, gross: -7, tax: -0.52, net: -6.48 },
     ]);
   });
@@ -479,5 +481,95 @@ describe('steppedItemsRefund (CHF 0.05: each refund on the step, the last takes 
     const o = order(12.32);
     const amounts = all.map((target) => refund(all, target, o, EUR));
     expect(amounts).toEqual([432, 432, 368]);
+  });
+});
+
+describe('steppedItemsRefund with an order discount and partial quantities (CHF)', () => {
+  const CHF = 5;
+
+  /** Erstattet `quantity` Stueck einer Position wie der Dienst (Cent). */
+  function refund(
+    all: OrderItem[],
+    target: OrderItem,
+    quantity: number,
+    o: { discountAmount: number; tipAmount: number; total: number },
+  ): number {
+    const selections = [{ item: target, quantity }];
+    const natural = itemsRefund(all, selections, o.discountAmount, false);
+    const stepped = steppedItemsRefund(
+      all,
+      selections,
+      natural.composition,
+      o,
+      CHF,
+    );
+    target.refundedQuantity = (target.refundedQuantity || 0) + quantity;
+    return compositionTotal(stepped);
+  }
+
+  const discounted = () => {
+    // 2 x 4.50 + 2 x 14.00 = 37.00, Rabatt 5.00 -> 32.00 (auf dem Schritt).
+    const small = item({
+      id: 'small',
+      quantity: 2,
+      totalPrice: 9,
+      taxRate: 8.1,
+    });
+    const big = item({ id: 'big', quantity: 2, totalPrice: 28, taxRate: 8.1 });
+    return { small, big, all: [small, big] };
+  };
+
+  it('discount 5.00: 3.85 + 3.90 + 24.25 = 32.00', () => {
+    const { small, big, all } = discounted();
+    const o = { discountAmount: 5, tipAmount: 0, total: 32 };
+    // 4.50 * 32/37 = 3.89 -> 3.85; zusammen 7.78 -> 7.75, also 3.90;
+    // der Rest (beide 14.00) begleicht: 32.00 - 7.75 = 24.25.
+    const amounts = [
+      refund(all, small, 1, o),
+      refund(all, small, 1, o),
+      refund(all, big, 2, o),
+    ];
+    expect(amounts).toEqual([385, 390, 2425]);
+    expect(amounts.reduce((a, b) => a + b, 0)).toBe(3200);
+  });
+
+  it('discount and tip, single pieces in mixed order: sum = total - tip', () => {
+    const { small, big, all } = discounted();
+    const o = { discountAmount: 5, tipAmount: 2, total: 34 };
+    const amounts = [
+      refund(all, big, 1, o),
+      refund(all, small, 1, o),
+      refund(all, big, 1, o),
+      refund(all, small, 1, o),
+    ];
+    expect(amounts).toEqual([1210, 390, 1210, 390]);
+    for (const amount of amounts) expect(amount % CHF).toBe(0);
+    expect(amounts.reduce((a, b) => a + b, 0)).toBe(3400 - 200);
+  });
+
+  it('partial quantities with order rounding and tip: sum = total - tip', () => {
+    // 3 x 4.33 + 3.69 = 16.68 -> 16.70 (Rundung +0.02), Trinkgeld 1.00.
+    const beer = item({
+      id: 'beer',
+      quantity: 3,
+      totalPrice: 12.99,
+      taxRate: 8.1,
+    });
+    const soup = item({
+      id: 'soup',
+      quantity: 1,
+      totalPrice: 3.69,
+      taxRate: 2.6,
+    });
+    const all = [beer, soup];
+    const o = { discountAmount: 0, tipAmount: 1, total: 17.7 };
+    const amounts = [
+      refund(all, beer, 1, o),
+      refund(all, beer, 2, o),
+      refund(all, soup, 1, o),
+    ];
+    expect(amounts).toEqual([430, 865, 375]);
+    for (const amount of amounts) expect(amount % CHF).toBe(0);
+    expect(amounts.reduce((a, b) => a + b, 0)).toBe(1770 - 100);
   });
 });

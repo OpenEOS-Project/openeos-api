@@ -276,7 +276,7 @@ export class TokenTypesService {
     if (input.valueGiven) {
       assertOnStep(Number(input.value), orgCurrency(organization), 'value');
     }
-    const kind = input.kind ?? defaultTokenKind(organization?.country);
+    const kind = input.kind ?? defaultTokenKind();
     const categories = [...new Set(input.allowedCategoryIds)];
     const products = [...new Set(input.allowedProductIds)];
     if (input.eventId) {

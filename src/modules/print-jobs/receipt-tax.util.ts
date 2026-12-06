@@ -1,12 +1,5 @@
-import {
-  currencyOf,
-  formatMoney,
-  type CurrencyDefinition,
-} from '../../common/currency';
-import {
-  DE_VAT_RULES,
-  type CountryVatRules,
-} from '../../common/vat/country-vat-rules';
+import { formatMoney, type CurrencyDefinition } from '../../common/currency';
+import { type CountryVatRules } from '../../common/vat/country-vat-rules';
 import { PaymentMethod } from '../../database/entities/payment.entity';
 import {
   depositRateOf,
@@ -118,12 +111,12 @@ export function buildReceiptTax(
   items: ReceiptTaxItem[],
   discountAmount: number | null | undefined,
   vatExempt: boolean | undefined,
+  /** Regeln des Landes der Organisation (`vatRulesFor(org.country)`). */
+  rules: CountryVatRules,
   /** Trinkgeld der Bestellung; `toClub` = TrinkgeldAG (Entgelt). */
   tip: { amount: number | null | undefined; toClub: boolean } | null = null,
   /** Servicegebuehr (Shop) mit eigenem Satz. */
   serviceFee: ServiceFeeLine | null = null,
-  /** Regeln des Landes der Organisation (`vatRulesFor(org.country)`). */
-  rules: CountryVatRules = DE_VAT_RULES,
   /** Rundung der Bestellung (`order.roundingAmount`, CHF 0.05; EUR 0). */
   rounding = 0,
 ): ReceiptTax {
@@ -223,7 +216,7 @@ export function buildReceiptTax(
  */
 export function printableItemRate(
   rate: number | string | null | undefined,
-  rules: CountryVatRules = DE_VAT_RULES,
+  rules: CountryVatRules,
 ): number | undefined {
   const value = Number(rate) || 0;
   if (value === 0 && !rules.exemptPrintsRate) return undefined;
@@ -278,9 +271,9 @@ export function orderTaxTotal(
   items: ReceiptTaxItem[],
   discountAmount: number | null | undefined,
   vatExempt: boolean | undefined,
-  serviceFee: ServiceFeeLine | null = null,
   /** Regeln des Landes der Organisation (`vatRulesFor(org.country)`). */
-  rules: CountryVatRules = DE_VAT_RULES,
+  rules: CountryVatRules,
+  serviceFee: ServiceFeeLine | null = null,
   /** Rundung der Bestellung (`order.roundingAmount`), zum groessten Anteil. */
   rounding = 0,
 ): number {
@@ -289,9 +282,9 @@ export function orderTaxTotal(
       items,
       discountAmount,
       vatExempt,
+      rules,
       null,
       serviceFee,
-      rules,
       rounding,
     ).tax_amount ?? 0
   );
@@ -361,9 +354,9 @@ export function tokenCountLabel(count: number): string {
 export function receiptTokenBlock(
   tokens: ReceiptTokenLine[],
   vatExempt: boolean | undefined,
-  currency: CurrencyDefinition = currencyOf('EUR'),
-  /** Land der Organisation; ohne Angabe Deutschland. */
-  country: string | null | undefined = null,
+  currency: CurrencyDefinition,
+  /** Land der Organisation (Begriffe der Steuer, z. B. „MWST“). */
+  country: string | null | undefined,
 ): {
   tokens?: {
     label: string;

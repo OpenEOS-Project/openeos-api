@@ -72,7 +72,7 @@ describe('Geld in Meldungen nach Organisationswaehrung', () => {
       total: 12.5,
       payment_method: 'cash',
       payment_label: 'Bar',
-      currency,
+      currency_code: currency,
     });
     const text = (currency?: string) =>
       blocksToText(
@@ -82,6 +82,18 @@ describe('Geld in Meldungen nach Organisationswaehrung', () => {
       );
     expect(text('CHF')).toContain('CHF 12.50');
     expect(text()).toContain('12,50 €');
+  });
+
+  it('Beleg: Waehrungscode und Definition im Druckauftrag kollidieren nicht', () => {
+    const doc = (payload: Record<string, unknown>) =>
+      receiptDocumentFromPayload(
+        { order_number: '1', items: [], total: 1, ...payload },
+        { showWaiter: false },
+      ).currency;
+    expect(doc({ currency_code: 'CHF', currency: CHF })).toBe('CHF');
+    // Nur die Definition (z. B. nach dem Zusammenfuehren im Auftrag).
+    expect(doc({ currency: CHF })).toBe('CHF');
+    expect(doc({})).toBe('EUR');
   });
 
   it('Wertmarken-Zeile und Bondruck in ASCII', () => {
@@ -94,12 +106,13 @@ describe('Geld in Meldungen nach Organisationswaehrung', () => {
         amount: 6,
       },
     ];
-    expect(receiptTokenBlock(lines, false, CHF).tokens?.[0].label).toBe(
+    expect(receiptTokenBlock(lines, false, CHF, 'CH').tokens?.[0].label).toBe(
       '3 x CHF 2.00 Marke',
     );
-    expect(receiptTokenBlock(lines, false).tokens?.[0].label).toBe(
-      '3 x 2,00 EUR Marke',
-    );
+    expect(
+      receiptTokenBlock(lines, false, currencyOf('EUR'), 'DE').tokens?.[0]
+        .label,
+    ).toBe('3 x 2,00 EUR Marke');
     expect(printableText('Summe: 12,50 €')).toBe('Summe: 12,50 EUR');
     expect(printableText('Summe: CHF 12.50', 'CHF')).toBe('Summe: CHF 12.50');
     expect(currencyOf('CHF').ascii).toBe('CHF');

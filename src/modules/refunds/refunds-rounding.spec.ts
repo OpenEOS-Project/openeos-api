@@ -355,9 +355,9 @@ describe('Refund composition uses the same tie-break as the receipt', () => {
       [first, second],
       0,
       false,
+      vatRulesFor('CH'),
       { amount: 0, toClub: true },
       null,
-      vatRulesFor('CH'),
       Number(order.roundingAmount),
     ) as { tax_lines?: { rate: number; gross: number }[] };
     const { service, actor } = setup(state);

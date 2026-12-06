@@ -264,23 +264,10 @@ export const ORDER_COLUMNS: ReadonlyArray<CsvColumn<OrderExportRow>> = [
     money: true,
     value: (r) => csvText(joined(r.payment_references)),
   },
-  /* Waehrung der Betraege: die der Organisation (Bestellungen speichern
-     keine eigene). */
-  {
-    header: 'Währung',
-    money: true,
-    value: (_r, { currency }) => csvText(currency ?? 'EUR'),
-  },
   { header: 'Zwischensumme', money: true, value: (r) => csvMoney(r.subtotal) },
   { header: 'Rabatt', money: true, value: (r) => csvMoney(r.discount_amount) },
   { header: 'Pfand', money: true, value: (r) => csvMoney(r.pfand_total) },
   { header: 'Trinkgeld', money: true, value: (r) => csvMoney(r.tip_amount) },
-  // Rundung (CHF 0.05, Design §3), in „Gesamt“ enthalten; EUR immer 0,00.
-  {
-    header: 'Rundung',
-    money: true,
-    value: (r) => csvMoney(r.rounding_amount ?? 0),
-  },
   { header: 'Gesamt', money: true, value: (r) => csvMoney(r.total) },
   { header: 'Bezahlt', money: true, value: (r) => csvMoney(r.paid_amount) },
   {
@@ -301,6 +288,20 @@ export const ORDER_COLUMNS: ReadonlyArray<CsvColumn<OrderExportRow>> = [
   { header: 'Testbestellung', value: (r) => yesNo(r.is_test) },
   { header: 'Gastname', value: (r) => csvText(r.customer_name) },
   { header: 'Anmerkung', value: (r) => csvText(r.notes) },
+  /* Neue Spalten stehen am Ende, damit bestehende Auswertungen (feste
+     Spaltenpositionen) unveraendert weiterlaufen. Waehrung der Betraege:
+     die der Organisation (Bestellungen speichern keine eigene). */
+  {
+    header: 'Währung',
+    money: true,
+    value: (_r, { currency }) => csvText(currency ?? 'EUR'),
+  },
+  // Rundung (CHF 0.05, Design §3), in „Gesamt“ enthalten; EUR immer 0,00.
+  {
+    header: 'Rundung',
+    money: true,
+    value: (r) => csvMoney(r.rounding_amount ?? 0),
+  },
 ];
 
 /** Spalten der Datei „Positionen“ (eine Zeile je Bestellposition). */

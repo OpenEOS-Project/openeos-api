@@ -165,7 +165,7 @@ describe('Bewirtungsbeleg: content', () => {
       issuer: ISSUER,
       vatExempt: false,
       cashlessOnly: false,
-      documents: [doc({ total: 14, currency: 'CHF' })],
+      documents: [doc({ total: 14, currency_code: 'CHF' })],
       payments: [{ reference: null }],
     });
     expect(chf.currency).toBe('CHF');

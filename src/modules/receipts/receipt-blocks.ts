@@ -159,11 +159,17 @@ export function amountBlocks(doc: ReceiptDocument): ReceiptBlock[] {
   if (doc.vatExemptNotice)
     out.push({ type: 'center', text: doc.vatExemptNotice });
   // „MWST“ in der Schweiz; aeltere Auftraege ohne `tax_label`: „MwSt“.
+  // In der Schweiz steht zu jedem Satz der Betrag, auf den er sich bezieht
+  // (Satz je Position oder Gruppe, Design §4b).
   const taxWord = doc.taxLabel ?? 'MwSt';
   for (const line of doc.taxLines) {
+    const base =
+      taxWord === 'MWST' && typeof line.gross === 'number'
+        ? ` auf ${euro(line.gross, doc.currency)}`
+        : '';
     out.push({
       type: 'row',
-      label: `enth. ${taxWord} ${ratePercent(line.rate)}`,
+      label: `enth. ${taxWord} ${ratePercent(line.rate)}${base}`,
       value: euro(line.tax, doc.currency),
     });
   }

@@ -516,6 +516,27 @@ describe('PaymentsBatchService.payBatch', () => {
     );
   });
 
+  it('ignores totalMismatch/reviewRequired sent by the till (server-owned)', async () => {
+    const { db, pay } = setup();
+    db.orders.push(order('o1'));
+
+    await pay({
+      orderIds: ['o1'],
+      paymentMethod: PaymentMethod.CARD,
+      metadata: {
+        terminal: 'T1',
+        totalMismatch: { charged: 1, due: 2 },
+        reviewRequired: true,
+      },
+    });
+
+    expect(db.payments).toHaveLength(1);
+    const metadata = db.payments[0].metadata as Record<string, unknown>;
+    expect(metadata.terminal).toBe('T1');
+    expect(metadata).not.toHaveProperty('totalMismatch');
+    expect(metadata).not.toHaveProperty('reviewRequired');
+  });
+
   it('test mode: refuses SumUp terminal payments for test orders', async () => {
     const { db, pay } = setup();
     db.organization.settings = { integrations: { sumup: { enabled: true } } };
@@ -1160,6 +1181,7 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
       status: 409,
       response: {
         code: 'PAYABLE_TOTAL_MISMATCH',
+        reason: 'PAYABLE_TOTAL_MISMATCH',
         params: { due: 7.7, expected: 7.65 },
       },
     });
@@ -1475,7 +1497,10 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
         pay({ ...probe, orderIds: ['o1', 'o2'], expectedTotal: 3.65 }),
       ).rejects.toMatchObject({
         status: 409,
-        response: { code: 'PAYMENT_TRANSACTION_ALREADY_BOOKED' },
+        response: {
+          code: 'PAYMENT_TRANSACTION_ALREADY_BOOKED',
+          reason: 'PAYMENT_TRANSACTION_ALREADY_BOOKED',
+        },
       });
       expect(db.payments).toHaveLength(1);
       expect(byId(db.orders, 'o2').paymentStatus).toBe(PaymentStatus.UNPAID);

@@ -81,30 +81,8 @@ const isSwiss = (country: string | null | undefined): boolean =>
   (country ?? '').toUpperCase() === 'CH';
 
 /** Art, wenn beim Anlegen keine angegeben ist: in DE und CH Mehrzweck. */
-export function defaultTokenKind(
-  _country: string | null | undefined,
-): TokenKind {
+export function defaultTokenKind(): TokenKind {
   return 'multi_purpose';
-}
-
-/** Hilfetexte zu den Markenarten in den Begriffen des Landes. */
-export function tokenKindHelp(
-  country: string | null | undefined,
-): Record<TokenKind, string> {
-  if (isSwiss(country)) {
-    return {
-      multi_purpose:
-        'Wertgutschein (Standard): Die Marke hat einen Wert und gilt nicht für eine bestimmte Leistung. Beim Verkauf keine MWST, die MWST entsteht bei der Einlösung zum Satz der Ware (ESTV, MWST-Info 04 Ziff. 2.7.6). Eine Getränkemarke, die für alkoholische und alkoholfreie Getränke gilt, ist ein Wertgutschein (ESTV, Beispiel 4).',
-      single_purpose:
-        'Leistungsgutschein: nur für eine bestimmbare Leistung mit genau einem Steuersatz (z. B. Take-away-Mahlzeiten zu 2.6 %). Die MWST entsteht beim Verkauf der Marke (Vorauszahlung, Art. 40 Abs. 1 lit. c MWSTG). Gilt die Marke auch für Getränke mit Alkohol, ist sie ein Wertgutschein (ESTV, Beispiel 4).',
-    };
-  }
-  return {
-    multi_purpose:
-      'Mehrzweckgutschein (Standard, § 3 Abs. 15 UStG): Verkauf nicht steuerbar, die Umsatzsteuer entsteht bei der Einlösung zum Satz der Ware.',
-    single_purpose:
-      'Einzweckgutschein (§ 3 Abs. 14 UStG): nur für Artikel mit genau einem Steuersatz; die Umsatzsteuer entsteht beim Verkauf der Marke.',
-  };
 }
 
 // ---------------------------------------------------------------- Typen

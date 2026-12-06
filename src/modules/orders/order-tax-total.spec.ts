@@ -1,3 +1,4 @@
+import { CURRENCIES } from '../../common/currency';
 import {
   OrderItem,
   OrderItemStatus,
@@ -7,7 +8,7 @@ import { DeviceApiController } from '../devices/device-api.controller';
 import { EventsShopCheckoutController } from '../events/events-shop-checkout.controller';
 import { buildReceiptTax, orderTaxTotal } from '../print-jobs/receipt-tax.util';
 import { OrdersService } from './orders.service';
-import { vatRulesFor } from '../../common/vat/country-vat-rules';
+import { DE_VAT_RULES, vatRulesFor } from '../../common/vat/country-vat-rules';
 import { seededTaxRatesService } from '../tax-rates/testing/seeded-tax-rates';
 
 jest.mock('uuid', () => ({
@@ -34,22 +35,22 @@ describe('orderTaxTotal', () => {
 
   it('is the VAT contained in the gross prices', () => {
     // Not 11.90 * 19 % + 10.70 * 7 % = 3.01.
-    expect(orderTaxTotal(items, 0, false)).toBe(2.6);
+    expect(orderTaxTotal(items, 0, false, DE_VAT_RULES)).toBe(2.6);
   });
 
   it('matches the receipt for the same order', () => {
-    expect(orderTaxTotal(items, 11.3, false)).toBe(
-      buildReceiptTax(items, 11.3, false).tax_amount,
+    expect(orderTaxTotal(items, 11.3, false, DE_VAT_RULES)).toBe(
+      buildReceiptTax(items, 11.3, false, DE_VAT_RULES).tax_amount,
     );
   });
 
   it('spreads the discount proportionally', () => {
-    expect(orderTaxTotal(items, 11.3, false)).toBe(1.3);
+    expect(orderTaxTotal(items, 11.3, false, DE_VAT_RULES)).toBe(1.3);
   });
 
   it('is 0 unless the organization is explicitly not VAT-exempt', () => {
-    expect(orderTaxTotal(items, 0, true)).toBe(0);
-    expect(orderTaxTotal(items, 0, undefined)).toBe(0);
+    expect(orderTaxTotal(items, 0, true, DE_VAT_RULES)).toBe(0);
+    expect(orderTaxTotal(items, 0, undefined, DE_VAT_RULES)).toBe(0);
   });
 });
 
@@ -61,7 +62,7 @@ describe('Pfand im Entgelt (2026-11)', () => {
   ];
 
   it('adds the deposit to the VAT line of its rate', () => {
-    expect(buildReceiptTax(items, 0, false)).toEqual({
+    expect(buildReceiptTax(items, 0, false, DE_VAT_RULES)).toEqual({
       // 6,00 * 19 / 119 = 0,96; 6,42 * 7 / 107 = 0,42
       tax_amount: 1.38,
       tax_lines: [
@@ -76,6 +77,7 @@ describe('Pfand im Entgelt (2026-11)', () => {
       [item(10, 19, { quantity: 2, depositAmount: 1, depositTaxRate: 19 })],
       5,
       false,
+      DE_VAT_RULES,
     );
     // 10 - 5 Rabatt + 2 Pfand = 7 brutto zu 19 %
     expect(tax.tax_lines).toEqual([
@@ -85,15 +87,15 @@ describe('Pfand im Entgelt (2026-11)', () => {
 
   it('keeps old positions (no deposit rate stored) as before: deposit not taxable', () => {
     const legacy = [item(4, 19, { depositAmount: 2 })];
-    expect(buildReceiptTax(legacy, 0, false).tax_lines).toEqual([
+    expect(buildReceiptTax(legacy, 0, false, DE_VAT_RULES).tax_lines).toEqual([
       { rate: 19, gross: 4, tax: 0.64, net: 3.36 },
     ]);
   });
 
   it('shows no VAT for VAT-exempt organizations (Kleinunternehmer)', () => {
-    expect(buildReceiptTax(items, 0, true)).toEqual({});
-    expect(buildReceiptTax(items, 0, undefined)).toEqual({});
-    expect(orderTaxTotal(items, 0, true)).toBe(0);
+    expect(buildReceiptTax(items, 0, true, DE_VAT_RULES)).toEqual({});
+    expect(buildReceiptTax(items, 0, undefined, DE_VAT_RULES)).toEqual({});
+    expect(orderTaxTotal(items, 0, true, DE_VAT_RULES)).toBe(0);
   });
 });
 
@@ -120,6 +122,8 @@ describe.each([
         manager,
         id,
         vatExempt,
+        vatRulesFor('DE'),
+        CURRENCIES.EUR,
       ),
   ],
 ])('%s.recalculateOrderTotals', (_name, invoke) => {
@@ -241,6 +245,7 @@ describe('recalculateOrderTotals with a Swiss organization', () => {
       'order-1',
       false,
       vatRulesFor('CH'),
+      CURRENCIES.CHF,
     );
     expect(ch.saved[0].taxTotal).toBe(0.37);
   });

@@ -16,6 +16,7 @@ import {
   withTaxLabel,
   withTseBlock,
   withVatNumber,
+  withoutGuessedTaxRate,
   VAT_NUMBER_LINE,
 } from './builtin-templates';
 
@@ -45,7 +46,7 @@ describe('builtin print templates and the Cloud-TSE block', () => {
     expect(source).toContain('Kasse / Schichtleitung');
     expect(source).toContain('{% if signatures|default(true) %}');
     expect(source.trimEnd().endsWith('<<CUT>>')).toBe(true);
-    expect(agentTemplateMap([])[WAITER_SETTLEMENT_TEMPLATE]).toBe(source);
+    expect(agentTemplateMap([], 'DE')[WAITER_SETTLEMENT_TEMPLATE]).toBe(source);
   });
 
   it('serves the hospitality receipt, rendering the block list', () => {
@@ -67,7 +68,9 @@ describe('builtin print templates and the Cloud-TSE block', () => {
     }
     expect(source).toContain('wordwrap(cols, true, "\\n")');
     expect(source.trimEnd().endsWith('<<CUT>>')).toBe(true);
-    expect(agentTemplateMap([])[HOSPITALITY_RECEIPT_TEMPLATE]).toBe(source);
+    expect(agentTemplateMap([], 'DE')[HOSPITALITY_RECEIPT_TEMPLATE]).toBe(
+      source,
+    );
   });
 
   it('prints every field the contract requires (§8.6)', () => {
@@ -180,12 +183,15 @@ describe('builtin print templates and the Cloud-TSE block', () => {
   });
 
   it('serves builtin templates to agents unless the org has its own', () => {
-    const map = agentTemplateMap([
-      {
-        type: RECEIPT_TEMPLATE,
-        template: { generatedTemplate: 'Bon {{ payment_method }}\n<<CUT>>' },
-      },
-    ]);
+    const map = agentTemplateMap(
+      [
+        {
+          type: RECEIPT_TEMPLATE,
+          template: { generatedTemplate: 'Bon {{ payment_method }}\n<<CUT>>' },
+        },
+      ],
+      'DE',
+    );
     expect(map[PFAND_RETURN_RECEIPT_TEMPLATE]).toBe(
       BUILTIN_PRINT_TEMPLATES[PFAND_RETURN_RECEIPT_TEMPLATE],
     );
@@ -275,6 +281,37 @@ describe('builtin templates: Swiss receipt content', () => {
       'row("enth. " ~ tax_word ~ " " ~ tax_rate ~ "%:", tax_amount|currency(currency.ascii))',
     );
   });
+
+  it('shows the amount each MWST rate applies to (only with tax_label MWST)', () => {
+    const swiss =
+      '{% if tax_word == "MWST" and tl.gross is defined %}\n' +
+      '{% set tl_label = "enth. MWST " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "% auf " ~ tl.gross|currency(currency.ascii) ~ ":" %}\n' +
+      '{% set tl_tax = tl.tax|currency(currency.ascii) %}\n' +
+      '{% if tl_label|length + tl_tax|length + 1 <= cols %}\n' +
+      '{{ row(tl_label, tl_tax) }}\n' +
+      '{% else %}\n' +
+      '{{ tl_label|wordwrap(cols, true, "\\n") }}\n' +
+      '{{ tl_tax|rjust(cols) }}\n' +
+      '{% endif %}\n' +
+      '{% else %}\n' +
+      '{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency(currency.ascii)) }}\n' +
+      '{% endif %}\n';
+    for (const name of [
+      RECEIPT_TEMPLATE,
+      REFUND_RECEIPT_TEMPLATE,
+      TOKEN_RECEIPT_TEMPLATE,
+    ]) {
+      expect({
+        name,
+        swiss: BUILTIN_PRINT_TEMPLATES[name].includes(swiss),
+      }).toEqual({ name, swiss: true });
+    }
+    // Pfand ist in der Schweiz kein Entgelt: der Pfandbeleg hat dort keine
+    // Steuerzeilen und bleibt wie er ist.
+    expect(
+      BUILTIN_PRINT_TEMPLATES[PFAND_RETURN_RECEIPT_TEMPLATE],
+    ).not.toContain('tl.gross');
+  });
 });
 
 /*
@@ -289,8 +326,10 @@ describe('builtin templates: currency and rounding row', () => {
   const BARE = /\|\s*currency(?![\w(])/;
 
   it('defaults the currency descriptor to EUR at the top of every template', () => {
+    // Auch ein `currency` ohne Definition (nur der Code als Zeichenkette,
+    // null) faellt auf EUR zurueck.
     expect(CURRENCY_DEFAULT).toBe(
-      "{% set currency = currency|default({'ascii':'EUR','short':'EUR','format':{'decimalSeparator':',','groupSeparator':'.','symbolFirst':False}}) %}",
+      "{% set currency = currency if currency is defined and currency is mapping else {'ascii':'EUR','short':'EUR','format':{'decimalSeparator':',','groupSeparator':'.','symbolFirst':False}} %}",
     );
     for (const [name, source] of Object.entries(BUILTIN_PRINT_TEMPLATES)) {
       // Vor jeder Verwendung: gleich nach dem Kommentar zur Zeilenbreite.
@@ -308,7 +347,7 @@ describe('builtin templates: currency and rounding row', () => {
   it('prints the total in the job currency, EUR for jobs without one', () => {
     const receipt = BUILTIN_PRINT_TEMPLATES[RECEIPT_TEMPLATE];
     // Ohne `currency` im Auftrag: ascii 'EUR' -> „12,50 EUR“ wie bisher.
-    expect(CURRENCY_DEFAULT).toContain("currency|default({'ascii':'EUR'");
+    expect(CURRENCY_DEFAULT).toContain("else {'ascii':'EUR'");
     expect(receipt).toContain(
       '<<BOLD>>{{ row("GESAMT:", total|default(0)|currency(currency.ascii)) }}<</BOLD>>',
     );
@@ -502,15 +541,18 @@ describe('org-designed templates are patched at send time', () => {
   });
 
   it('applies all patches in agentTemplateMap, once', () => {
-    const map = agentTemplateMap([
-      {
-        type: RECEIPT_TEMPLATE,
-        template: {
-          generatedTemplate: 'GESAMT {{ total|currency }}\n<<CUT>>',
+    const map = agentTemplateMap(
+      [
+        {
+          type: RECEIPT_TEMPLATE,
+          template: {
+            generatedTemplate: 'GESAMT {{ total|currency }}\n<<CUT>>',
+          },
         },
-      },
-      { type: ORDER_TICKET_TEMPLATE, template: designed },
-    ]);
+        { type: ORDER_TICKET_TEMPLATE, template: designed },
+      ],
+      'DE',
+    );
     const receipt = map[RECEIPT_TEMPLATE];
     expect(receipt.startsWith(`${CURRENCY_DEFAULT}\n`)).toBe(true);
     expect(receipt).toContain('GESAMT {{ total|currency(currency.ascii) }}');
@@ -525,15 +567,165 @@ describe('org-designed templates are patched at send time', () => {
     expect(ticket.match(/Rundung:/g)).toHaveLength(1);
     expect(ticket).not.toContain('vat_number');
     // Schon gepatchte Vorlage (z. B. neu gespeichert): nichts doppelt.
-    const again = agentTemplateMap([
-      { type: ORDER_TICKET_TEMPLATE, template: ticket },
-      { type: RECEIPT_TEMPLATE, template: receipt },
-    ]);
+    const again = agentTemplateMap(
+      [
+        { type: ORDER_TICKET_TEMPLATE, template: ticket },
+        { type: RECEIPT_TEMPLATE, template: receipt },
+      ],
+      'DE',
+    );
     expect(again[ORDER_TICKET_TEMPLATE]).toBe(ticket);
     expect(again[RECEIPT_TEMPLATE]).toBe(receipt);
     // Mitgelieferte Vorlagen gehen unveraendert raus.
     expect(map[REFUND_RECEIPT_TEMPLATE]).toBe(
       BUILTIN_PRINT_TEMPLATES[REFUND_RECEIPT_TEMPLATE],
     );
+  });
+});
+
+/*
+ * Schutz beim Anpassen eigener Vorlagen: nur auf oberster Ebene einfuegen,
+ * nur in Jinja-Tags ersetzen, nie werfen.
+ */
+describe('org-template patches leave what they cannot safely patch', () => {
+  const total =
+    '<<BOLD>>{{ ("GESAMT:").ljust(cols - 12) }}{{ (total|default(0)|currency)|rjust(12) }}<</BOLD>>';
+
+  it('withRoundingRow: no insert inside a multi-line tag or comment', () => {
+    const inComment = ['{#', total, '#}', '<<CUT>>'].join('\n');
+    expect(withRoundingRow(inComment)).toBe(inComment);
+    const inExpr = ['{{ "x" ~', '   (total|currency) }}', '<<CUT>>'].join('\n');
+    expect(withRoundingRow(inExpr)).toBe(inExpr);
+    const inRaw = ['{% raw %}', total, '{% endraw %}'].join('\n');
+    expect(withRoundingRow(inRaw)).toBe(inRaw);
+    // Summenzeile nur im freien Text: keine Summe im Sinne der Vorlage.
+    expect(withRoundingRow('GESAMT total|currency')).toBe(
+      'GESAMT total|currency',
+    );
+    // Nach einem geschlossenen mehrzeiligen Kommentar wird eingefuegt.
+    const after = ['{# Kopf', 'Zeile #}', total].join('\n');
+    expect(withRoundingRow(after).split('\n')[2]).toBe(
+      '{% if rounding_amount is defined and rounding_amount|float != 0 %}',
+    );
+  });
+
+  it('withVatNumber: no insert inside a multi-line tag', () => {
+    const multi = ['{{ organization.name ~', '   " " }}', 'Bon'].join('\n');
+    // Kopfzeile 1 offen, Einfuegestelle (Zeile 2) mitten im Ausdruck.
+    expect(withVatNumber(multi)).toBe(multi);
+    const comment = ['{# organization.name', '#}', 'Bon'].join('\n');
+    expect(withVatNumber(comment)).toBe(comment);
+  });
+
+  it('withTaxLabel: only inside tags, not in comments or raw blocks', () => {
+    const source = [
+      '{# "MwSt " im Kommentar #}',
+      '{% raw %}{{ "MwSt " }}{% endraw %}',
+      '{{ "MwSt " ~ tax_rate }}',
+    ].join('\n');
+    expect(withTaxLabel(source).split('\n')).toEqual([
+      '{# "MwSt " im Kommentar #}',
+      '{% raw %}{{ "MwSt " }}{% endraw %}',
+      '{{ (tax_label|default("MwSt", true) ~ " ") ~ tax_rate }}',
+    ]);
+  });
+
+  it('withCurrency: only inside tags, with a strict lookahead', () => {
+    expect(withCurrency('Preis |currency im Text')).toBe(
+      'Preis |currency im Text',
+    );
+    const raw = '{% raw %}{{ total|currency }}{% endraw %}';
+    expect(withCurrency(raw)).toBe(raw);
+    expect(withCurrency('{# total|currency #}')).toBe('{# total|currency #}');
+    // Argument nach Leerzeichen und andere Filter bleiben.
+    expect(withCurrency('{{ total|currency ("CHF") }}')).toBe(
+      '{{ total|currency ("CHF") }}',
+    );
+    expect(withCurrency('{{ total|currency_x }}')).toBe(
+      '{{ total|currency_x }}',
+    );
+    expect(withCurrency('{{ a|currency }} {{ "|currency" }}')).toBe(
+      `${CURRENCY_DEFAULT}\n{{ a|currency(currency.ascii) }} {{ "|currency(currency.ascii)" }}`,
+    );
+  });
+
+  it('withCurrency: a template with its own currency variable stays', () => {
+    for (const source of [
+      '{% set currency = "CHF" %}{{ total|currency }}',
+      '{% set currency %}CHF{% endset %}{{ total|currency }}',
+      '{% for currency in ["EUR"] %}{{ total|currency }}{% endfor %}',
+      '{% macro m(total, currency) %}{{ total|currency }}{% endmacro %}',
+    ]) {
+      expect(withCurrency(source)).toBe(source);
+    }
+    // Unser eigener Rueckfall zaehlt nicht als eigene Variable.
+    const once = withCurrency('{{ total|currency }}');
+    expect(withCurrency(once)).toBe(once);
+    expect(once).toContain('total|currency(currency.ascii)');
+  });
+
+  it('never throws: broken templates go out unpatched where unsafe', () => {
+    const broken = '{{ total|currency\n{% if x %}\n<<CUT>>';
+    expect(() =>
+      agentTemplateMap([{ type: RECEIPT_TEMPLATE, template: broken }], 'CH'),
+    ).not.toThrow();
+    const map = agentTemplateMap(
+      [{ type: RECEIPT_TEMPLATE, template: broken }],
+      'CH',
+    );
+    // Der offene Ausdruck bleibt, wie er ist.
+    expect(map[RECEIPT_TEMPLATE]).toContain('{{ total|currency\n');
+    expect(map[RECEIPT_TEMPLATE]).not.toContain('Rundung:');
+  });
+});
+
+/*
+ * Fruehere Designer-Vorlagen: `tax_rate|default("19")` druckt in der
+ * Schweiz keinen geratenen Satz (Challenge 3); Deutschland bleibt.
+ */
+describe('legacy tax_rate default in org templates', () => {
+  const legacy = [
+    '{% if tax_lines is defined and tax_lines %}',
+    '{% for tax_line in tax_lines %}',
+    '{{ ("enth. MwSt " ~ tax_line.rate ~ "%:").ljust(cols - 12) }}{{ (tax_line.tax|currency)|rjust(12) }}',
+    '{% endfor %}',
+    '{% else %}',
+    '{{ ("MwSt " ~ tax_rate|default("19") ~ "%:").ljust(cols - 12) }}{{ (tax_amount|currency)|rjust(12) }}',
+    '{% endif %}',
+  ].join('\n');
+
+  it('CH: the line prints only with a rate from the API', () => {
+    const patched = withoutGuessedTaxRate(legacy, 'CH');
+    expect(patched).not.toMatch(/default\(\s*["']?19/);
+    expect(patched.split('\n').slice(5, 8)).toEqual([
+      '{% if tax_rate is defined and tax_rate %}',
+      '{{ ("MwSt " ~ tax_rate ~ "%:").ljust(cols - 12) }}{{ (tax_amount|currency)|rjust(12) }}',
+      '{% endif %}',
+    ]);
+    expect(withoutGuessedTaxRate(patched, 'CH')).toBe(patched);
+    // Im Versand an den Agenten auch.
+    const map = agentTemplateMap(
+      [{ type: RECEIPT_TEMPLATE, template: legacy }],
+      'CH',
+    );
+    expect(map[RECEIPT_TEMPLATE]).not.toMatch(/default\(\s*["']?19/);
+  });
+
+  it('CH: inside a block statement only the fallback goes', () => {
+    const statement =
+      "{% if tax_rate|default('19') %}\nMwSt {{ tax_rate|default(19) }}\n{% endif %}";
+    const patched = withoutGuessedTaxRate(statement, 'ch');
+    expect(patched).not.toMatch(/default\(\s*["']?19/);
+    expect(patched.startsWith('{% if tax_rate|default("") %}')).toBe(true);
+  });
+
+  it('DE (and no country): unchanged', () => {
+    expect(withoutGuessedTaxRate(legacy, 'DE')).toBe(legacy);
+    expect(withoutGuessedTaxRate(legacy, null)).toBe(legacy);
+    const map = agentTemplateMap(
+      [{ type: RECEIPT_TEMPLATE, template: legacy }],
+      'DE',
+    );
+    expect(map[RECEIPT_TEMPLATE]).toContain('tax_rate|default("19")');
   });
 });

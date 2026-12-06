@@ -7,7 +7,7 @@ import { receiptDocumentFromPayload } from '../receipts/receipt-document';
 import { OrderItemStatus } from '../../database/entities/order-item.entity';
 import { orderComposition, tipByRate } from '../refunds/refund-calc';
 import type { OrderItem } from '../../database/entities/order-item.entity';
-import { vatRulesFor } from '../../common/vat/country-vat-rules';
+import { DE_VAT_RULES, vatRulesFor } from '../../common/vat/country-vat-rules';
 import {
   VAT_EXEMPT_NOTICE,
   buildReceiptTax,
@@ -64,7 +64,7 @@ describe('buildReceiptTax with tips', () => {
   ];
 
   it('club tip raises VAT at the goods rates', () => {
-    const tax = buildReceiptTax(items as never, 0, false, {
+    const tax = buildReceiptTax(items as never, 0, false, DE_VAT_RULES, {
       amount: 1,
       toClub: true,
     });
@@ -75,7 +75,7 @@ describe('buildReceiptTax with tips', () => {
   });
 
   it('employee tip (TrinkgeldAN) does not', () => {
-    const tax = buildReceiptTax(items as never, 0, false, {
+    const tax = buildReceiptTax(items as never, 0, false, DE_VAT_RULES, {
       amount: 1,
       toClub: false,
     });
@@ -84,7 +84,7 @@ describe('buildReceiptTax with tips', () => {
 
   it('Kleinunternehmer: no VAT lines, but the § 19 notice', () => {
     expect(
-      buildReceiptTax(items as never, 0, undefined, {
+      buildReceiptTax(items as never, 0, undefined, DE_VAT_RULES, {
         amount: 1,
         toClub: true,
       }),
@@ -144,9 +144,9 @@ describe('buildReceiptTax with country VAT rules', () => {
       beerWithPfand as never,
       0,
       false,
-      null,
-      null,
       CH,
+      null,
+      null,
     );
     expect(tax).toEqual({
       // 5,00 * 8,1 / 108,1 = 0,37
@@ -154,7 +154,7 @@ describe('buildReceiptTax with country VAT rules', () => {
       tax_rate: 8.1,
       tax_lines: [{ rate: 8.1, gross: 5, tax: 0.37, net: 4.63 }],
     });
-    expect(orderTaxTotal(beerWithPfand as never, 0, false, null, CH)).toBe(
+    expect(orderTaxTotal(beerWithPfand as never, 0, false, CH, null)).toBe(
       0.37,
     );
   });
@@ -164,16 +164,20 @@ describe('buildReceiptTax with country VAT rules', () => {
       beerWithPfand as never,
       0,
       false,
-      null,
-      null,
       DE,
+      null,
+      null,
     );
     expect(de.tax_lines).toEqual([
       // 7,00 * 8,1 / 108,1 = 0,52
       { rate: 8.1, gross: 7, tax: 0.52, net: 6.48 },
     ]);
-    expect(buildReceiptTax(beerWithPfand as never, 0, false)).toEqual(de);
-    expect(orderTaxTotal(beerWithPfand as never, 0, false)).toBe(0.52);
+    expect(
+      buildReceiptTax(beerWithPfand as never, 0, false, DE_VAT_RULES),
+    ).toEqual(de);
+    expect(orderTaxTotal(beerWithPfand as never, 0, false, DE_VAT_RULES)).toBe(
+      0.52,
+    );
   });
 
   it('CH: a tip (even to the club) stays outside VAT; DE unchanged', () => {
@@ -182,9 +186,9 @@ describe('buildReceiptTax with country VAT rules', () => {
       { totalPrice: 2.9, taxRate: 7, status: OrderItemStatus.PENDING },
     ];
     const tip = { amount: 1, toClub: true };
-    const ch = buildReceiptTax(items as never, 0, false, tip, null, CH);
+    const ch = buildReceiptTax(items as never, 0, false, CH, tip, null);
     expect(ch.tax_lines?.map((l) => l.gross)).toEqual([9, 2.9]);
-    const de = buildReceiptTax(items as never, 0, false, tip, null, DE);
+    const de = buildReceiptTax(items as never, 0, false, DE, tip, null);
     expect(de.tax_lines?.map((l) => l.gross)).toEqual([9.74, 3.16]);
   });
 
@@ -193,7 +197,7 @@ describe('buildReceiptTax with country VAT rules', () => {
       { totalPrice: 5, taxRate: 8.1, status: OrderItemStatus.PENDING },
       { totalPrice: 10, taxRate: 0, status: OrderItemStatus.PENDING },
     ];
-    const tax = buildReceiptTax(items as never, 0, false, null, null, CH);
+    const tax = buildReceiptTax(items as never, 0, false, CH, null, null);
     expect(tax.tax_lines?.map((l) => l.rate)).toEqual([8.1]);
     expect(tax.tax_rate).toBe(8.1);
 
@@ -201,23 +205,19 @@ describe('buildReceiptTax with country VAT rules', () => {
       [items[1]] as never,
       0,
       false,
-      null,
-      null,
       CH,
+      null,
+      null,
     );
     expect(onlyExempt).toEqual({});
     expect('tax_rate' in onlyExempt).toBe(false);
   });
 
   it('a service fee keeps its own line under CH rules', () => {
-    const tax = buildReceiptTax(
-      beerWithPfand as never,
-      0,
-      false,
-      null,
-      { amount: 1, rate: 8.1 },
-      CH,
-    );
+    const tax = buildReceiptTax(beerWithPfand as never, 0, false, CH, null, {
+      amount: 1,
+      rate: 8.1,
+    });
     expect(tax.tax_lines).toEqual([
       // 5,00 + 1,00 = 6,00 * 8,1 / 108,1 = 0,45
       { rate: 8.1, gross: 6, tax: 0.45, net: 5.55 },
@@ -236,7 +236,7 @@ describe('printableItemRate', () => {
 
   it('DE prints every rate including 0 as today', () => {
     expect(printableItemRate(0, vatRulesFor('DE'))).toBe(0);
-    expect(printableItemRate(19)).toBe(19);
+    expect(printableItemRate(19, vatRulesFor('DE'))).toBe(19);
   });
 });
 
@@ -272,7 +272,7 @@ describe('Swiss receipt content', () => {
     const doc = receiptDocumentFromPayload(
       {
         order_number: '7',
-        currency: 'CHF',
+        currency_code: 'CHF',
         organization: {
           name: 'FC Muster',
           vat_number: 'CHE-123.456.789 MWST',
@@ -290,15 +290,36 @@ describe('Swiss receipt content', () => {
     expect(lines.indexOf('CHE-123.456.789 MWST')).toBeLessThan(
       lines.findIndex((l) => l.startsWith('Bestellung #')),
     );
-    expect(text).toContain('enth. MWST 8,1 %:');
+    // Satz mit dem Betrag, auf den er sich bezieht (Design §4b).
+    expect(text).toContain('enth. MWST 8,1 % auf CHF 5.00:');
     expect(text).not.toContain('MwSt');
+  });
+
+  it('digital receipt in Germany: tax rows without the base amount, as before', () => {
+    const doc = receiptDocumentFromPayload(
+      {
+        order_number: '7',
+        items: [{ quantity: 1, name: 'Bier', total: 11.9 }],
+        tax_lines: [
+          { rate: 19, net: 10, tax: 1.9, gross: 11.9 },
+          { rate: 7, net: 5, tax: 0.35, gross: 5.35 },
+        ],
+        tax_label: 'MwSt',
+        total: 17.25,
+      },
+      { showWaiter: false },
+    );
+    const text = blocksToText(receiptBlocks(doc)).replace(/\u00a0/g, ' ');
+    expect(text).toContain('enth. MwSt 19 %:');
+    expect(text).toContain('enth. MwSt 7 %:');
+    expect(text).not.toContain(' auf ');
   });
 
   it('digital receipt of a non-registered CH org mentions no VAT at all', () => {
     const doc = receiptDocumentFromPayload(
       {
         order_number: '7',
-        currency: 'CHF',
+        currency_code: 'CHF',
         organization: { name: 'FC Muster' },
         items: [{ quantity: 1, name: 'Bier', total: 5 }],
         tax_label: 'MWST',
@@ -356,14 +377,14 @@ describe('rounding allocation: receipt tax = orderComposition', () => {
     fee: { amount: number; rate: number } | null,
     rounding: number,
   ) {
-    const plain = buildReceiptTax(items, 0, false, null, fee, ch);
+    const plain = buildReceiptTax(items, 0, false, ch, null, fee);
     const withRounding = buildReceiptTax(
       items,
       0,
       false,
+      ch,
       null,
       fee,
-      ch,
       rounding,
     );
     const receiptRate = withRounding.tax_lines?.find((line) => {

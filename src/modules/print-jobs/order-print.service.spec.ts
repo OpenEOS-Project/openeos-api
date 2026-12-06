@@ -23,6 +23,7 @@ import {
   orderTaxTotal,
 } from './receipt-tax.util';
 import { serviceFeeOf } from '../refunds/refund-calc';
+import { DE_VAT_RULES } from '../../common/vat/country-vat-rules';
 import { seededTaxRatesService } from '../tax-rates/testing/seeded-tax-rates';
 
 jest.mock('uuid', () => ({
@@ -56,6 +57,7 @@ describe('buildReceiptTax', () => {
       ],
       0,
       false,
+      DE_VAT_RULES,
     );
 
     expect(result.tax_rate).toBeUndefined();
@@ -75,6 +77,7 @@ describe('buildReceiptTax', () => {
       ],
       0,
       false,
+      DE_VAT_RULES,
     );
 
     expect(result.tax_rate).toBe(19);
@@ -94,6 +97,7 @@ describe('buildReceiptTax', () => {
       ],
       0,
       false,
+      DE_VAT_RULES,
     );
 
     expect(result.tax_amount).toBe(1.9);
@@ -108,6 +112,7 @@ describe('buildReceiptTax', () => {
       // Half of the 22.60 subtotal.
       11.3,
       false,
+      DE_VAT_RULES,
     );
 
     expect(result.tax_lines).toEqual([
@@ -118,13 +123,18 @@ describe('buildReceiptTax', () => {
 
   it('prints no VAT for exempt organizations (and when the flag is unset)', () => {
     const items = [item({ totalPrice: 11.9, taxRate: 19 })];
-    expect(buildReceiptTax(items, 0, true)).toEqual({});
-    expect(buildReceiptTax(items, 0, undefined)).toEqual({});
+    expect(buildReceiptTax(items, 0, true, DE_VAT_RULES)).toEqual({});
+    expect(buildReceiptTax(items, 0, undefined, DE_VAT_RULES)).toEqual({});
   });
 
   it('prints no VAT when nothing is taxed', () => {
     expect(
-      buildReceiptTax([item({ totalPrice: 5, taxRate: 0 })], 0, false),
+      buildReceiptTax(
+        [item({ totalPrice: 5, taxRate: 0 })],
+        0,
+        false,
+        DE_VAT_RULES,
+      ),
     ).toEqual({});
   });
 });
@@ -657,9 +667,9 @@ describe('OrderPrintService receipt payload: country VAT rules', () => {
     ]);
     // orderTaxTotal/orderComposition (gespeichert) rechnen mit demselben Satz.
     expect(serviceFeeOf(order.order)?.rate).toBe(19);
-    expect(orderTaxTotal([], 0, false, serviceFeeOf(order.order))).toBe(
-      lines[0].tax,
-    );
+    expect(
+      orderTaxTotal([], 0, false, DE_VAT_RULES, serviceFeeOf(order.order)),
+    ).toBe(lines[0].tax);
   });
 });
 

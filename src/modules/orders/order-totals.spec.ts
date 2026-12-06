@@ -1,5 +1,5 @@
 import { CURRENCIES, isOnStep } from '../../common/currency';
-import { vatRulesFor } from '../../common/vat/country-vat-rules';
+import { DE_VAT_RULES, vatRulesFor } from '../../common/vat/country-vat-rules';
 import {
   OrderItem,
   OrderItemStatus,
@@ -121,18 +121,18 @@ describe('rounding in the VAT computation', () => {
 
   it('allocates the rounding to the rate with the largest gross', () => {
     const items = [item(10, 8.1), item(2.33, 2.6)];
-    const tax = buildReceiptTax(items, 0, false, null, null, ch, 0.02);
+    const tax = buildReceiptTax(items, 0, false, ch, null, null, 0.02);
     expect(tax.tax_lines).toEqual([
       // 10,02 * 8,1 / 108,1 = 0,75
       { rate: 8.1, gross: 10.02, tax: 0.75, net: 9.27 },
       { rate: 2.6, gross: 2.33, tax: 0.06, net: 2.27 },
     ]);
-    expect(orderTaxTotal(items, 0, false, null, ch, 0.02)).toBe(0.81);
+    expect(orderTaxTotal(items, 0, false, ch, null, 0.02)).toBe(0.81);
   });
 
   it('negative rounding lowers the largest share', () => {
     const items = [item(4.32, 8.1), item(4.32, 8.1), item(3.68, 2.6)];
-    const tax = buildReceiptTax(items, 0, false, null, null, ch, -0.02);
+    const tax = buildReceiptTax(items, 0, false, ch, null, null, -0.02);
     expect(tax.tax_lines?.[0]).toMatchObject({ rate: 8.1, gross: 8.62 });
     expect(tax.tax_lines?.[1]).toMatchObject({ rate: 2.6, gross: 3.68 });
   });
@@ -143,7 +143,7 @@ describe('rounding in the VAT computation', () => {
       item(5, 8.1, { depositAmount: 10, depositTaxRate: 8.1 }),
       item(6, 2.6),
     ];
-    const tax = buildReceiptTax(items, 0, false, null, null, ch, 0.02);
+    const tax = buildReceiptTax(items, 0, false, ch, null, null, 0.02);
     expect(tax.tax_lines).toEqual([
       { rate: 8.1, gross: 5, tax: 0.37, net: 4.63 },
       { rate: 2.6, gross: 6.02, tax: 0.15, net: 5.87 },
@@ -157,17 +157,17 @@ describe('rounding in the VAT computation', () => {
     ];
     const tip = { amount: 1, toClub: true };
     const fee = { amount: 0.5, rate: 19 };
-    expect(buildReceiptTax(items, 2.26, false, tip, fee, undefined, 0)).toEqual(
-      buildReceiptTax(items, 2.26, false, tip, fee),
-    );
-    expect(orderTaxTotal(items, 2.26, false, fee, undefined, 0)).toBe(
-      orderTaxTotal(items, 2.26, false, fee),
+    expect(
+      buildReceiptTax(items, 2.26, false, DE_VAT_RULES, tip, fee, 0),
+    ).toEqual(buildReceiptTax(items, 2.26, false, DE_VAT_RULES, tip, fee));
+    expect(orderTaxTotal(items, 2.26, false, DE_VAT_RULES, fee, 0)).toBe(
+      orderTaxTotal(items, 2.26, false, DE_VAT_RULES, fee),
     );
   });
 
   it('VAT-exempt organizations still show no VAT', () => {
     expect(
-      buildReceiptTax([item(12.33, 8.1)], 0, true, null, null, ch, 0.02),
+      buildReceiptTax([item(12.33, 8.1)], 0, true, ch, null, null, 0.02),
     ).toEqual({});
   });
 });
@@ -274,7 +274,7 @@ describe('DeviceApiController.recalculateOrderTotals (CHF)', () => {
     expect(self.saved[0].taxTotal).toBe(0.74);
   });
 
-  it('defaults to EUR: no rounding', async () => {
+  it('EUR: no rounding', async () => {
     const self = swissSelf(swissOrder());
     const manager = {
       findOne: self.orderRepository.findOne,
@@ -285,6 +285,8 @@ describe('DeviceApiController.recalculateOrderTotals (CHF)', () => {
       manager,
       'order-1',
       false,
+      DE_VAT_RULES,
+      EUR,
     );
     expect(self.saved[0]).toMatchObject({ roundingAmount: 0, total: 12.32 });
   });
@@ -310,9 +312,9 @@ describe('recalcOrderTotals after a cancellation (refunds.service)', () => {
     expect(o.taxTotal).toBe(0.65);
   });
 
-  it('EUR (default): totals as before, rounding 0', () => {
+  it('EUR: totals as before, rounding 0', () => {
     const o = swissOrder();
-    recalcOrderTotals(o, o.items, false);
+    recalcOrderTotals(o, o.items, false, DE_VAT_RULES, CURRENCIES.EUR);
     expect(o).toMatchObject({ roundingAmount: 0, total: 12.32 });
   });
 });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import { CURRENCIES, type CurrencyDefinition } from '../../common/currency';
+import { type CurrencyDefinition } from '../../common/currency';
 
 /**
  * Gefuehrte Ablaeufe als MCP-Prompts. Der Text geht an das Modell und
@@ -9,7 +9,7 @@ import { CURRENCIES, type CurrencyDefinition } from '../../common/currency';
  */
 export function registerPrompts(
   server: McpServer,
-  currency: CurrencyDefinition = CURRENCIES.EUR,
+  currency: CurrencyDefinition,
 ): void {
   /* EUR wie bisher; CHF im Schweizer Format wie Kasse und Bon. */
   const amounts =

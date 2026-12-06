@@ -1644,9 +1644,9 @@ export class OrdersService {
           isRefill?: boolean;
         },
     user: User,
-    chargePfand = true,
+    chargePfand: boolean,
     /** Laenderregeln: in der Schweiz ist Pfand kein Entgelt (Satz 0). */
-    rules: CountryVatRules = DE_VAT_RULES,
+    rules: CountryVatRules,
   ): Promise<OrderItem> {
     const product = await this.productRepository.findOne({
       where: orderProductWhere(order, itemDto.productId),
@@ -2014,8 +2014,8 @@ export class OrdersService {
       order.items,
       effectiveDiscount,
       organization?.settings?.vatExempt,
-      serviceFeeOf(order),
       vatRulesFor(organization?.country),
+      serviceFeeOf(order),
       order.roundingAmount,
     );
 

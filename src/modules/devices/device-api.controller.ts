@@ -99,14 +99,12 @@ import { serviceFeeOf } from '../refunds/refund-calc';
 import {
   assertFieldsOnStep,
   assertOnStep,
-  CURRENCIES,
   isOnStep,
   orgCurrency,
   type CurrencyDefinition,
 } from '../../common/currency';
 import { applyOrderRounding } from '../orders/order-totals';
 import {
-  DE_VAT_RULES,
   vatRulesFor,
   type CountryVatRules,
 } from '../../common/vat/country-vat-rules';
@@ -460,8 +458,12 @@ export class DeviceApiController {
     const templates = await this.printTemplateRepository.find({
       where: { organizationId },
     });
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+      select: ['id', 'country'],
+    });
 
-    const templateMap = agentTemplateMap(templates);
+    const templateMap = agentTemplateMap(templates, organization?.country);
 
     return {
       data: {
@@ -1675,11 +1677,15 @@ export class DeviceApiController {
 
     // Waehrung der Organisation, nie die der Kasse: `body.currency` ist
     // veraltet und wird ignoriert (aeltere Kassen schicken fest `EUR`).
+    // Der Betrag liegt auf dem Schritt der Waehrung (CHF 0.05), bevor die
+    // Karte belastet wird.
+    const currency = orgCurrency(organization);
+    assertOnStep(body.amount, currency, 'amount');
     const result = await this.sumupApiService.initiateCheckout(
       sumupSettings.apiKey,
       sumupSettings.merchantCode,
       readerId,
-      { amount: body.amount, currency: orgCurrency(organization).code },
+      { amount: body.amount, currency: currency.code },
     );
 
     return { data: result };
@@ -2195,7 +2201,7 @@ export class DeviceApiController {
     stockChanges: Product[],
     attribution: Attribution,
     /** Laenderregeln: in der Schweiz ist Pfand kein Entgelt (Satz 0). */
-    vatRules: CountryVatRules = DE_VAT_RULES,
+    vatRules: CountryVatRules,
   ): Promise<OrderItem> {
     const productRepository = manager.getRepository(Product);
     const orderItemRepository = manager.getRepository(OrderItem);
@@ -2309,8 +2315,8 @@ export class DeviceApiController {
     manager: EntityManager,
     orderId: string,
     vatExempt: boolean | undefined,
-    vatRules: CountryVatRules = DE_VAT_RULES,
-    currency: CurrencyDefinition = CURRENCIES.EUR,
+    vatRules: CountryVatRules,
+    currency: CurrencyDefinition,
   ): Promise<void> {
     const order = await manager.findOne(Order, {
       where: { id: orderId },
@@ -2350,8 +2356,8 @@ export class DeviceApiController {
       order.items,
       effectiveDiscount,
       vatExempt,
-      serviceFeeOf(order),
       vatRules,
+      serviceFeeOf(order),
       order.roundingAmount,
     );
 

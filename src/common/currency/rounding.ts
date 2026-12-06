@@ -18,25 +18,3 @@ export function roundToStep(amount: number, step: number): number {
 export function isOnStep(amount: number, step: number): boolean {
   return toCents(amount) % toCents(step) === 0;
 }
-
-/**
- * Round each part to the step except the last, which takes total - sum(others)
- * so that the parts always add up to the total.
- */
-export function splitToStep(
-  parts: number[],
-  total: number,
-  step: number,
-): number[] {
-  const result: number[] = [];
-  let usedCents = 0;
-  for (let i = 0; i < parts.length - 1; i++) {
-    const rounded = roundToStep(parts[i], step);
-    result.push(rounded);
-    usedCents += toCents(rounded);
-  }
-  if (parts.length > 0) {
-    result.push((toCents(total) - usedCents) / 100);
-  }
-  return result;
-}

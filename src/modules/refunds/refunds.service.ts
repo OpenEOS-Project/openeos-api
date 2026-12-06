@@ -52,7 +52,6 @@ import { StockMovementType } from '../../database/entities/stock-movement.entity
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import {
   assertOnStep,
-  CURRENCIES,
   formatMoney,
   orgCurrency,
   type CurrencyDefinition,
@@ -77,7 +76,6 @@ import { orderTaxTotal } from '../print-jobs/receipt-tax.util';
 import { SumUpApiService } from '../sumup/sumup-api.service';
 import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import {
-  DE_VAT_RULES,
   vatRulesFor,
   type CountryVatRules,
 } from '../../common/vat/country-vat-rules';
@@ -198,8 +196,8 @@ export function recalcOrderTotals(
   order: Order,
   items: OrderItem[],
   vatExempt: boolean | undefined,
-  rules: CountryVatRules = DE_VAT_RULES,
-  currency: CurrencyDefinition = CURRENCIES.EUR,
+  rules: CountryVatRules,
+  currency: CurrencyDefinition,
 ): void {
   let subtotal = 0;
   let pfandTotal = 0;
@@ -221,8 +219,8 @@ export function recalcOrderTotals(
     items,
     discount,
     vatExempt,
-    serviceFeeOf(order),
     rules,
+    serviceFeeOf(order),
     order.roundingAmount,
   );
 }
@@ -1501,8 +1499,8 @@ export class RefundsService {
     actor: RefundActor,
     reason: string | null,
     vatExempt: boolean | undefined,
-    rules: CountryVatRules = DE_VAT_RULES,
-    currency: CurrencyDefinition = CURRENCIES.EUR,
+    rules: CountryVatRules,
+    currency: CurrencyDefinition,
   ): Promise<CancelResult> {
     const lines: CancelLine[] = [];
     const restocked = new Map<string, Product>();

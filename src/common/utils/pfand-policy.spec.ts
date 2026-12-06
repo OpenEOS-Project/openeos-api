@@ -3,9 +3,9 @@ import { pfandVatRate } from './pfand-policy';
 
 describe('pfandVatRate (Snapshot des Pfand-Satzes)', () => {
   it('DE: rate of the Pfand type; without one the given standard rate', () => {
-    expect(pfandVatRate({ vatRate: 7 })).toBe(7);
-    expect(pfandVatRate({ vatRate: '19.00' })).toBe(19);
-    expect(pfandVatRate({ vatRate: null })).toBe(19);
+    expect(pfandVatRate({ vatRate: 7 }, vatRulesFor('DE'))).toBe(7);
+    expect(pfandVatRate({ vatRate: '19.00' }, vatRulesFor('DE'))).toBe(19);
+    expect(pfandVatRate({ vatRate: null }, vatRulesFor('DE'))).toBe(19);
     expect(pfandVatRate({ vatRate: null }, vatRulesFor('DE'), 7)).toBe(7);
   });
 

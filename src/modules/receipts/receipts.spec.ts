@@ -117,7 +117,11 @@ describe('digital receipt document', () => {
 
   it('shows the Rundung row directly above the total, only when non-zero', () => {
     const doc = receiptDocumentFromPayload(
-      payload({ currency: 'CHF', rounding_amount: -0.02, total: 11.98 }),
+      payload({
+        currency_code: 'CHF',
+        rounding_amount: -0.02,
+        total: 11.98,
+      }),
       { showWaiter: false },
     );
     expect(doc.rounding).toBe(-0.02);

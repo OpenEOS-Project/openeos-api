@@ -14,9 +14,12 @@ import { OrderPrintService } from '../print-jobs/order-print.service';
 import { DeviceSplitPaymentDto, SplitPaymentDto } from './dto';
 import {
   planSplitPayment as planWith,
+  steppedPart,
   type SplitOrder,
+  type SplitOrderItem,
   type SplitLine,
 } from './split-payment';
+import vectors from '../../common/currency/rounding-vectors.json';
 import { transactionManager } from './testing/transaction-manager';
 
 jest.mock('uuid', () => ({
@@ -605,4 +608,51 @@ describe('POST /device-api/payments/split', () => {
     ).rejects.toMatchObject({ status: 400 });
     expect(t.paymentRepository.save).not.toHaveBeenCalled();
   });
+});
+
+/*
+ * Gemeinsame Vektoren fuer Server und Kassen (`cumulativeSplit` in
+ * `common/currency/rounding-vectors.json`): Positionen zu je einem Stueck,
+ * der Reihe nach einzeln bezahlt. Ein Teil, der nicht begleicht, ist
+ * abrunden(P nachher) - abrunden(P vorher); der begleichende nimmt den Rest
+ * bis zur gerundeten Summe (Warenwert + Rundung der Bestellung).
+ */
+describe('cumulative split vectors (contract with the POS)', () => {
+  it.each(vectors.cumulativeSplit)(
+    'items %p, step %p, rounding %p -> parts %p',
+    (items, step, rounding, expected) => {
+      const prices = items as number[];
+      const lines: SplitOrderItem[] = prices.map((price, index) => ({
+        id: `item-${index}`,
+        productName: `P${index}`,
+        quantity: 1,
+        paidQuantity: 0,
+        unitPrice: price,
+        optionsPrice: 0,
+        status: 'pending' as SplitOrderItem['status'],
+      }));
+      const goods = prices.reduce((sum, p) => sum + Math.round(p * 100), 0);
+      const currency = { ...CURRENCIES.EUR, roundingStep: step as number };
+      const parts: number[] = [];
+      for (const line of lines) {
+        const part = steppedPart(
+          {
+            status: 'open',
+            total: (goods + Math.round((rounding as number) * 100)) / 100,
+            paidAmount: 0,
+            roundingAmount: rounding as number,
+            items: lines,
+          },
+          new Map([[line.id, 1]]),
+          currency,
+        );
+        parts.push(part);
+        line.paidQuantity = 1;
+      }
+      expect(parts).toEqual(expected);
+      // Zusammen genau die gerundete Summe.
+      const total = parts.reduce((sum, p) => sum + Math.round(p * 100), 0);
+      expect(total).toBe(goods + Math.round((rounding as number) * 100));
+    },
+  );
 });

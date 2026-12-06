@@ -1,7 +1,7 @@
 import { OrderFulfillmentType } from '../../database/entities/order.entity';
 import { OrganizationSettings } from '../../database/entities/organization.entity';
 import { DEFAULT_PFAND_VAT_RATE } from '../../database/entities/pfand-type.entity';
-import { DE_VAT_RULES, type CountryVatRules } from '../vat/country-vat-rules';
+import { type CountryVatRules } from '../vat/country-vat-rules';
 
 /**
  * Decides whether a deposit (Pfand) is charged for an order, based on its
@@ -36,7 +36,7 @@ export function isPfandChargedForFulfillment(
  */
 export function pfandVatRate(
   pfandType: { vatRate?: number | string | null } | null | undefined,
-  rules: CountryVatRules = DE_VAT_RULES,
+  rules: CountryVatRules,
   fallbackRate: number = DEFAULT_PFAND_VAT_RATE,
 ): number {
   if (!rules.pfandTaxable) return 0;

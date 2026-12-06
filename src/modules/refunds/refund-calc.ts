@@ -3,10 +3,7 @@ import {
   OrderItemStatus,
 } from '../../database/entities/order-item.entity';
 import type { RefundTaxLine } from '../../database/entities/refund.entity';
-import {
-  DE_VAT_RULES,
-  type CountryVatRules,
-} from '../../common/vat/country-vat-rules';
+import { type CountryVatRules } from '../../common/vat/country-vat-rules';
 
 /**
  * Reine Rechenhilfen fuer Storno und Erstattung (ohne Datenbank, in
@@ -498,8 +495,8 @@ export function refundTaxLines(
   c: Composition,
   vatExempt: boolean | undefined,
   /** Trinkgeld an den Verein: Anteile je Satz (Cent, positiv). */
-  tipShares: Map<number, number> | null = null,
-  rules: CountryVatRules = DE_VAT_RULES,
+  tipShares: Map<number, number> | null,
+  rules: CountryVatRules,
 ): RefundTaxLine[] {
   if (vatExempt !== false) return [];
   const taxable = rules.pfandTaxable ? taxableByRate(c) : new Map(c.goods);

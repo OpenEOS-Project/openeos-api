@@ -1,5 +1,5 @@
 import vectors from './rounding-vectors.json';
-import { roundToStep, isOnStep, splitToStep } from './rounding';
+import { roundToStep, isOnStep } from './rounding';
 
 describe('rounding', () => {
   it.each(vectors.roundToStep)(
@@ -9,19 +9,8 @@ describe('rounding', () => {
     },
   );
 
-  it.each(vectors.splitToStep)(
-    'splitToStep(%p, %p, %p) === %p',
-    (parts, total, step, expected) => {
-      const result = splitToStep(
-        parts as number[],
-        total as number,
-        step as number,
-      );
-      expect(result).toEqual(expected);
-      const cents = result.reduce((s, p) => s + Math.round(p * 100), 0);
-      expect(cents).toBe(Math.round((total as number) * 100));
-    },
-  );
+  // `cumulativeSplit` (Teilzahlung nach Positionen) prueft
+  // `payments/split-payment.spec.ts` mit der Funktion, die bucht.
 
   it('isOnStep is float safe', () => {
     expect(isOnStep(12.35, 0.05)).toBe(true);

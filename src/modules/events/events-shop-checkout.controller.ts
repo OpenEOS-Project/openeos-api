@@ -829,8 +829,8 @@ export class EventsShopCheckoutController {
       items,
       0,
       organization?.settings?.vatExempt,
-      serviceFeeOf(order),
       vatRulesFor(organization?.country),
+      serviceFeeOf(order),
       order.roundingAmount,
     );
     await this.orderRepository.save(order);

@@ -1,4 +1,5 @@
 import { resetTseStatus, tseStatus } from '../../common/utils/tse.util';
+import { CURRENCIES } from '../../common/currency';
 import { operatingModeView } from '../../common/utils/operating-mode.util';
 import {
   receiptTokenBlock,
@@ -16,11 +17,12 @@ import {
   mayCoverRounding,
   paymentTokenLines,
   singlePurposeProblem,
-  tokenKindHelp,
   tokenTaxLines,
   type TokenOrderInput,
   type TokenTypeLike,
 } from './token-rules';
+
+const EUR = CURRENCIES.EUR;
 
 const multi: TokenTypeLike = {
   id: 'multi',
@@ -429,6 +431,8 @@ describe('Wertmarken: VAT lines and receipts', () => {
         },
       ],
       false,
+      EUR,
+      'DE',
     );
     expect(block.tokens?.map((t) => t.label)).toEqual([
       '3 x 2,00 EUR 2-€-Marke',
@@ -463,7 +467,7 @@ describe('Wertmarken: VAT lines and receipts', () => {
       net: 3.36,
     });
     expect(tax.tax_amount).toBe(1.23);
-    expect(receiptTokenBlock([], false)).toEqual({});
+    expect(receiptTokenBlock([], false, EUR, 'DE')).toEqual({});
   });
 
   it('token receipt data: „Wertmarken (Mehrzweck-Gutschein, nicht steuerbar)“, change, negative Rücktausch', () => {
@@ -670,27 +674,7 @@ describe('Wertmarken: waiter settlement', () => {
  */
 describe('Wertmarken: Swiss terms (Wertgutschein / Leistungsgutschein)', () => {
   it('defaults to multi_purpose (Wertgutschein) in CH and DE', () => {
-    expect(defaultTokenKind('CH')).toBe('multi_purpose');
-    expect(defaultTokenKind('DE')).toBe('multi_purpose');
-    expect(defaultTokenKind(null)).toBe('multi_purpose');
-  });
-
-  it('CH help text names Wertgutschein, Leistungsgutschein and ESTV Example 4', () => {
-    const help = tokenKindHelp('CH');
-    expect(help.multi_purpose).toContain('Wertgutschein');
-    expect(help.single_purpose).toContain('Leistungsgutschein');
-    const all = Object.values(help).join(' ');
-    expect(all).toContain('Beispiel 4');
-    expect(all).toContain('ESTV');
-    expect(all).toMatch(/alkoholisch/);
-    expect(all).not.toContain('UStG');
-  });
-
-  it('DE help text keeps the German terms', () => {
-    const help = tokenKindHelp('DE');
-    expect(help.multi_purpose).toContain('Mehrzweckgutschein');
-    expect(help.single_purpose).toContain('Einzweckgutschein');
-    expect(Object.values(help).join(' ')).not.toContain('Wertgutschein');
+    expect(defaultTokenKind()).toBe('multi_purpose');
   });
 
   it('CH: single_purpose with a single rate is allowed; messages use the Swiss terms', () => {
@@ -859,21 +843,16 @@ describe('Wertmarken: Swiss receipt wording', () => {
   });
 
   it('order receipt paid with tokens: Swiss note for registered CH orgs', () => {
-    expect(receiptTokenBlock(redeemed, false, undefined, 'CH').token_note).toBe(
+    expect(receiptTokenBlock(redeemed, false, EUR, 'CH').token_note).toBe(
       'Wertmarken (Wertgutschein): MWST mit dieser Einloesung. Leistungsgutscheine: MWST bereits beim Kauf ausgewiesen.',
     );
-    const notRegistered = receiptTokenBlock(redeemed, true, undefined, 'CH');
+    const notRegistered = receiptTokenBlock(redeemed, true, EUR, 'CH');
     expect('token_note' in notRegistered).toBe(false);
     expect(JSON.stringify(notRegistered)).not.toMatch(FORBIDDEN);
-    // Deutschland unveraendert (auch ohne Land und ohne Angabe).
+    // Deutschland unveraendert (auch ohne Land).
     const de =
       'Wertmarken (Mehrzweck-Gutschein): USt mit dieser Einloesung. Einzweck-Wertmarken: USt bereits beim Kauf der Marken ausgewiesen.';
-    expect(receiptTokenBlock(redeemed, false, undefined, 'DE').token_note).toBe(
-      de,
-    );
-    expect(receiptTokenBlock(redeemed, false, undefined, null).token_note).toBe(
-      de,
-    );
-    expect(receiptTokenBlock(redeemed, false).token_note).toBe(de);
+    expect(receiptTokenBlock(redeemed, false, EUR, 'DE').token_note).toBe(de);
+    expect(receiptTokenBlock(redeemed, false, EUR, null).token_note).toBe(de);
   });
 });

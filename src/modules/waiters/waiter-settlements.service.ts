@@ -11,7 +11,6 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type EntityManager } from 'typeorm';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import {
-  currencyOf,
   formatAmount,
   orgCurrency,
   type CurrencyDefinition,
@@ -1191,9 +1190,9 @@ function tableLabel(
 
 export function settlementPrintData(
   view: SettlementView,
-  options: { reprint?: boolean; currency?: CurrencyDefinition } = {},
+  options: { reprint?: boolean; currency: CurrencyDefinition },
 ): Record<string, unknown> {
-  const currency = options.currency ?? currencyOf(undefined);
+  const { currency } = options;
   return {
     title: 'ABRECHNUNG',
     number: view.number,
@@ -1235,7 +1234,7 @@ export function settlementPrintData(
 export function summaryPrintData(
   summary: WaiterSummaryView,
   deviceName: string | null,
-  currency: CurrencyDefinition = currencyOf(undefined),
+  currency: CurrencyDefinition,
 ): Record<string, unknown> {
   return {
     title: 'ZWISCHENSTAND',

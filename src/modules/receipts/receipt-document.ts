@@ -109,7 +109,14 @@ export function receiptDocumentFromPayload(
   const items = Array.isArray(payload.items)
     ? (payload.items as Record<string, unknown>[])
     : [];
-  const currency = currencyOf(str(payload.currency));
+  // `currency_code` (Code); `currency` ist im Druckauftrag die Definition.
+  const descriptor = payload.currency as { code?: unknown } | null | undefined;
+  const currency = currencyOf(
+    str(payload.currency_code) ??
+      (descriptor && typeof descriptor === 'object'
+        ? str(descriptor.code)
+        : null),
+  );
   const discount = num(payload.discount_amount);
   const pfand = num(payload.pfand_total);
   const tip = num(payload.tip_amount);

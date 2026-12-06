@@ -528,8 +528,8 @@ export class OnlineOrdersService {
       createdItems,
       0,
       organization?.settings?.vatExempt,
-      null,
       vatRulesFor(organization?.country),
+      null,
       order.roundingAmount,
     );
     await this.orderRepository.save(order);
