@@ -342,6 +342,8 @@ export class OrderPrintService {
               // Positionen fuer die Liste des Bestellbons (wie beim Kassenbon).
               items: await this.ticketItems(data.order, data.orderId),
               total: data.total,
+              // Rundungszeile ueber GESAMT (CHF), steckt in `total`.
+              rounding_amount: Number(data.order?.roundingAmount) || 0,
               source: data.source,
               is_test: isTest,
             },
@@ -755,6 +757,8 @@ export class OrderPrintService {
         })),
       total: data.order?.total,
       subtotal: data.order?.subtotal,
+      // Rundungszeile (CHF 0.05) ueber der Summe; steckt in `total`, EUR 0.
+      rounding_amount: Number(data.order?.roundingAmount) || 0,
       // MwSt je Satz aus den Positionen; fehlt bei steuerbefreiten
       // Organisationen ganz, damit der Bon keine MwSt-Zeile druckt.
       ...tax,

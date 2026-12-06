@@ -8,7 +8,12 @@ import {
   TSE_RECEIPT_TEMPLATES,
   WAITER_SETTLEMENT_TEMPLATE,
   HOSPITALITY_RECEIPT_TEMPLATE,
+  ORDER_TICKET_TEMPLATE,
+  CURRENCY_DEFAULT,
   agentTemplateMap,
+  withCurrency,
+  withRoundingRow,
+  withTaxLabel,
   withTseBlock,
 } from './builtin-templates';
 
@@ -149,7 +154,7 @@ describe('builtin print templates and the Cloud-TSE block', () => {
     const source = BUILTIN_PRINT_TEMPLATES[PFAND_RETURN_RECEIPT_TEMPLATE];
     for (const part of [
       'return_number',
-      'item.unit_amount|currency',
+      'item.unit_amount|currency(currency.ascii)',
       'tax_lines',
       '"AUSGEZAHLT:"',
       'payment_label|default("Bar")',
@@ -164,9 +169,11 @@ describe('builtin print templates and the Cloud-TSE block', () => {
 
   it('shows the deposit on the sales receipt (part of GESAMT and VAT)', () => {
     const source = BUILTIN_PRINT_TEMPLATES[RECEIPT_TEMPLATE];
-    expect(source).toContain('{{ row("Pfand:", pfand_total|float|currency) }}');
     expect(source).toContain(
-      '{{ row("Rabatt:", (0 - discount_amount|float)|currency) }}',
+      '{{ row("Pfand:", pfand_total|float|currency(currency.ascii)) }}',
+    );
+    expect(source).toContain(
+      '{{ row("Rabatt:", (0 - discount_amount|float)|currency(currency.ascii)) }}',
     );
   });
 
@@ -188,10 +195,12 @@ describe('builtin print templates and the Cloud-TSE block', () => {
 
   it('prints the tip and the § 19 notice (Steuerberater 2026-11-10, Fragen 3 und 9)', () => {
     const receipt = BUILTIN_PRINT_TEMPLATES.receipt;
-    expect(receipt).toContain('row("Trinkgeld:", tip_amount|float|currency)');
+    expect(receipt).toContain(
+      'row("Trinkgeld:", tip_amount|float|currency(currency.ascii))',
+    );
     // Servicegebuehr des Shops als eigene Zeile (eigene Leistung, 19 %).
     expect(receipt).toContain(
-      'row("Servicegebuehr:", service_fee|float|currency)',
+      'row("Servicegebuehr:", service_fee|float|currency(currency.ascii))',
     );
     for (const name of ['receipt', 'refund_receipt', 'pfand_return_receipt']) {
       expect({
@@ -257,11 +266,212 @@ describe('builtin templates: Swiss receipt content', () => {
         ),
       }).toEqual({ name, label: true });
       expect(source).toContain(
-        'row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency)',
+        'row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency(currency.ascii))',
       );
     }
     expect(BUILTIN_PRINT_TEMPLATES[RECEIPT_TEMPLATE]).toContain(
-      'row("enth. " ~ tax_word ~ " " ~ tax_rate ~ "%:", tax_amount|currency)',
+      'row("enth. " ~ tax_word ~ " " ~ tax_rate ~ "%:", tax_amount|currency(currency.ascii))',
+    );
+  });
+});
+
+/*
+ * Waehrung und Rundung (Design §6): Die Vorlagen rufen
+ * `|currency(currency.ascii)` — aeltere Agenten drucken damit „CHF“ (mit
+ * deutschen Trennzeichen), neuere lesen die Definition aus dem Auftrag.
+ * Auftraege von vor dem Deploy haben kein `currency`: die Vorlage setzt
+ * dann EUR ein (Review Focus 5) und druckt wie bisher.
+ */
+describe('builtin templates: currency and rounding row', () => {
+  /** `|currency` ohne Argument (nicht `currency_short`, nicht `currency(`). */
+  const BARE = /\|\s*currency(?![\w(])/;
+
+  it('defaults the currency descriptor to EUR at the top of every template', () => {
+    expect(CURRENCY_DEFAULT).toBe(
+      "{% set currency = currency|default({'ascii':'EUR','short':'EUR','format':{'decimalSeparator':',','groupSeparator':'.','symbolFirst':False}}) %}",
+    );
+    for (const [name, source] of Object.entries(BUILTIN_PRINT_TEMPLATES)) {
+      // Vor jeder Verwendung: gleich nach dem Kommentar zur Zeilenbreite.
+      const guardAt = source.indexOf(CURRENCY_DEFAULT);
+      expect({ name, guard: guardAt >= 0 }).toEqual({ name, guard: true });
+      const firstUse = source.indexOf('currency.');
+      expect({ name, before: firstUse < 0 || guardAt < firstUse }).toEqual({
+        name,
+        before: true,
+      });
+      expect({ name, bare: BARE.test(source) }).toEqual({ name, bare: false });
+    }
+  });
+
+  it('prints the total in the job currency, EUR for jobs without one', () => {
+    const receipt = BUILTIN_PRINT_TEMPLATES[RECEIPT_TEMPLATE];
+    // Ohne `currency` im Auftrag: ascii 'EUR' -> „12,50 EUR“ wie bisher.
+    expect(CURRENCY_DEFAULT).toContain("currency|default({'ascii':'EUR'");
+    expect(receipt).toContain(
+      '<<BOLD>>{{ row("GESAMT:", total|default(0)|currency(currency.ascii)) }}<</BOLD>>',
+    );
+  });
+
+  it('prints the Rundung row directly above the total, only when non-zero', () => {
+    const rounding =
+      '{% if rounding_amount is defined and rounding_amount|float != 0 %}\n' +
+      '{{ row("Rundung:", rounding_amount|float|currency(currency.ascii)) }}\n' +
+      '{% endif %}\n';
+    const total =
+      '<<BOLD>>{{ row("GESAMT:", total|default(0)|currency(currency.ascii)) }}<</BOLD>>';
+    for (const name of [RECEIPT_TEMPLATE, ORDER_TICKET_TEMPLATE]) {
+      expect({
+        name,
+        row: BUILTIN_PRINT_TEMPLATES[name].includes(rounding + total),
+      }).toEqual({ name, row: true });
+    }
+  });
+
+  it('uses the short form on narrow printers only where the agent has it', () => {
+    // Aeltere Agenten kennen `currency_short` nicht: nur hinter dem Test
+    // `is filter`, sonst `currency(currency.ascii)`.
+    const macro =
+      "{% macro money_short(value) %}{% if cols < 42 and 'currency_short' is filter %}" +
+      '{{ value|currency_short }}{% else %}{{ value|currency(currency.ascii) }}{% endif %}{% endmacro %}';
+    for (const name of [
+      RECEIPT_TEMPLATE,
+      REFUND_RECEIPT_TEMPLATE,
+      PFAND_RETURN_RECEIPT_TEMPLATE,
+      TOKEN_RECEIPT_TEMPLATE,
+      ORDER_TICKET_TEMPLATE,
+    ]) {
+      const source = BUILTIN_PRINT_TEMPLATES[name];
+      expect({ name, macro: source.includes(macro) }).toEqual({
+        name,
+        macro: true,
+      });
+      expect({
+        name,
+        items: source.includes('money_short(item.total)'),
+      }).toEqual({ name, items: true });
+    }
+    for (const source of Object.values(BUILTIN_PRINT_TEMPLATES)) {
+      for (const use of source.match(/[^\n]*\|\s*currency_short[^\n]*/g) ??
+        []) {
+        expect(use).toContain("'currency_short' is filter");
+      }
+    }
+  });
+});
+
+describe('org-designed templates are patched at send time', () => {
+  // Aufbau wie `template-generator.ts` (openeos-web) ihn speichert.
+  const designed = [
+    '{% set cols = 42 %}',
+    '{% set sep = "=" * cols %}',
+    '{% for item in items|default([]) %}',
+    '{{ "%-3s"|format(item.quantity ~ "x") }} {{ item.name.ljust(cols - 14) }} {{ item.total|currency|rjust(10) }}',
+    '{% endfor %}',
+    '{{ ("Zwischensumme:").ljust(cols - 12) }}{{ (subtotal|currency)|rjust(12) }}',
+    '{% if tax_amount is defined and tax_amount %}',
+    '{% if tax_lines is defined and tax_lines %}',
+    '{% for tax_line in tax_lines %}',
+    '{{ ("enth. MwSt " ~ tax_line.rate ~ "%:").ljust(cols - 12) }}{{ (tax_line.tax|currency)|rjust(12) }}',
+    '{% endfor %}',
+    '{% else %}',
+    '{{ ("MwSt " ~ tax_rate|default("19") ~ "%:").ljust(cols - 12) }}{{ (tax_amount|currency)|rjust(12) }}',
+    '{% endif %}',
+    '{% endif %}',
+    '<<BOLD>>{{ ("GESAMT:").ljust(cols - 12) }}{{ (total|default(0)|currency)|rjust(12) }}<</BOLD>>',
+    'MwSt-Hinweis: "MwSt " bleibt Text',
+    '<<CUT>>',
+  ].join('\n');
+
+  it('passes the ascii currency to every currency call', () => {
+    expect(withCurrency('Summe {{ total|currency }}\n<<CUT>>')).toBe(
+      `${CURRENCY_DEFAULT}\nSumme {{ total|currency(currency.ascii) }}\n<<CUT>>`,
+    );
+    const patched = withCurrency(designed);
+    expect(patched.startsWith(`${CURRENCY_DEFAULT}\n`)).toBe(true);
+    expect(patched).not.toMatch(/\|\s*currency(?![\w(])/);
+    expect(patched).toContain(
+      '{{ item.total|currency(currency.ascii)|rjust(10) }}',
+    );
+    expect(patched).toContain(
+      '(total|default(0)|currency(currency.ascii))|rjust(12)',
+    );
+    // Schon mitgegebene Argumente bleiben.
+    expect(withCurrency('{{ total|currency("CHF") }}')).toBe(
+      '{{ total|currency("CHF") }}',
+    );
+    // Ohne Geldbetrag nichts zu tun.
+    expect(withCurrency('{{ order_number }}')).toBe('{{ order_number }}');
+  });
+
+  it('is idempotent', () => {
+    const once = withCurrency(designed);
+    expect(withCurrency(once)).toBe(once);
+    const rounded = withRoundingRow(once);
+    expect(withRoundingRow(rounded)).toBe(rounded);
+  });
+
+  it('adds the Rundung row right before the total line', () => {
+    const result = withRoundingRow(designed);
+    const lines = result.split('\n');
+    const total = lines.findIndex((l) => l.includes('"GESAMT:"'));
+    expect(lines.slice(total - 4, total)).toEqual([
+      '{% if rounding_amount is defined and rounding_amount|float != 0 %}',
+      '{% set rounding_cols = cols if cols is defined else columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}',
+      'Rundung:{{ (rounding_amount|float|currency(currency.ascii))|rjust(rounding_cols - 8) }}',
+      '{% endif %}',
+    ]);
+    // Nur einmal, nicht vor Zwischensumme/Positionen.
+    expect(result.match(/Rundung:/g)).toHaveLength(1);
+    // Ohne Summenzeile keine Rundungszeile.
+    expect(withRoundingRow('{{ item.total|currency }}')).toBe(
+      '{{ item.total|currency }}',
+    );
+    // Eigene Rundungszeile: unveraendert.
+    const own = 'R {{ rounding_amount }}\n{{ total|currency }}';
+    expect(withRoundingRow(own)).toBe(own);
+  });
+
+  it('labels hardcoded MwSt rows with tax_label', () => {
+    const result = withTaxLabel(designed);
+    expect(result).toContain(
+      '{{ (("enth. " ~ tax_label|default("MwSt", true) ~ " ") ~ tax_line.rate ~ "%:").ljust(cols - 12) }}',
+    );
+    expect(result).toContain(
+      '{{ ((tax_label|default("MwSt", true) ~ " ") ~ tax_rate|default("19") ~ "%:").ljust(cols - 12) }}',
+    );
+    // Text ausserhalb von Jinja-Ausdruecken bleibt.
+    expect(result).toContain('MwSt-Hinweis: "MwSt " bleibt Text');
+    expect(withTaxLabel(result)).toBe(result);
+  });
+
+  it('applies all patches in agentTemplateMap, once', () => {
+    const map = agentTemplateMap([
+      {
+        type: RECEIPT_TEMPLATE,
+        template: {
+          generatedTemplate: 'GESAMT {{ total|currency }}\n<<CUT>>',
+        },
+      },
+      { type: ORDER_TICKET_TEMPLATE, template: designed },
+    ]);
+    const receipt = map[RECEIPT_TEMPLATE];
+    expect(receipt.startsWith(`${CURRENCY_DEFAULT}\n`)).toBe(true);
+    expect(receipt).toContain('GESAMT {{ total|currency(currency.ascii) }}');
+    expect(receipt.indexOf('Rundung:')).toBeGreaterThan(0);
+    expect(receipt.indexOf('Rundung:')).toBeLessThan(receipt.indexOf('GESAMT'));
+    expect(receipt).toContain(TSE_PRINT_BLOCK);
+    expect(receipt.split(CURRENCY_DEFAULT)).toHaveLength(2);
+    const ticket = map[ORDER_TICKET_TEMPLATE];
+    expect(ticket).toContain('tax_label|default("MwSt", true)');
+    expect(ticket.match(/Rundung:/g)).toHaveLength(1);
+    // Schon gepatchte Vorlage (z. B. neu gespeichert): nichts doppelt.
+    const again = agentTemplateMap([
+      { type: ORDER_TICKET_TEMPLATE, template: ticket },
+    ])[ORDER_TICKET_TEMPLATE];
+    expect(again).toBe(ticket);
+    // Mitgelieferte Vorlagen gehen unveraendert raus.
+    expect(map[REFUND_RECEIPT_TEMPLATE]).toBe(
+      BUILTIN_PRINT_TEMPLATES[REFUND_RECEIPT_TEMPLATE],
     );
   });
 });

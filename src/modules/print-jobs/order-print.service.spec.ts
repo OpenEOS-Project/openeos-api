@@ -343,6 +343,23 @@ describe('OrderPrintService receipt payload', () => {
     ).resolves.toBe(true);
   });
 
+  it('sends the rounding line on the order ticket (GESAMT includes it)', async () => {
+    const { service, payload } = setup(false, items, {
+      orderFlow: {
+        kitchenTicketPrinting: { enabled: false },
+        orderTicketPrinting: { enabled: true },
+      },
+    });
+    await service.handleOrderCreated('org-1', {
+      order: { ...order, roundingAmount: 0.03 } as unknown as Order,
+      orderId: 'order-1',
+      orderNumber: 'A-1',
+      total: 24.63,
+      source: 'pos',
+    });
+    expect(payload()).toMatchObject({ total: 24.63, rounding_amount: 0.03 });
+  });
+
   it('builds the same payload for print and digital receipt', async () => {
     const { service, payload } = setup(false, items);
     const data = {
@@ -601,6 +618,18 @@ describe('OrderPrintService receipt payload: country VAT rules', () => {
     expect(p.tax_lines).toEqual([
       { rate: 8.1, gross: 6, tax: 0.45, net: 5.55 },
     ]);
+  });
+
+  it('sends the rounding line of the order for the Rundung row (0 without)', async () => {
+    const { service } = setup('CH');
+    // Rundungszeile der Bestellung (steckt in `total`).
+    const rounded = await service.receiptPayload(
+      'org-1',
+      data({ roundingAmount: -0.02, total: 7.98 }),
+    );
+    expect(rounded.rounding_amount).toBe(-0.02);
+    const plain = await service.receiptPayload('org-1', data());
+    expect(plain.rounding_amount).toBe(0);
   });
 
   it('service fee with stored rate: no lookup', async () => {

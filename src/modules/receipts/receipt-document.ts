@@ -56,6 +56,8 @@ export interface ReceiptDocument {
   vatExemptNotice: string | null;
   /** Steuerwort der MwSt-Zeilen: „MWST“ in der Schweiz; fehlt: „MwSt“. */
   taxLabel?: string;
+  /** Rundung (CHF 0.05), steckt in `total`; fehlt, wenn 0 (immer bei EUR). */
+  rounding?: number;
   total: number;
   /** Mit Wertmarken bezahlt: „3 x 2,00 EUR 2-€-Marke“ je Typ, Hinweis zur USt. */
   tokens?: { label: string; amount: number }[];
@@ -113,6 +115,7 @@ export function receiptDocumentFromPayload(
   const tip = num(payload.tip_amount);
   const serviceFee = num(payload.service_fee);
   const change = num(payload.change);
+  const rounding = num(payload.rounding_amount);
   return {
     orderId: str(payload.order_id) ?? '',
     orderNumber: str(payload.order_number) ?? '',
@@ -143,6 +146,7 @@ export function receiptDocumentFromPayload(
       : [],
     vatExemptNotice: str(payload.vat_exempt_notice),
     ...(taxLabel ? { taxLabel } : {}),
+    ...(rounding ? { rounding } : {}),
     total: num(payload.total) ?? 0,
     ...(Array.isArray(payload.tokens) && payload.tokens.length > 0
       ? {

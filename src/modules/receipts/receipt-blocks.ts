@@ -167,6 +167,13 @@ export function amountBlocks(doc: ReceiptDocument): ReceiptBlock[] {
       value: euro(line.tax, doc.currency),
     });
   }
+  // Rundung (CHF 0.05) wie auf dem Bon direkt ueber der Summe.
+  if (doc.rounding)
+    out.push({
+      type: 'row',
+      label: 'Rundung',
+      value: euro(doc.rounding, doc.currency),
+    });
   out.push({
     type: 'row',
     label: 'GESAMT',

@@ -7,7 +7,9 @@
  * Organisation keine eigene Vorlage dieses Typs hat.
  *
  * Die Vorlagen sind Byte fuer Byte gleich den gleichnamigen
- * `src/templates/*.jinja2` des Agenten. Die Zeilenbreite `cols` kommt aus
+ * `src/templates/*.jinja2` des Agenten (Waehrung und Rundungszeile
+ * uebernimmt der Agent mit seinem naechsten Release; bis dahin gehen die
+ * Server-Vorlagen vor). Die Zeilenbreite `cols` kommt aus
  * `columns` (Zeichen pro Zeile des Druckers, vom Agenten gesetzt) oder aus
  * `paper_width` (80 mm = 42, 58 mm = 32); keine Zeile wird breiter.
  */
@@ -25,6 +27,37 @@ export const HOSPITALITY_RECEIPT_TEMPLATE = 'hospitality_receipt';
 export const TOKEN_RECEIPT_TEMPLATE = 'token_receipt';
 
 /**
+ * Waehrung im Druckauftrag (Design §6): Jeder Auftrag traegt die
+ * Waehrungsdefinition der Organisation (`currency`). Die Vorlagen rufen
+ * `|currency(currency.ascii)` — aeltere Agenten (Filter mit Symbol als
+ * Argument) drucken damit „CHF“ statt „EUR“, neuere lesen Trennzeichen und
+ * Stellung aus `currency`. Auftraege von vor dem Deploy haben kein
+ * `currency`: dann EUR, die Ausgabe bleibt wie bisher. Steht am Anfang
+ * jeder Vorlage; die Zeile selbst druckt nichts.
+ */
+export const CURRENCY_DEFAULT =
+  "{% set currency = currency|default({'ascii':'EUR','short':'EUR','format':{'decimalSeparator':',','groupSeparator':'.','symbolFirst':False}}) %}";
+
+/**
+ * Betrag einer Positionszeile: auf schmalen Druckern (unter 42 Zeichen) in
+ * der Kurzform (`|currency_short`, z. B. „Fr. 12.50“), sofern der Agent den
+ * Filter kennt — aeltere Agenten scheitern an unbekannten Filtern, daher
+ * der Test `is filter`; sonst wie ueberall `currency(currency.ascii)`.
+ */
+const MONEY_SHORT_MACRO =
+  "{% macro money_short(value) %}{% if cols < 42 and 'currency_short' is filter %}" +
+  '{{ value|currency_short }}{% else %}{{ value|currency(currency.ascii) }}{% endif %}{% endmacro %}';
+
+/**
+ * Rundungszeile (CHF auf 0.05, Design §3) direkt ueber der Summe; nur wenn
+ * die Bestellung gerundet wurde (EUR nie).
+ */
+const ROUNDING_ROW =
+  '{% if rounding_amount is defined and rounding_amount|float != 0 %}\n' +
+  '{{ row("Rundung:", rounding_amount|float|currency(currency.ascii)) }}\n' +
+  '{% endif %}\n';
+
+/**
  * Bewirtungsbeleg: Die API schickt den fertigen Aufbau als `blocks`
  * (dieselben Bausteine wie Beleg-Seite, PDF und Mail, Text ohne Umlaute);
  * die Vorlage setzt ihn auf die Zeilenbreite. Nur vom Server ausgeliefert.
@@ -32,6 +65,7 @@ export const TOKEN_RECEIPT_TEMPLATE = 'token_receipt';
 const HOSPITALITY_RECEIPT_SOURCE = `{# Zeichen pro Zeile: \`columns\` des Druckers, sonst 42 (80 mm) bzw. 32 (58 mm).
    Keine Zeile darf breiter sein, BIG zaehlt doppelt. #}
 {% set cols = columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}
+${CURRENCY_DEFAULT}
 {% for b in blocks|default([]) %}
 {% if b.type == "banner" %}
 <<CENTER>><<BOLD>>{{ ("** " ~ b.text ~ " **")|wordwrap(cols, true, "\\n") }}<</BOLD>><</CENTER>>
@@ -101,9 +135,11 @@ const HOSPITALITY_RECEIPT_SOURCE = `{# Zeichen pro Zeile: \`columns\` des Drucke
 const ORDER_TICKET_SOURCE = `{# Zeichen pro Zeile: \`columns\` des Druckers, sonst 42 (80 mm) bzw. 32 (58 mm).
    Keine Zeile darf breiter sein, BIG zaehlt doppelt. #}
 {% set cols = columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}
+${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
+${MONEY_SHORT_MACRO}
 {% set no_prices = hide_prices|default(false) %}
 {% if is_test %}
 <<CENTER>><<BOLD>><<BIG>>** TESTMODUS **<</BIG>><</BOLD>><</CENTER>>
@@ -123,7 +159,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 {{ sep }}
 {% for item in items|default([]) %}
 {% set qty = "%-3s"|format(item.quantity ~ "x") %}
-{% set amount = "" if no_prices else item.total|currency %}
+{% set amount = "" if no_prices else money_short(item.total) %}
 {% set name_width = cols - qty|length - amount|length - (1 if no_prices else 2) %}
 {% set name_lines = (item.name|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {% if no_prices %}
@@ -145,7 +181,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 {% endfor %}
 {{ sep }}
 {% if not no_prices %}
-<<BOLD>>{{ row("GESAMT:", total|default(0)|currency) }}<</BOLD>>
+${ROUNDING_ROW}<<BOLD>>{{ row("GESAMT:", total|default(0)|currency(currency.ascii)) }}<</BOLD>>
 {% if payment_method is defined %}
 {{ line }}
 {{ ("Zahlungsart: " ~ payment_label|default(payment_method))|wordwrap(cols, true, "\\n") }}
@@ -240,9 +276,11 @@ const RECEIPT_SOURCE =
   `{# Zeichen pro Zeile: \`columns\` des Druckers, sonst 42 (80 mm) bzw. 32 (58 mm).
    Keine Zeile darf breiter sein, BIG zaehlt doppelt. #}
 {% set cols = columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}
+${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
+${MONEY_SHORT_MACRO}
 {# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
 {% set tax_word = tax_label|default("MwSt", true) %}
 {% if is_test %}
@@ -281,7 +319,7 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
    in Folgezeilen um statt den Betrag zu verschieben. #}
 {% for item in items|default([]) %}
 {% set qty = "%-3s"|format(item.quantity ~ "x") %}
-{% set amount = item.total|currency %}
+{% set amount = money_short(item.total) %}
 {% set name_width = cols - qty|length - amount|length - 2 %}
 {% set name_lines = (item.name|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {{ qty }} {{ name_lines[0].ljust(name_width) }} {{ amount }}
@@ -294,22 +332,22 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 {% endfor %}
 {{ sep }}
 {% if subtotal is defined %}
-{{ row("Zwischensumme:", subtotal|currency) }}
+{{ row("Zwischensumme:", subtotal|currency(currency.ascii)) }}
 {% endif %}
 {% if discount_amount is defined and discount_amount and discount_amount|float > 0 %}
-{{ row("Rabatt:", (0 - discount_amount|float)|currency) }}
+{{ row("Rabatt:", (0 - discount_amount|float)|currency(currency.ascii)) }}
 {% endif %}
 {# Pfand gehoert zum Entgelt und steckt in GESAMT und in der MwSt. #}
 {% if pfand_total is defined and pfand_total and pfand_total|float > 0 %}
-{{ row("Pfand:", pfand_total|float|currency) }}
+{{ row("Pfand:", pfand_total|float|currency(currency.ascii)) }}
 {% endif %}
 {# Servicegebuehr (Shop): eigene Leistung mit eigenem Satz, steckt in GESAMT. #}
 {% if service_fee is defined and service_fee and service_fee|float > 0 %}
-{{ row("Servicegebuehr:", service_fee|float|currency) }}
+{{ row("Servicegebuehr:", service_fee|float|currency(currency.ascii)) }}
 {% endif %}
 {# Trinkgeld steckt in GESAMT; an den Verein ist es Entgelt und in der MwSt. #}
 {% if tip_amount is defined and tip_amount and tip_amount|float > 0 %}
-{{ row("Trinkgeld:", tip_amount|float|currency) }}
+{{ row("Trinkgeld:", tip_amount|float|currency(currency.ascii)) }}
 {% endif %}
 {# Preise sind brutto: ausgewiesen wird die enthaltene MwSt, je Satz eine
    Zeile. Gedruckt wird nur ein Satz, den die API schickt — kein fester
@@ -317,15 +355,15 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
    Leistung darf gar keinen Satz zeigen). #}
 {% if tax_lines is defined and tax_lines %}
 {% for tl in tax_lines %}
-{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
+{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency(currency.ascii)) }}
 {% endfor %}
 {% elif tax_amount is defined and tax_rate is defined %}
-{{ row("enth. " ~ tax_word ~ " " ~ tax_rate ~ "%:", tax_amount|currency) }}
+{{ row("enth. " ~ tax_word ~ " " ~ tax_rate ~ "%:", tax_amount|currency(currency.ascii)) }}
 {% endif %}
 {% if vat_exempt_notice is defined and vat_exempt_notice %}
 {{ vat_exempt_notice|replace("§", "Par.")|wordwrap(cols, true, "\\n") }}
 {% endif %}
-<<BOLD>>{{ row("GESAMT:", total|default(0)|currency) }}<</BOLD>>
+${ROUNDING_ROW}<<BOLD>>{{ row("GESAMT:", total|default(0)|currency(currency.ascii)) }}<</BOLD>>
 {{ line }}
 {# Wertmarken (Mehrzweck-/Einzweckgutschein): mit Marken bezahlter Teil,
    Wechselgeld in Marken gibt es nicht. #}
@@ -333,9 +371,9 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 Bezahlt mit Wertmarken:
 {% for t in tokens %}
 {% set qty = "%-3s"|format(t.count_label|default(t.count) ~ "x") %}
-{% set amount = t.amount|currency %}
+{% set amount = money_short(t.amount) %}
 {% set name_width = cols - qty|length - amount|length - 2 %}
-{% set name_lines = ((t.name ~ " je " ~ t.unit_value|default(0)|currency)|wordwrap(name_width, true, "\\n")).split("\\n") %}
+{% set name_lines = ((t.name ~ " je " ~ t.unit_value|default(0)|currency(currency.ascii))|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {{ qty }} {{ name_lines[0].ljust(name_width) }} {{ amount }}
 {% for rest in name_lines[1:] %}
 {{ " " * (qty|length + 1) }}{{ rest }}
@@ -348,10 +386,10 @@ Bezahlt mit Wertmarken:
 {% if payment_method is defined %}
 {{ ("Zahlungsart: " ~ payment_label|default(payment_method))|wordwrap(cols, true, "\\n") }}
 {% if paid_amount is defined %}
-Bezahlt: {{ paid_amount|currency }}
+Bezahlt: {{ paid_amount|currency(currency.ascii) }}
 {% endif %}
 {% if change is defined and change > 0 %}
-Rueckgeld: {{ change|currency }}
+Rueckgeld: {{ change|currency(currency.ascii) }}
 {% endif %}
 {% endif %}
 ` +
@@ -371,9 +409,11 @@ const REFUND_RECEIPT_SOURCE =
   `{# Zeichen pro Zeile: \`columns\` des Druckers, sonst 42 (80 mm) bzw. 32 (58 mm).
    Keine Zeile darf breiter sein, BIG zaehlt doppelt. #}
 {% set cols = columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}
+${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
+${MONEY_SHORT_MACRO}
 {# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
 {% set tax_word = tax_label|default("MwSt", true) %}
 {% if is_test %}
@@ -411,7 +451,7 @@ vom {{ original_created_at|strftime("%d.%m.%Y %H:%M") }}
 {# Wie auf dem Kassenbeleg: Betrag rechtsbuendig, der Name bricht um. #}
 {% for item in items|default([]) %}
 {% set qty = "%-3s"|format("-" ~ item.quantity ~ "x") %}
-{% set amount = item.total|currency %}
+{% set amount = money_short(item.total) %}
 {% set name_width = cols - qty|length - amount|length - 2 %}
 {% set name_lines = (item.name|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {{ qty }} {{ name_lines[0].ljust(name_width) }} {{ amount }}
@@ -420,21 +460,21 @@ vom {{ original_created_at|strftime("%d.%m.%Y %H:%M") }}
 {% endfor %}
 {% endfor %}
 {% if pfand_amount is defined and pfand_amount %}
-{{ row("Pfand:", pfand_amount|currency) }}
+{{ row("Pfand:", pfand_amount|currency(currency.ascii)) }}
 {% endif %}
 {% if tip_amount is defined and tip_amount %}
-{{ row("Trinkgeld:", tip_amount|currency) }}
+{{ row("Trinkgeld:", tip_amount|currency(currency.ascii)) }}
 {% endif %}
 {{ sep }}
 {% if tax_lines is defined and tax_lines %}
 {% for tl in tax_lines %}
-{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
+{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency(currency.ascii)) }}
 {% endfor %}
 {% endif %}
 {% if vat_exempt_notice is defined and vat_exempt_notice %}
 {{ vat_exempt_notice|replace("§", "Par.")|wordwrap(cols, true, "\\n") }}
 {% endif %}
-<<BOLD>>{{ row("ERSTATTET:", total|default(0)|currency) }}<</BOLD>>
+<<BOLD>>{{ row("ERSTATTET:", total|default(0)|currency(currency.ascii)) }}<</BOLD>>
 {{ line }}
 {{ ("Rueckgabe: " ~ payment_label|default(payment_method))|wordwrap(cols, true, "\\n") }}
 {% if refund_status is defined and refund_status == "manual" %}
@@ -475,9 +515,11 @@ const PFAND_RETURN_RECEIPT_SOURCE =
   `{# Zeichen pro Zeile: \`columns\` des Druckers, sonst 42 (80 mm) bzw. 32 (58 mm).
    Keine Zeile darf breiter sein, BIG zaehlt doppelt. #}
 {% set cols = columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}
+${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
+${MONEY_SHORT_MACRO}
 {# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
 {% set tax_word = tax_label|default("MwSt", true) %}
 {% if is_test %}
@@ -507,25 +549,25 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 {{ line }}
 {% for item in items|default([]) %}
 {% set qty = "%-4s"|format("-" ~ item.quantity ~ "x") %}
-{% set amount = item.total|currency %}
+{% set amount = money_short(item.total) %}
 {% set name_width = cols - qty|length - amount|length - 2 %}
 {% set name_lines = (item.name|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {{ qty }} {{ name_lines[0].ljust(name_width) }} {{ amount }}
 {% for rest in name_lines[1:] %}
 {{ " " * (qty|length + 1) }}{{ rest }}
 {% endfor %}
-{{ " " * (qty|length + 1) }}{{ ("je " ~ item.unit_amount|currency)|wordwrap(cols - qty|length - 1, true, "\\n") }}
+{{ " " * (qty|length + 1) }}{{ ("je " ~ item.unit_amount|currency(currency.ascii))|wordwrap(cols - qty|length - 1, true, "\\n") }}
 {% endfor %}
 {{ sep }}
 {% if tax_lines is defined and tax_lines %}
 {% for tl in tax_lines %}
-{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
+{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency(currency.ascii)) }}
 {% endfor %}
 {% endif %}
 {% if vat_exempt_notice is defined and vat_exempt_notice %}
 {{ vat_exempt_notice|replace("§", "Par.")|wordwrap(cols, true, "\\n") }}
 {% endif %}
-<<BOLD>>{{ row("AUSGEZAHLT:", total|default(0)|currency) }}<</BOLD>>
+<<BOLD>>{{ row("AUSGEZAHLT:", total|default(0)|currency(currency.ascii)) }}<</BOLD>>
 {{ line }}
 {{ ("Zahlungsart: " ~ payment_label|default("Bar"))|wordwrap(cols, true, "\\n") }}
 {% if actor_name is defined and actor_name %}
@@ -557,9 +599,11 @@ const TOKEN_RECEIPT_SOURCE =
   `{# Zeichen pro Zeile: \`columns\` des Druckers, sonst 42 (80 mm) bzw. 32 (58 mm).
    Keine Zeile darf breiter sein, BIG zaehlt doppelt. #}
 {% set cols = columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}
+${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
+${MONEY_SHORT_MACRO}
 {# Steuerwort der Steuerzeilen: in der Schweiz „MWST“ (tax_label), sonst „MwSt“. #}
 {% set tax_word = tax_label|default("MwSt", true) %}
 {% set buyback = token_kind|default("sale") == "buyback" %}
@@ -590,33 +634,33 @@ Datum: {{ created_at|strftime("%d.%m.%Y %H:%M") }}
 {{ line }}
 {% for item in items|default([]) %}
 {% set qty = "%-4s"|format(("-" if buyback else "") ~ item.count ~ "x") %}
-{% set amount = item.total|currency %}
+{% set amount = money_short(item.total) %}
 {% set name_width = cols - qty|length - amount|length - 2 %}
 {% set name_lines = (item.name|wordwrap(name_width, true, "\\n")).split("\\n") %}
 {{ qty }} {{ name_lines[0].ljust(name_width) }} {{ amount }}
 {% for rest in name_lines[1:] %}
 {{ " " * (qty|length + 1) }}{{ rest }}
 {% endfor %}
-{{ " " * (qty|length + 1) }}{{ ("je " ~ item.unit_value|currency)|wordwrap(cols - qty|length - 1, true, "\\n") }}
+{{ " " * (qty|length + 1) }}{{ ("je " ~ item.unit_value|currency(currency.ascii))|wordwrap(cols - qty|length - 1, true, "\\n") }}
 {{ " " * (qty|length + 1) }}{{ item.kind_label|replace("§", "Par.")|wordwrap(cols - qty|length - 1, true, "\\n" ~ " " * (qty|length + 1)) }}
 {% endfor %}
 {{ sep }}
 {% if tax_lines is defined and tax_lines %}
 {% for tl in tax_lines %}
-{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency) }}
+{{ row("enth. " ~ tax_word ~ " " ~ (tl.rate|int if tl.rate == tl.rate|int else tl.rate) ~ "%:", tl.tax|currency(currency.ascii)) }}
 {% endfor %}
 {% endif %}
 {% if token_note is defined and token_note %}
 {{ token_note|replace("§", "Par.")|wordwrap(cols, true, "\\n") }}
 {% endif %}
-<<BOLD>>{{ row("AUSGEZAHLT:" if buyback else "GESAMT:", total|default(0)|currency) }}<</BOLD>>
+<<BOLD>>{{ row("AUSGEZAHLT:" if buyback else "GESAMT:", total|default(0)|currency(currency.ascii)) }}<</BOLD>>
 {{ line }}
 {{ ("Zahlungsart: " ~ payment_label|default(payment_method))|wordwrap(cols, true, "\\n") }}
 {% if amount_received is defined and amount_received %}
-Gegeben: {{ amount_received|currency }}
+Gegeben: {{ amount_received|currency(currency.ascii) }}
 {% endif %}
 {% if change is defined and change > 0 %}
-Rueckgeld: {{ change|currency }}
+Rueckgeld: {{ change|currency(currency.ascii) }}
 {% endif %}
 {% if reason is defined and reason %}
 {{ ("Grund: " ~ reason)|wordwrap(cols, true, "\\n") }}
@@ -660,6 +704,7 @@ Rueckgeld: {{ change|currency }}
 const WAITER_SETTLEMENT_SOURCE = `{# Zeichen pro Zeile: \`columns\` des Druckers, sonst 42 (80 mm) bzw. 32 (58 mm).
    Keine Zeile darf breiter sein, BIG zaehlt doppelt. #}
 {% set cols = columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}
+${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set line = "-" * cols %}
 {% macro row(label, value) %}{{ label }}{{ value|rjust(cols - label|length) }}{% endmacro %}
@@ -697,7 +742,7 @@ const WAITER_SETTLEMENT_SOURCE = `{# Zeichen pro Zeile: \`columns\` des Druckers
 {{ line }}
 <<BOLD>>{{ block.title|wordwrap(cols, true, "\\n") }}<</BOLD>>
 {% for r in block.rows %}
-{% set value = (r.amount|currency) if r.amount is not none else (r.text|default("", true)|string) %}
+{% set value = (r.amount|currency(currency.ascii)) if r.amount is not none else (r.text|default("", true)|string) %}
 {% if r.label|length + value|length + 1 > cols %}
 {{ r.label|wordwrap(cols, true, "\\n") }}
 {{ value|rjust(cols) }}
@@ -708,16 +753,16 @@ const WAITER_SETTLEMENT_SOURCE = `{# Zeichen pro Zeile: \`columns\` des Druckers
 {% endfor %}
 {% if cash_expected is defined and cash_expected is not none %}
 {{ sep }}
-<<BOLD>>{{ row("SOLL BAR:", cash_expected|currency) }}<</BOLD>>
+<<BOLD>>{{ row("SOLL BAR:", cash_expected|currency(currency.ascii)) }}<</BOLD>>
 {% for d in cash_by_device|default([]) %}
-{{ ("  " ~ d.name ~ ": " ~ d.amount|currency)|wordwrap(cols, true, "\\n    ") }}
+{{ ("  " ~ d.name ~ ": " ~ d.amount|currency(currency.ascii))|wordwrap(cols, true, "\\n    ") }}
 {% endfor %}
 {% if cash_hint is defined and cash_hint %}
 {{ cash_hint|wordwrap(cols, true, "\\n") }}
 {% endif %}
 {% if cash_counted is defined and cash_counted is not none %}
-{{ row("GEZAEHLT:", cash_counted|currency) }}
-<<BOLD>>{{ row("DIFFERENZ:", difference|default(0)|currency) }}<</BOLD>>
+{{ row("GEZAEHLT:", cash_counted|currency(currency.ascii)) }}
+<<BOLD>>{{ row("DIFFERENZ:", difference|default(0)|currency(currency.ascii)) }}<</BOLD>>
 {% endif %}
 {% endif %}
 {% if open_tables is defined and open_tables %}
@@ -753,9 +798,9 @@ const WAITER_SETTLEMENT_SOURCE = `{# Zeichen pro Zeile: \`columns\` des Druckers
 {% endif %}
 {% if tip_payout is defined and tip_payout %}
 {{ line }}
-<<BOLD>>{{ row("TRINKGELD BAR AUSGEZAHLT:", tip_payout|currency) if cols >= 36 else "TRINKGELD AUSGEZAHLT:" }}<</BOLD>>
+<<BOLD>>{{ row("TRINKGELD BAR AUSGEZAHLT:", tip_payout|currency(currency.ascii)) if cols >= 36 else "TRINKGELD AUSGEZAHLT:" }}<</BOLD>>
 {% if cols < 36 %}
-<<BOLD>>{{ tip_payout|currency|rjust(cols) }}<</BOLD>>
+<<BOLD>>{{ tip_payout|currency(currency.ascii)|rjust(cols) }}<</BOLD>>
 {% endif %}
 {% endif %}
 {% if signatures|default(true) %}
@@ -821,6 +866,78 @@ export function withPaymentLabel(source: string): string {
   );
 }
 
+/** `|currency` ohne Argument (nicht `currency_short`, nicht `currency(…)`). */
+const BARE_CURRENCY = /\|(\s*)currency(?![\w(])/g;
+
+/**
+ * Eigene Vorlagen (Designer) rufen `|currency` ohne Argument und druckten
+ * so auch in der Schweiz „EUR“. Jeder Aufruf bekommt `currency.ascii`
+ * (wie die mitgelieferten Vorlagen), oben steht der EUR-Rueckfall fuer
+ * Auftraege ohne `currency`. Schon mitgegebene Argumente bleiben; ein
+ * zweiter Durchlauf aendert nichts.
+ */
+export function withCurrency(source: string): string {
+  const patched = source.replace(BARE_CURRENCY, '|$1currency(currency.ascii)');
+  if (!patched.includes('currency.ascii') || patched.includes(CURRENCY_DEFAULT))
+    return patched;
+  return `${CURRENCY_DEFAULT}\n${patched}`;
+}
+
+/** Summenzeile: `total` (nicht `subtotal`/`item.total`) mit `|currency`. */
+const TOTAL_LINE =
+  /(?<![\w.])total\s*(?:\|\s*default\([^)]*\)\s*)?\|\s*currency(?!_)/;
+
+/**
+ * Rundungszeile fuer eigene Vorlagen: eigenstaendig (braucht weder `row`
+ * noch `cols`), rechtsbuendig auf die Zeilenbreite wie die Summe.
+ */
+const ROUNDING_LINE = [
+  '{% if rounding_amount is defined and rounding_amount|float != 0 %}',
+  '{% set rounding_cols = cols if cols is defined else columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}',
+  'Rundung:{{ (rounding_amount|float|currency(currency.ascii))|rjust(rounding_cols - 8) }}',
+  '{% endif %}',
+].join('\n');
+
+/**
+ * Eigene Vorlagen kennen die Rundungszeile (CHF, Design §3) nicht: Sie
+ * kommt direkt vor die erste Summenzeile (`total|currency`). Vorlagen, die
+ * `rounding_amount` schon verwenden oder keine Summe drucken, bleiben.
+ */
+export function withRoundingRow(source: string): string {
+  if (source.includes('rounding_amount')) return source;
+  const lines = source.split('\n');
+  const at = lines.findIndex((l) => TOTAL_LINE.test(l));
+  if (at < 0) return source;
+  lines.splice(at, 0, ROUNDING_LINE);
+  return lines.join('\n');
+}
+
+/** Jinja-Ausdruck bzw. -Anweisung (`{{ … }}`, `{% … %}`). */
+const JINJA_TAG = /\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g;
+/** Festes „MwSt “ bzw. „enth. MwSt “ als Zeichenkette in einem Ausdruck. */
+const FIXED_TAX_WORD = /(["'])(enth\. )?MwSt \1/g;
+
+/**
+ * Eigene Vorlagen schreiben „MwSt“ fest in die Steuerzeilen; in der
+ * Schweiz heisst es „MWST“ (`tax_label`). Ersetzt wird nur die
+ * Zeichenkette in Jinja-Ausdruecken (`"enth. MwSt " ~ …`), freier Text
+ * bleibt. Ohne `tax_label` (Deutschland, aeltere Auftraege): „MwSt“.
+ */
+export function withTaxLabel(source: string): string {
+  return source.replace(JINJA_TAG, (tag) =>
+    tag.replace(FIXED_TAX_WORD, (_m, _q, prefix?: string) =>
+      prefix
+        ? `("${prefix}" ~ tax_label|default("MwSt", true) ~ " ")`
+        : '(tax_label|default("MwSt", true) ~ " ")',
+    ),
+  );
+}
+
+/** Alle Korrekturen eigener Vorlagen beim Versand an den Agenten. */
+function patchOwnTemplate(source: string): string {
+  return withCurrency(withRoundingRow(withTaxLabel(withPaymentLabel(source))));
+}
+
 export const BUILTIN_PRINT_TEMPLATES: Record<string, string> = {
   [ORDER_TICKET_TEMPLATE]: ORDER_TICKET_SOURCE,
   [REFUND_RECEIPT_TEMPLATE]: REFUND_RECEIPT_SOURCE,
@@ -832,6 +949,7 @@ export const BUILTIN_PRINT_TEMPLATES: Record<string, string> = {
   [CANCELLATION_TICKET_TEMPLATE]: `{# Zeichen pro Zeile: \`columns\` des Druckers, sonst 42 (80 mm) bzw. 32 (58 mm).
    Keine Zeile darf breiter sein, BIG zaehlt doppelt. #}
 {% set cols = columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}
+${CURRENCY_DEFAULT}
 {% set sep = "=" * cols %}
 {% set box = "#" * cols %}
 {% if is_test %}
@@ -888,11 +1006,12 @@ export function agentTemplateMap(
   for (const t of templates) {
     const tpl = t.template as { generatedTemplate?: string } | string | null;
     // Zahlart als Anzeigename („Bar“) statt Rohwert („cash“), auch in
-    // Vorlagen aus der Zeit vor `payment_label`.
+    // Vorlagen aus der Zeit vor `payment_label`; Waehrung des Auftrags,
+    // Rundungszeile und „MWST“ (Schweiz) wie in den mitgelieferten.
     if (typeof tpl === 'string') {
-      templateMap[t.type] = withPaymentLabel(tpl);
+      templateMap[t.type] = patchOwnTemplate(tpl);
     } else if (tpl && typeof tpl.generatedTemplate === 'string') {
-      templateMap[t.type] = withPaymentLabel(tpl.generatedTemplate);
+      templateMap[t.type] = patchOwnTemplate(tpl.generatedTemplate);
     }
     // sonst: Agent nimmt seine eigene Vorlage dieses Typs.
   }
