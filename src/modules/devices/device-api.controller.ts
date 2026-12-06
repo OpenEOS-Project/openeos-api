@@ -1632,7 +1632,7 @@ export class DeviceApiController {
   @ApiOperation({
     summary: 'Initiate SumUp checkout on linked card reader',
     description:
-      'Im Testmodus der Veranstaltung abgelehnt (400 SUMUP_DISABLED_IN_TEST_MODE): Testbestellungen lösen keine echten Kartenzahlungen aus. Status und Abbruch bleiben erreichbar.',
+      'Kassiert in der Währung der Organisation; `currency` im Body ist veraltet und wird ignoriert. Im Testmodus der Veranstaltung abgelehnt (400 SUMUP_DISABLED_IN_TEST_MODE): Testbestellungen lösen keine echten Kartenzahlungen aus. Status und Abbruch bleiben erreichbar.',
   })
   @WithOperator()
   async initiateSumupCheckout(
@@ -1673,11 +1673,13 @@ export class DeviceApiController {
       });
     }
 
+    // Waehrung der Organisation, nie die der Kasse: `body.currency` ist
+    // veraltet und wird ignoriert (aeltere Kassen schicken fest `EUR`).
     const result = await this.sumupApiService.initiateCheckout(
       sumupSettings.apiKey,
       sumupSettings.merchantCode,
       readerId,
-      { amount: body.amount, currency: body.currency || 'EUR' },
+      { amount: body.amount, currency: orgCurrency(organization).code },
     );
 
     return { data: result };

@@ -125,6 +125,75 @@ describe('organization settings update', () => {
     expect(filterOrganizationSettingsUpdate(undefined, stored)).toBeUndefined();
   });
 
+  describe('sumup.merchantCurrency (written only by the connection test)', () => {
+    const withAccount = {
+      ...stored,
+      sumup: {
+        apiKey: 'sup_sk_a',
+        merchantCode: 'MA',
+        merchantCurrency: 'EUR',
+      },
+    };
+
+    it('keeps the stored value when the same account is saved again', () => {
+      expect(
+        filterOrganizationSettingsUpdate(
+          { sumup: { apiKey: 'sup_sk_a', merchantCode: 'MA', appId: 'x' } },
+          withAccount,
+        ),
+      ).toEqual({
+        sumup: {
+          apiKey: 'sup_sk_a',
+          merchantCode: 'MA',
+          appId: 'x',
+          merchantCurrency: 'EUR',
+        },
+      });
+    });
+
+    it('drops it for another account', () => {
+      expect(
+        filterOrganizationSettingsUpdate(
+          { sumup: { apiKey: 'sup_sk_b', merchantCode: 'MB' } },
+          withAccount,
+        ),
+      ).toEqual({ sumup: { apiKey: 'sup_sk_b', merchantCode: 'MB' } });
+    });
+
+    it('ignores a value sent by the client', () => {
+      expect(
+        filterOrganizationSettingsUpdate(
+          {
+            sumup: {
+              apiKey: 'sup_sk_b',
+              merchantCode: 'MB',
+              merchantCurrency: 'CHF',
+            },
+          },
+          withAccount,
+        ),
+      ).toEqual({ sumup: { apiKey: 'sup_sk_b', merchantCode: 'MB' } });
+      expect(
+        filterOrganizationSettingsUpdate(
+          {
+            sumup: {
+              apiKey: 'sup_sk_a',
+              merchantCode: 'MA',
+              merchantCurrency: 'CHF',
+            },
+          },
+          withAccount,
+        ),
+      ).toEqual({
+        sumup: {
+          apiKey: 'sup_sk_a',
+          merchantCode: 'MA',
+          merchantCurrency: 'EUR',
+        },
+      });
+    });
+  });
+
   it('collects printer and template references of the order flow', () => {
     expect(
       orderFlowReferences({

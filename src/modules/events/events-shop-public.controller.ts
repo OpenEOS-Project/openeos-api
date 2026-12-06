@@ -121,6 +121,11 @@ export class EventsShopPublicController {
         },
         currency,
         currencyDefinition: orgCurrency(organization),
+        // Land des Vereins (ISO 3166-1 alpha-2, gross; null ohne Angabe) —
+        // der Shop zeigt damit z. B. das TWINT-Zeichen in der Schweiz.
+        organizationCountry: organization?.country
+          ? organization.country.toUpperCase()
+          : null,
         shop: {
           hoursMode,
           windows,

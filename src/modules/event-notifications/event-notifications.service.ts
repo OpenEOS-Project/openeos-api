@@ -34,6 +34,7 @@ import { TseConfig } from '../tse/tse.config';
 import {
   buildChecklist,
   needsCloudTse,
+  sumUpCurrencyFacts,
   TEST_PRINT_RECENT_DAYS,
   type ChecklistFacts,
 } from './event-checklist';
@@ -587,6 +588,8 @@ export class EventNotificationsService {
         integrationEnabled: isIntegrationEnabled(organization.settings, 'tse'),
         missingMasterData: missingMasterData(organization),
       },
+      // Gespeicherte Kontowaehrung (Verbindungstest), kein SumUp-Aufruf.
+      sumup: sumUpCurrencyFacts(organization.settings),
     };
   }
 

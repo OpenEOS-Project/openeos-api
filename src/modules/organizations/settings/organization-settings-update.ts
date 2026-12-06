@@ -212,9 +212,39 @@ export function filterOrganizationSettingsUpdate(
         key,
         key === 'vatId' && swissVatId !== undefined
           ? swissVatId
-          : incoming[key],
+          : key === 'sumup'
+            ? withStoredMerchantCurrency(incoming.sumup, current.sumup)
+            : incoming[key],
       ]),
   );
+}
+
+/**
+ * `sumup.merchantCurrency` schreibt nur der Verbindungstest
+ * (SumUpService.testConnection). Ein mitgeschickter Wert zaehlt nicht;
+ * dasselbe Konto (API-Schluessel und Haendlercode unveraendert) behaelt den
+ * gespeicherten, ein anderes Konto verliert ihn bis zum naechsten Test.
+ */
+function withStoredMerchantCurrency(value: unknown, stored: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return value;
+  }
+  const { merchantCurrency: _ignored, ...rest } = value as Record<
+    string,
+    unknown
+  >;
+  void _ignored;
+  const previous =
+    stored && typeof stored === 'object'
+      ? (stored as Record<string, unknown>)
+      : undefined;
+  const sameAccount =
+    previous !== undefined &&
+    previous.apiKey === rest.apiKey &&
+    previous.merchantCode === rest.merchantCode;
+  return sameAccount && typeof previous.merchantCurrency === 'string'
+    ? { ...rest, merchantCurrency: previous.merchantCurrency }
+    : rest;
 }
 
 /**

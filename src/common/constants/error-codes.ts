@@ -66,6 +66,8 @@ export const ErrorCodes = {
   SUMUP_API_ERROR: 'SUMUP_API_ERROR',
   // SumUp rejected the stored API key / merchant code (upstream 401/403).
   SUMUP_INVALID_CREDENTIALS: 'SUMUP_INVALID_CREDENTIALS',
+  // The SumUp merchant account books in another currency than the org.
+  SUMUP_CURRENCY_MISMATCH: 'SUMUP_CURRENCY_MISMATCH',
 
   // Integration Errors
   INTEGRATION_NOT_FOUND: 'INTEGRATION_NOT_FOUND',
@@ -251,6 +253,8 @@ export const ErrorMessages: Record<ErrorCode, string> = {
   [ErrorCodes.SUMUP_API_ERROR]: 'SumUp API Fehler',
   [ErrorCodes.SUMUP_INVALID_CREDENTIALS]:
     'SumUp hat die Zugangsdaten abgelehnt. Bitte API-Schlüssel und Händlercode prüfen.',
+  [ErrorCodes.SUMUP_CURRENCY_MISMATCH]:
+    'Das SumUp-Konto rechnet in einer anderen Währung als die Organisation.',
 
   [ErrorCodes.INTEGRATION_NOT_FOUND]: 'Integration nicht gefunden',
   [ErrorCodes.INTEGRATION_DISABLED]: 'Integration ist nicht aktiviert',
