@@ -292,10 +292,12 @@ describeWithDb('OrdersExportService against Postgres', () => {
       'Zahlart',
       'Zahlungsanbieter',
       'Zahlungsreferenz',
+      'Währung',
       'Zwischensumme',
       'Rabatt',
       'Pfand',
       'Trinkgeld',
+      'Rundung',
       'Gesamt',
       'Bezahlt',
       'Erstattet',
@@ -312,7 +314,7 @@ describeWithDb('OrdersExportService against Postgres', () => {
       ';Teilweise erstattet;Kasse;Abholung;A03;Kasse 1;;3;SumUp;SumUp;;',
     );
     expect(first).toContain(
-      ';22,50;0,00;2,00;0,00;24,50;24,50;5,00;;3,59;Nein;;',
+      ';EUR;22,50;0,00;2,00;0,00;0,00;24,50;24,50;5,00;;3,59;Nein;;',
     );
 
     // 00:30 Uhr am 12.07. in Berlin, nicht 22:30 am 11.07.

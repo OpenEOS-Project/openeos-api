@@ -221,3 +221,57 @@ describe('EventsShopCheckoutController.createOrderFromCheckout — rounding', ()
     });
   });
 });
+
+describe('EventsShopCheckoutController.sendOrderConfirmation — rounding', () => {
+  async function mail(currency: string, roundingAmount: number) {
+    const resolved = <T>(value: T) => jest.fn(() => Promise.resolve(value));
+    const emailService = { sendShopOrderConfirmationEmail: resolved(true) };
+    const self = {
+      logger: { log: jest.fn(), warn: jest.fn() },
+      eventRepository: { findOne: resolved({ id: 'event-1', name: 'Fest' }) },
+      organizationRepository: {
+        findOne: resolved({ id: 'org-1', name: 'FC Muster', settings: {} }),
+      },
+      emailService,
+    };
+    const send = (
+      EventsShopCheckoutController.prototype as unknown as {
+        sendOrderConfirmation: (
+          this: unknown,
+          checkout: unknown,
+          order: unknown,
+        ) => Promise<void>;
+      }
+    ).sendOrderConfirmation;
+    await send.call(
+      self,
+      {
+        eventId: 'event-1',
+        organizationId: 'org-1',
+        email: 'gast@example.org',
+        currency,
+        serviceFee: 0,
+        totalAmount: currency === 'CHF' ? '12.35' : '12.33',
+        items: [
+          { productId: 'p1', name: 'Wurst', quantity: 1, unitPrice: 7.11 },
+          { productId: 'p2', name: 'Bier', quantity: 1, unitPrice: 5.22 },
+        ],
+      },
+      { orderNumber: 'S-1', roundingAmount },
+    );
+    const [options] = emailService.sendShopOrderConfirmationEmail.mock
+      .calls[0] as unknown as [{ itemsHtml: string; totalFormatted: string }];
+    return options;
+  }
+
+  it('CHF: a „Rundung“ row explains lines vs. the charged total', async () => {
+    const options = await mail('CHF', 0.02);
+    expect(options.itemsHtml).toMatch(/Rundung[\s\S]*0\.02/);
+    expect(options.totalFormatted).toMatch(/12\.35/);
+  });
+
+  it('EUR (no rounding): no row', async () => {
+    const options = await mail('EUR', 0);
+    expect(options.itemsHtml).not.toContain('Rundung');
+  });
+});

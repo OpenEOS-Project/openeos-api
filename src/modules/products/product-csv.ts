@@ -1,3 +1,4 @@
+import { CURRENCIES } from '../../common/currency';
 import type {
   ProductOptions,
   ProductOptionGroup,
@@ -14,7 +15,7 @@ export interface ParsedProductRow {
   name: string;
   description: string | null;
   price: number;
-  /** Deposit amount in EUR, or null when the column was empty. */
+  /** Deposit amount in the organization's currency, or null when the column was empty. */
   pfand: number | null;
   options: ProductOptions;
   /** pos-icon-database icon id (stored as imageUrl `pos-icon:<id>`), or null. */
@@ -114,9 +115,48 @@ function detectDelimiter(input: string): string {
   return semicolons > commas ? ';' : ',';
 }
 
+/**
+ * Waehrungszeichen, -codes und Kurzformen aus dem Register (EUR `€`/`EUR`,
+ * CHF `CHF`/`Fr.`), laengste zuerst, Gross/klein egal.
+ */
+const CURRENCY_MARKS = new RegExp(
+  [
+    ...new Set(
+      Object.values(CURRENCIES).flatMap((c) => [
+        c.code,
+        c.symbol,
+        c.short,
+        c.ascii,
+      ]),
+    ),
+  ]
+    .sort((a, b) => b.length - a.length)
+    .map((mark) => mark.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|'),
+  'gi',
+);
+
+/**
+ * Betrag aus einer CSV-Zelle: ohne Waehrungsangabe, Leerzeichen und
+ * Schweizer Tausender-Hochkomma (`1'234.50`); Dezimalkomma oder -punkt.
+ * Stehen beide da, ist das letzte das Dezimalzeichen (`1.234,50`,
+ * `1,234.50`); ein einzelnes Komma ist wie bisher das Dezimalkomma.
+ */
 function parseNumber(raw: string): number | null {
-  const cleaned = raw.trim().replace(/[€\s]/g, '').replace(',', '.');
+  let cleaned = raw
+    .trim()
+    .replace(CURRENCY_MARKS, '')
+    .replace(/[\s'’]/g, '');
   if (cleaned === '') return null;
+  const comma = cleaned.lastIndexOf(',');
+  const dot = cleaned.lastIndexOf('.');
+  if (comma !== -1 && dot !== -1) {
+    const [group, decimal] = comma > dot ? ['.', ','] : [',', '.'];
+    cleaned = cleaned.split(group).join('').replace(decimal, '.');
+  } else if (comma !== -1) {
+    cleaned = cleaned.replace(',', '.');
+  }
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(cleaned)) return null;
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : null;
 }
@@ -178,10 +218,14 @@ function parseExtras(cell: string): ProductOptionGroup | null {
     .map((s) => s.trim())
     .filter(Boolean)
     .map((entry) => {
-      const m = entry.match(/^(.*?)(?:\s*\+\s*([0-9.,]+))?\s*$/);
-      const name = (m?.[1] ?? entry).trim();
-      const priceModifier = m?.[2] ? (parseNumber(m[2]) ?? 0) : 0;
-      return { name, priceModifier };
+      // Aufpreis nach dem letzten „+“, mit Waehrungsangabe wie der Preis.
+      const m = entry.match(/^(.*?)\s*\+\s*([^+]+)$/);
+      const amount = m ? parseNumber(m[2]) : null;
+      const valid = m !== null && amount !== null && amount >= 0;
+      return {
+        name: (valid ? m[1] : entry).trim(),
+        priceModifier: valid ? amount : 0,
+      };
     })
     .filter((o) => o.name.length > 0);
   if (options.length === 0) return null;

@@ -71,7 +71,12 @@ import { assertLegalInfoComplete } from '../organizations/legal/legal-settings.u
 import { TseSigningService } from '../tse/tse-signing.service';
 import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
-import { orgCurrency, roundToStep } from '../../common/currency';
+import {
+  currencyOf,
+  formatMoney,
+  orgCurrency,
+  roundToStep,
+} from '../../common/currency';
 import { payableBeforeRounding } from '../orders/order-totals';
 import type { TseReceiptView } from '../tse/tse-view';
 import { withdrawalUrl } from './shop-withdrawal.service';
@@ -589,11 +594,9 @@ export class EventsShopCheckoutController {
         }),
       ]);
 
-      const formatAmount = (value: number) =>
-        new Intl.NumberFormat('de-DE', {
-          style: 'currency',
-          currency: checkout.currency || 'EUR',
-        }).format(value);
+      // Format der Waehrung wie Kasse und Bon (CHF „CHF 12.35“).
+      const currency = currencyOf(checkout.currency);
+      const formatAmount = (value: number) => formatMoney(value, currency);
 
       const rows = checkout.items
         .map((item) => {
@@ -623,6 +626,17 @@ export class EventsShopCheckoutController {
           </tr>`
           : '';
 
+      // Rundung (CHF 0.05, Design §3): ohne sie passen die Zeilen nicht
+      // zum belasteten Gesamtbetrag (bis 0.02 Unterschied).
+      const rounding = Number(order.roundingAmount || 0);
+      const roundingRow =
+        rounding !== 0
+          ? `<tr>
+            <td style="padding: 4px 8px 4px 0; color: #666;">Rundung</td>
+            <td style="padding: 4px 0; text-align: right;">${formatAmount(rounding)}</td>
+          </tr>`
+          : '';
+
       const name = [
         checkout.customerName?.firstName,
         checkout.customerName?.lastName,
@@ -638,7 +652,7 @@ export class EventsShopCheckoutController {
         eventName: event?.name || 'Event',
         orderNumber: order.orderNumber,
         tableNumber: checkout.tableNumber,
-        itemsHtml: `<table style="width: 100%; border-collapse: collapse; font-size: 14px;">${rows}${feeRow}</table>`,
+        itemsHtml: `<table style="width: 100%; border-collapse: collapse; font-size: 14px;">${rows}${feeRow}${roundingRow}</table>`,
         totalFormatted: formatAmount(Number(checkout.totalAmount)),
         // Widerrufsfunktion (§ 356a BGB) nur, wenn der Verein sie anbietet.
         withdrawalUrl:

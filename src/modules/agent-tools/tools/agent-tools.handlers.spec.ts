@@ -3,7 +3,9 @@
    zupflastern, ohne etwas abzusichern. */
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument */
 import { NotFoundException } from '@nestjs/common';
+import { z } from 'zod';
 
+import { CURRENCIES } from '../../../common/currency';
 import type { User } from '../../../database/entities';
 import { TokenScope } from '../../api-tokens/api-scopes';
 import { ORGANIZATION_TOKEN_SCOPES } from '../../api-tokens/api-scopes';
@@ -303,6 +305,7 @@ const products = {
     Promise.resolve({ ...product, isAvailable }),
   ),
   allowedTaxRates: jest.fn(() => Promise.resolve([19, 7, 0])),
+  currencyFor: jest.fn(() => Promise.resolve(CURRENCIES.EUR)),
   upsertMany: jest.fn(
     (
       _e: string,
@@ -437,6 +440,7 @@ const reports = {
       pfandBalance: 10,
       cancelledOrders: 1,
       cancellationRate: 9.09,
+      roundingTotal: 0,
     }),
   ),
   getNetSalesSummary: jest.fn(() =>
@@ -540,6 +544,27 @@ const r = (name: string, input?: unknown) =>
 beforeEach(() => jest.clearAllMocks());
 
 describe('tool catalogue', () => {
+  it('describes money in the organization currency, never as EUR', () => {
+    const text = (tool: AgentTool) =>
+      JSON.stringify(
+        z.toJSONSchema(tool.inputSchema, {
+          io: 'input',
+          unrepresentable: 'any',
+        }),
+      ) + tool.description;
+    for (const tool of tools.values()) {
+      expect([tool.name, text(tool)]).not.toEqual([
+        tool.name,
+        expect.stringMatching(/\bEUR\b|€/),
+      ]);
+    }
+    // Pfand-Satz: Saetze des Landes, auch fuer Kleinunternehmer.
+    const pfand = tools.get('create_pfand_type')!;
+    expect(text(pfand)).not.toContain('GET /organizations');
+    expect(text(pfand)).toMatch(/19\/7\/0/);
+    expect(text(pfand)).toMatch(/0\.05/);
+  });
+
   it('has every tool from the plan, mutating ones with confirm', () => {
     expect([...tools.keys()].sort()).toEqual(
       [
@@ -1000,6 +1025,43 @@ describe('catalog', () => {
     expect(products.create).not.toHaveBeenCalled();
     products.allowedTaxRates.mockResolvedValue([19, 7, 0]);
   });
+  it('upsert_products previews amounts off the currency step (CHF 0.05) like confirm', async () => {
+    products.currencyFor.mockResolvedValue(CURRENCIES.CHF);
+    const rows = [
+      { name: 'MCP Step A', categoryId: CAT, price: 4.35 },
+      { name: 'MCP Step B', categoryId: CAT, price: 4.32 },
+      {
+        name: 'MCP Step C',
+        categoryId: CAT,
+        price: 5,
+        optionGroups: [
+          { name: 'Extras', options: [{ name: 'Käse', priceModifier: 0.33 }] },
+        ],
+      },
+    ];
+    const p = await r('upsert_products', { eventId: EVENT, products: rows });
+    expect(products.currencyFor).toHaveBeenCalledWith(ORG);
+    expect(p.wouldCreate).toEqual([
+      expect.objectContaining({ name: 'MCP Step A', price: 4.35 }),
+    ]);
+    expect(p.errors).toEqual([
+      {
+        row: 2,
+        name: 'MCP Step B',
+        error: '«price» muss ein Vielfaches von CHF 0.05 sein.',
+      },
+      {
+        row: 3,
+        name: 'MCP Step C',
+        error: '«priceModifier» muss ein Vielfaches von CHF 0.05 sein.',
+      },
+    ]);
+    await expect(
+      r('upsert_products', { eventId: EVENT, products: rows, confirm: true }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT', details: p.errors });
+    expect(products.upsertMany).not.toHaveBeenCalled();
+    products.currencyFor.mockResolvedValue(CURRENCIES.EUR);
+  });
   it('upsert_products without effective changes is a no-op', async () => {
     const d = await r('upsert_products', {
       eventId: EVENT,
@@ -1085,6 +1147,14 @@ describe('catalog', () => {
         .inputSchema.safeParse({ name: 'X', amount: 1.005 }).success,
     ).toBe(false);
     await r('create_pfand_type', { name: 'Krug', amount: 5, confirm: true });
+    // CHF: der Betrag liegt schon in der Vorschau auf 0.05.
+    organizations.findOne.mockResolvedValueOnce({
+      ...org,
+      settings: { ...org.settings, currency: 'CHF' },
+    });
+    await expect(
+      r('create_pfand_type', { name: 'Glas', amount: 2.02 }),
+    ).rejects.toMatchObject({ response: { code: 'AMOUNT_NOT_ON_STEP' } });
     expect(pfandTypes.create).toHaveBeenCalledWith(
       ORG,
       { name: 'Krug', amount: 5 },
@@ -1406,6 +1476,21 @@ describe('reports and orders', () => {
       'categories',
       'payments',
     ]);
+  });
+  it('get_sales_report summary: rounding total (0 in EUR) and Swiss Pfand ledger', async () => {
+    const eur = await r('get_sales_report', { sections: ['summary'] });
+    expect(eur.summary.roundingTotal).toBe(0);
+    expect(eur.summary).not.toHaveProperty('pfand');
+    reports.getSalesReport.mockResolvedValueOnce({
+      ...(await reports.getSalesReport()),
+      roundingTotal: 0.15,
+      pfand: { collected: 20, refunded: 10, net: 10 },
+    } as never);
+    const chf = await r('get_sales_report', { sections: ['summary'] });
+    expect(chf.summary).toMatchObject({
+      roundingTotal: 0.15,
+      pfand: { collected: 20, refunded: 10, net: 10 },
+    });
   });
   it('get_sales_report in orders_only returns counts only, no amounts', async () => {
     reports.getOperatingMode.mockResolvedValueOnce('orders_only');

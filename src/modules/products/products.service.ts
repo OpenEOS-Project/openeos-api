@@ -577,7 +577,7 @@ export class ProductsService {
       existingPfand.map((p) => [roundAmount(Number(p.amount)), p]),
     );
 
-    const currency = await this.currencyOf(event.organizationId);
+    const currency = await this.currencyFor(event.organizationId);
 
     // Collect new categories/pfand the import would introduce (preview + plan).
     const newCategoryNames: string[] = [];
@@ -773,9 +773,11 @@ export class ProductsService {
     return event;
   }
 
-  private async currencyOf(
-    organizationId: string,
-  ): Promise<CurrencyDefinition> {
+  /**
+   * Waehrung der Organisation (Schritt fuer Preise). Auch fuer die
+   * Vorschau von `upsert_products`, damit sie dieselbe Pruefung macht.
+   */
+  async currencyFor(organizationId: string): Promise<CurrencyDefinition> {
     return orgCurrency(
       await this.organizationRepository.findOne({
         where: { id: organizationId },
@@ -796,7 +798,7 @@ export class ProductsService {
       (dto) => dto.price !== undefined || dto.options !== undefined,
     );
     if (withAmounts.length === 0) return;
-    const currency = await this.currencyOf(organizationId);
+    const currency = await this.currencyFor(organizationId);
     for (const dto of withAmounts) assertProductAmountsOnStep(dto, currency);
   }
 

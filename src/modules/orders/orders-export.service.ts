@@ -24,6 +24,7 @@ import {
   csvText,
 } from '../../common/utils/csv.util';
 import { localDateKey } from '../../common/utils/date-range.util';
+import { orgCurrency } from '../../common/currency';
 import {
   displayStatusOf,
   type OrderDisplayStatus,
@@ -114,6 +115,8 @@ export interface OrderExportRow {
   discount_amount: string | number;
   pfand_total: string | number;
   tip_amount: string | number;
+  /** Rundung auf den Schritt der Waehrung (CHF 0.05), in `total` enthalten. */
+  rounding_amount: string | number;
   total: string | number;
   paid_amount: string | number;
   refunded_amount: string | number;
@@ -159,11 +162,18 @@ export interface OrderItemExportRow {
   station_name: string | null;
 }
 
+/** Was eine Spalte ausser der Zeile braucht. */
+export interface CsvContext {
+  orderOnly: boolean;
+  /** ISO-Code der Waehrung der Organisation (Standard EUR). */
+  currency?: string;
+}
+
 export interface CsvColumn<T> {
   header: string;
   /** Betrag — faellt in der Betriebsart „Nur Bons“ weg. */
   money?: boolean;
-  value: (row: T, ctx: { orderOnly: boolean }) => string;
+  value: (row: T, ctx: CsvContext) => string;
 }
 
 const yesNo = (value: boolean) => (value ? 'Ja' : 'Nein');
@@ -254,10 +264,23 @@ export const ORDER_COLUMNS: ReadonlyArray<CsvColumn<OrderExportRow>> = [
     money: true,
     value: (r) => csvText(joined(r.payment_references)),
   },
+  /* Waehrung der Betraege: die der Organisation (Bestellungen speichern
+     keine eigene). */
+  {
+    header: 'Währung',
+    money: true,
+    value: (_r, { currency }) => csvText(currency ?? 'EUR'),
+  },
   { header: 'Zwischensumme', money: true, value: (r) => csvMoney(r.subtotal) },
   { header: 'Rabatt', money: true, value: (r) => csvMoney(r.discount_amount) },
   { header: 'Pfand', money: true, value: (r) => csvMoney(r.pfand_total) },
   { header: 'Trinkgeld', money: true, value: (r) => csvMoney(r.tip_amount) },
+  // Rundung (CHF 0.05, Design §3), in „Gesamt“ enthalten; EUR immer 0,00.
+  {
+    header: 'Rundung',
+    money: true,
+    value: (r) => csvMoney(r.rounding_amount ?? 0),
+  },
   { header: 'Gesamt', money: true, value: (r) => csvMoney(r.total) },
   { header: 'Bezahlt', money: true, value: (r) => csvMoney(r.paid_amount) },
   {
@@ -348,10 +371,10 @@ export function columnsFor<T>(
 export function csvRows<T>(
   columns: ReadonlyArray<CsvColumn<T>>,
   rows: readonly T[],
-  orderOnly: boolean,
+  ctx: CsvContext,
 ): string {
   return rows
-    .map((row) => csvLine(columns.map((c) => c.value(row, { orderOnly }))))
+    .map((row) => csvLine(columns.map((c) => c.value(row, ctx))))
     .join('');
 }
 
@@ -364,7 +387,8 @@ export interface OrdersExport {
 const ORDER_SQL = `
   SELECT o.id, o.order_number, o.daily_number, o.created_at, o.status,
          o.payment_status, o.source, o.fulfillment_type, o.table_number,
-         o.subtotal, o.discount_amount, o.pfand_total, o.tip_amount, o.total,
+         o.subtotal, o.discount_amount, o.pfand_total, o.tip_amount,
+         o.rounding_amount, o.total,
          o.paid_amount, o.refunded_amount, o.tax_total, o.is_test,
          o.customer_name, o.notes, o.closed_without_payment_at,
          e.name AS event_name, d.name AS device_name,
@@ -451,6 +475,7 @@ export class OrdersExportService {
       select: OPERATING_MODE_SELECT,
     });
     const orderOnly = isOrdersOnly(organization);
+    const currency = orgCurrency(organization).code;
     const variant = query.variant ?? OrdersExportVariant.ORDERS;
 
     const qb = this.orderRepository
@@ -467,14 +492,18 @@ export class OrdersExportService {
         ? `bestellpositionen_${day}.csv`
         : `bestellungen_${day}.csv`;
 
-    return { filename, chunks: this.chunks(ids, variant, orderOnly) };
+    return {
+      filename,
+      chunks: this.chunks(ids, variant, { orderOnly, currency }),
+    };
   }
 
   private async *chunks(
     ids: string[],
     variant: OrdersExportVariant,
-    orderOnly: boolean,
+    ctx: CsvContext,
   ): AsyncGenerator<string> {
+    const { orderOnly } = ctx;
     const manager = this.orderRepository.manager;
     if (variant === OrdersExportVariant.ITEMS) {
       const columns = columnsFor(ITEM_COLUMNS, orderOnly);
@@ -483,7 +512,7 @@ export class OrdersExportService {
         const rows = await manager.query<OrderItemExportRow[]>(ITEM_SQL, [
           ids.slice(i, i + BATCH_SIZE),
         ]);
-        if (rows.length) yield csvRows(columns, rows, orderOnly);
+        if (rows.length) yield csvRows(columns, rows, ctx);
       }
       return;
     }
@@ -494,7 +523,7 @@ export class OrdersExportService {
       const rows = await manager.query<OrderExportRow[]>(ORDER_SQL, [
         ids.slice(i, i + BATCH_SIZE),
       ]);
-      if (rows.length) yield csvRows(columns, rows, orderOnly);
+      if (rows.length) yield csvRows(columns, rows, ctx);
     }
   }
 
