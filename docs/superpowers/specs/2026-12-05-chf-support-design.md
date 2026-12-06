@@ -186,10 +186,14 @@ customers is the **org currency**.
   split parts must be multiples of the step for CHF (POS input steps by
   0.05). Multi-order batches: each order is rounded on its own, so the sum
   is too (including the batch discount that is spread back over orders).
-- **Split by items** (my call, `payments/split-payment.ts`): each part's
-  amount is its item sum rounded to the step; the part that settles the
-  order takes the remainder, so the parts always add up to the rounded
-  total. Payments only partition the order total; VAT stays computed at
+- **Split by items** (`payments/split-payment.ts`, changed during
+  implementation): cumulative floor — a part that doesn't settle the order
+  is floor(P_after) − floor(P_before), where P is the value of all paid
+  items so far; the part that settles takes the remainder. This keeps the
+  paid amount ≤ the re-rounded total after a cancellation; parts can
+  differ from their item sum by a few Rappen. Contract vectors:
+  `cumulativeSplit` in `src/common/currency/rounding-vectors.json`. The
+  parts always add up to the rounded total. Payments only partition the order total; VAT stays computed at
   order level (rounding to the largest share), so VAT reports are
   unaffected by how a bill was split.
 - **The till computes totals itself** (`device/pos/hooks/use-pos-checkout.ts`,
@@ -443,7 +447,8 @@ rounding switch.
   effective currency would change, and which of them already have money
   movement (the migration skips and logs those — decide each by hand).
 - Sweep all stored org-designed templates (`generatedTemplate`) through
-  the send-time patch and compile them with the printer agent's Jinja
+  the send-time patch and *render* them (not just compile — some failures
+  only show at render time) with the printer agent's Jinja
   engine; fix any that fail before deploy.
 - The new partial index on `payments.provider_transaction_id` is a plain
   `CREATE INDEX` — deploy off-hours (or switch to `CONCURRENTLY`).
