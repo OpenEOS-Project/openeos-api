@@ -96,6 +96,8 @@ export enum AdminAction {
    * markiert (System, Design §3).
    */
   PAYMENT_TOTAL_MISMATCH = 'payment_total_mismatch',
+  /** Pruefung einer solchen Buchung erledigt (Verwaltung, mit Notiz). */
+  PAYMENT_REVIEW_RESOLVED = 'payment_review_resolved',
   // Bedienungen (bedienungen-plan.md §11)
   WAITER_CREATED = 'waiter_created',
   WAITER_UPDATED = 'waiter_updated',

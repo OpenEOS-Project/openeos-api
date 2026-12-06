@@ -24,6 +24,7 @@ import {
 } from '../../database/entities/payment.entity';
 import { TokenType } from '../../database/entities/token-type.entity';
 import { AdminAuditLog } from '../../database/entities/admin-audit-log.entity';
+import { OrderEvent } from '../../database/entities/order-event.entity';
 import { BatchPaymentDto, BatchQuoteDto } from './dto/batch-payment.dto';
 import {
   PaymentsBatchService,
@@ -56,6 +57,7 @@ class FakeDb {
   events: Row[] = [{ id: 'event-1', status: EventStatus.ACTIVE }];
   tokenTypes: Row[] = [];
   audits: Record<string, unknown>[] = [];
+  orderEvents: Record<string, unknown>[] = [];
   organization: Row = { id: ORG, settings: { vatExempt: false } };
   locks: unknown[] = [];
   private seq = 0;
@@ -129,11 +131,17 @@ class FakeDb {
     return {
       manager: this.manager(),
       getRepository: (entity: unknown) => {
-        if (entity !== AdminAuditLog) throw new Error('unexpected repository');
+        const into =
+          entity === AdminAuditLog
+            ? this.audits
+            : entity === OrderEvent
+              ? this.orderEvents
+              : null;
+        if (!into) throw new Error('unexpected repository');
         return {
           create: (data: Record<string, unknown>) => ({ ...data }),
-          save: (row: Record<string, unknown>) => {
-            this.audits.push(row);
+          save: (row: Record<string, unknown> | Record<string, unknown>[]) => {
+            into.push(...(Array.isArray(row) ? row : [row]));
             return Promise.resolve(row);
           },
         };
@@ -1286,6 +1294,151 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
         offStep: { discountAmount: 0.53 },
       });
       expect(db.audits).toHaveLength(1);
+    });
+  });
+
+  /*
+   * Unterdeckung einer belasteten Karte laesst die Bestellung offen
+   * (teilbezahlt). Eine Wiederholung derselben Belastung darf sie nicht ein
+   * zweites Mal buchen (Probe aus dem Review: 4,30, SumUp tx-1, 4,00 zweimal).
+   */
+  describe('retrying an undercharged card books it only once', () => {
+    const probe = {
+      orderIds: ['o1'],
+      paymentMethod: PaymentMethod.SUMUP_TERMINAL as const,
+      providerTransactionId: 'tx-1',
+      expectedTotal: 4,
+    };
+
+    function expectFirstBookingOnly(db: FakeDb) {
+      expect(
+        db.payments.map((p) => [p.amount, p.providerTransactionId]),
+      ).toEqual([[4, 'tx-1']]);
+      expect(byId(db.orders, 'o1')).toMatchObject({
+        total: 4.3,
+        tipAmount: 0,
+        paidAmount: 4,
+        paymentStatus: PaymentStatus.PARTLY_PAID,
+      });
+      expect(db.audits).toHaveLength(1);
+    }
+
+    it('same SumUp transaction id: the retry returns the first booking', async () => {
+      const { db, pay, gateway, print } = swiss();
+
+      const first = await pay(probe);
+      gateway.notifyPaymentReceived.mockClear();
+      print.handlePaymentReceived.mockClear();
+      const again = await pay(probe);
+
+      expectFirstBookingOnly(db);
+      expect(again.totalPaid).toBe(4);
+      expect(again.payments.map((p) => p.id)).toEqual(
+        first.payments.map((p) => p.id),
+      );
+      expect(byId(again.orders as unknown as Row[], 'o1')).toMatchObject({
+        paidAmount: 4,
+        paymentStatus: PaymentStatus.PARTLY_PAID,
+      });
+      // Kein zweiter Bon, kein zweites Zahlungsereignis.
+      expect(print.handlePaymentReceived).not.toHaveBeenCalled();
+      expect(gateway.notifyPaymentReceived).not.toHaveBeenCalled();
+    });
+
+    it('card without transaction id: recognised by the stored undercharge', async () => {
+      const { db, pay } = swiss();
+      const card = {
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.CARD as const,
+        expectedTotal: 4,
+      };
+
+      await pay(card);
+      const again = await pay(card);
+
+      expect(again.totalPaid).toBe(4);
+      expect(db.payments).toHaveLength(1);
+      expect(byId(db.orders, 'o1')).toMatchObject({
+        paidAmount: 4,
+        paymentStatus: PaymentStatus.PARTLY_PAID,
+      });
+      expect(db.audits).toHaveLength(1);
+    });
+
+    it('same requestId: the retry returns the first booking', async () => {
+      const { db, pay } = swiss();
+      const withRequest = {
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.CARD as const,
+        expectedTotal: 4,
+        requestId: 'checkout-1',
+      };
+
+      await pay(withRequest);
+      // Andere Angaben, gleiche Kennung: dieselbe Kassierung.
+      await pay({ ...withRequest, expectedTotal: 4.3 });
+
+      expect(db.payments).toHaveLength(1);
+      expect(db.payments[0].metadata).toMatchObject({
+        requestId: 'checkout-1',
+      });
+      expect(byId(db.orders, 'o1').paidAmount).toBe(4);
+    });
+
+    it('a new requestId is a new charge, even with the same amount', async () => {
+      const { db, pay } = swiss();
+      const card = {
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.CARD as const,
+        expectedTotal: 4,
+      };
+
+      await pay({ ...card, requestId: 'checkout-1' });
+      await pay({ ...card, requestId: 'checkout-2' });
+
+      expect(db.payments.map((p) => p.amount)).toEqual([4, 4]);
+    });
+
+    it('a different transaction id on the partly paid order books normally', async () => {
+      const { db, pay } = swiss();
+
+      await pay(probe);
+      const rest = await pay({
+        ...probe,
+        providerTransactionId: 'tx-2',
+        expectedTotal: 0.3,
+      });
+
+      expect(rest.totalPaid).toBe(0.3);
+      expect(
+        db.payments.map((p) => [p.amount, p.providerTransactionId]),
+      ).toEqual([
+        [4, 'tx-1'],
+        [0.3, 'tx-2'],
+      ]);
+      expect(byId(db.orders, 'o1')).toMatchObject({
+        total: 4.3,
+        paidAmount: 4.3,
+        paymentStatus: PaymentStatus.PAID,
+      });
+    });
+
+    it('the rest by card without id (0.30) is a new charge, not a retry', async () => {
+      const { db, pay } = swiss();
+
+      await pay({
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.CARD as const,
+        expectedTotal: 4,
+      });
+      await pay({
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.CARD as const,
+        expectedTotal: 0.3,
+      });
+
+      expect(db.payments.map((p) => p.amount)).toEqual([4, 0.3]);
+      expect(byId(db.orders, 'o1').paymentStatus).toBe(PaymentStatus.PAID);
     });
   });
 

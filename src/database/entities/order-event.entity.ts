@@ -27,6 +27,13 @@ export const ORDER_EVENT_TYPES = [
   'hospitality_receipt_issued',
   /** Bewirtungsbeleg ausgegeben (Druck, QR-Code, E-Mail; Original/Kopie). */
   'hospitality_receipt_output',
+  /**
+   * Schon belastete Karte gebucht, obwohl ihr Betrag nicht zum Zahlbetrag
+   * passte (oder Eingaben ausserhalb des Schritts): zur Pruefung markiert.
+   */
+  'payment_total_mismatch',
+  /** Pruefung erledigt (Verwaltung), Kennzeichen entfernt. */
+  'review_resolved',
 ] as const;
 export type OrderEventType = (typeof ORDER_EVENT_TYPES)[number];
 

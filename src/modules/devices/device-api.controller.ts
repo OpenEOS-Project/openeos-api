@@ -99,6 +99,7 @@ import {
   assertFieldsOnStep,
   assertOnStep,
   CURRENCIES,
+  isOnStep,
   orgCurrency,
   type CurrencyDefinition,
 } from '../../common/currency';
@@ -125,6 +126,7 @@ import {
 } from '../../common/utils/sumup-test-mode.util';
 import { resolveOrderingMode } from '../../common/utils/ordering-mode';
 import {
+  CHARGED_PAYMENT_METHODS,
   PaymentsBatchService,
   type SettledBatch,
 } from '../payments/payments-batch.service';
@@ -762,8 +764,13 @@ export class DeviceApiController {
       );
     }
     // CHF: Trinkgeld und eingetippter Rabatt in 0.05-Schritten (Design §3);
-    // die Zahlung prueft PaymentsBatchService.settle.
-    await this.assertOrderInputsOnStep(organizationId, createDto);
+    // die Zahlung prueft PaymentsBatchService.settle. Mit schon belasteter
+    // Karte (SumUp, fremdes Kartengeraet) nie ablehnen: settle bucht wie
+    // belastet und markiert die Bestellung zur Pruefung.
+    const orderOffStep = await this.orderInputsOffStep(
+      organizationId,
+      createDto,
+    );
 
     // Bestellung, Positionen, Bestand und Summen in einer Transaktion:
     // scheitert eine Position (Bestand, Produkt), bleibt keine leere
@@ -892,6 +899,10 @@ export class DeviceApiController {
                 ],
               },
               attribution,
+              {
+                requestId: clientRequestId ?? undefined,
+                offStep: orderOffStep,
+              },
             );
             const paidOrder =
               settled.orders.find((o) => o.id === completeOrder.id) ??
@@ -1149,6 +1160,9 @@ export class DeviceApiController {
           orderIds: [...others.filter((id) => id !== existing.id), existing.id],
         },
         attribution,
+        // Dieselbe Anlage: war ihre Zahlung schon gebucht (Unterdeckung
+        // einer belasteten Karte), wird nichts erneut gebucht.
+        { requestId: createDto.clientRequestId ?? undefined },
       ),
     );
     await this.paymentsBatchService.afterCommit(organizationId, settled, {
@@ -2369,17 +2383,36 @@ export class DeviceApiController {
     );
   }
 
-  /** CHF: Trinkgeld und Rabatt einer neuen Bestellung in 0.05-Schritten. */
-  private async assertOrderInputsOnStep(
+  /**
+   * CHF: Trinkgeld und Rabatt einer neuen Bestellung in 0.05-Schritten —
+   * 400 AMOUNT_NOT_ON_STEP, solange kein Geld geflossen ist. Mit schon
+   * belasteter Karte (`CHARGED_PAYMENT_METHODS`) keine Ablehnung: liefert
+   * die Werte ausserhalb des Schritts, settle bucht und markiert sie.
+   */
+  private async orderInputsOffStep(
     organizationId: string,
-    dto: Pick<CreateDeviceOrderDto, 'tipAmount' | 'discountAmount'>,
-  ): Promise<void> {
-    if (!dto.tipAmount && !dto.discountAmount) return;
-    assertFieldsOnStep(
-      dto,
-      ['tipAmount', 'discountAmount'],
-      await this.currencyOf(organizationId),
-    );
+    dto: Pick<CreateDeviceOrderDto, 'tipAmount' | 'discountAmount' | 'payment'>,
+  ): Promise<Record<string, number>> {
+    if (!dto.tipAmount && !dto.discountAmount) return {};
+    const currency = await this.currencyOf(organizationId);
+    if (
+      !dto.payment ||
+      !CHARGED_PAYMENT_METHODS.has(dto.payment.paymentMethod)
+    ) {
+      assertFieldsOnStep(dto, ['tipAmount', 'discountAmount'], currency);
+      return {};
+    }
+    const off: Record<string, number> = {};
+    if (dto.tipAmount && !isOnStep(dto.tipAmount, currency.roundingStep)) {
+      off.orderTipAmount = dto.tipAmount;
+    }
+    if (
+      dto.discountAmount &&
+      !isOnStep(dto.discountAmount, currency.roundingStep)
+    ) {
+      off.orderDiscountAmount = dto.discountAmount;
+    }
+    return off;
   }
 
   /** 403 ORDER_ONLY_MODE, wenn die Organisation „Nur Bons“ nutzt. */

@@ -172,6 +172,16 @@ export class BatchPaymentDto extends TokenTenderFields {
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   expectedTotal?: number;
+
+  @ApiPropertyOptional({
+    example: 'b3c1f6c2-6f1e-4d55-9d1f-3a2e7c9b0a11',
+    description:
+      'Kennung des Kassiervorgangs (frei, z. B. eine UUID je Kassierung; für eine gerade mit `clientRequestId` angelegte Bestellung derselbe Wert). Steht an jeder Zahlung; eine Wiederholung mit derselben Kennung bucht nichts erneut und liefert den gebuchten Stand.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  requestId?: string;
 }
 
 /**

@@ -6,7 +6,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * Pruefung markiert.
  *
  * - `admin_action` bekommt `payment_total_mismatch` (System-Eintrag im
- *   Protokoll der Organisation).
+ *   Protokoll der Organisation) und `payment_review_resolved` (Pruefung
+ *   erledigt).
  * - `orders.metadata` (jsonb, Standard `{}`) traegt `reviewRequired`.
  *
  * `down` entfernt nur die Spalte: Enum-Werte lassen sich in PostgreSQL nicht
@@ -18,9 +19,11 @@ export class AddPaymentTotalMismatchReview1844550000000 implements MigrationInte
   public async up(queryRunner: QueryRunner): Promise<void> {
     // ALTER TYPE ADD VALUE cannot run inside a transaction in PostgreSQL
     await queryRunner.commitTransaction();
-    await queryRunner.query(
-      `ALTER TYPE "admin_action" ADD VALUE IF NOT EXISTS 'payment_total_mismatch'`,
-    );
+    for (const value of ['payment_total_mismatch', 'payment_review_resolved']) {
+      await queryRunner.query(
+        `ALTER TYPE "admin_action" ADD VALUE IF NOT EXISTS '${value}'`,
+      );
+    }
     await queryRunner.startTransaction();
     await queryRunner.query(
       `ALTER TABLE orders ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'`,

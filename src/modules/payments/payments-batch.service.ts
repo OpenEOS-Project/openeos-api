@@ -29,6 +29,7 @@ import {
   OrderStatus,
   PaymentStatus,
 } from '../../database/entities/order.entity';
+import { OrderEvent } from '../../database/entities/order-event.entity';
 import {
   OrderItem,
   OrderItemStatus,
@@ -575,7 +576,7 @@ export interface TotalMismatch {
   /** Gebucht (= belastet). */
   charged: number;
   /** Trinkgeld/Rabatt ausserhalb des Schritts (CHF 0.05). */
-  offStep?: Partial<Record<'tipAmount' | 'discountAmount', number>>;
+  offStep?: Record<string, number>;
 }
 
 /** Fuer den Protokolleintrag nach dem Commit (`afterCommit`). */
@@ -651,6 +652,25 @@ export interface SettledBatch extends BatchPaymentResult {
   tseSigned?: boolean;
   /** Belastete Karte gebucht und markiert: `afterCommit` protokolliert. */
   review?: PaymentReview;
+  /** Wiederholung einer schon gebuchten Zahlung: nichts neu gebucht. */
+  replayed?: boolean;
+}
+
+/** Zusatzangaben fuer `settle` von den Aufrufern. */
+export interface SettleOptions {
+  /**
+   * Kennung des Kassiervorgangs (`requestId` der Sammelzahlung bzw.
+   * `clientRequestId` der Bestellung mit Zahlung). Steht an jeder Zahlung
+   * (`metadata.requestId`); gibt es sie an diesen Bestellungen schon, ist
+   * die Anfrage eine Wiederholung.
+   */
+  requestId?: string;
+  /**
+   * Eingaben der Bestellung ausserhalb des Schritts (Anlegen mit Zahlung:
+   * `orderTipAmount`, `orderDiscountAmount`) — bei belasteter Karte
+   * markiert wie Trinkgeld/Rabatt der Zahlung.
+   */
+  offStep?: Record<string, number>;
 }
 
 @Injectable()
@@ -674,7 +694,9 @@ export class PaymentsBatchService {
     attribution: Attribution = NO_ATTRIBUTION,
   ): Promise<BatchPaymentResult> {
     const outcome = await this.dataSource.transaction((manager) =>
-      this.settle(manager, organizationId, deviceId, dto, attribution),
+      this.settle(manager, organizationId, deviceId, dto, attribution, {
+        requestId: dto.requestId,
+      }),
     );
 
     await this.afterCommit(organizationId, outcome, {
@@ -696,6 +718,11 @@ export class PaymentsBatchService {
    * Kasse, die eine Bestellung zusammen mit ihrer Zahlung anlegt
    * (`POST /device-api/orders` mit `payment`). Danach `afterCommit`
    * aufrufen, erst dann gehen Ereignisse und Bons hinaus.
+   *
+   * Wiederholung einer schon gebuchten Kartenzahlung (gleiche
+   * Transaktions-ID, gleiche `requestId` oder — Karte ohne beides — dieselbe
+   * gespeicherte Unterdeckung): nichts wird erneut gebucht, das Ergebnis
+   * ist der gebuchte Stand (`replayed`).
    */
   async settle(
     manager: EntityManager,
@@ -703,6 +730,7 @@ export class PaymentsBatchService {
     deviceId: string,
     dto: BatchPaymentDto,
     attribution: Attribution = NO_ATTRIBUTION,
+    options: SettleOptions = {},
   ): Promise<SettledBatch> {
     const provider = providerForMethod(dto.paymentMethod);
     const batchId = randomUUID();
@@ -742,8 +770,15 @@ export class PaymentsBatchService {
     // und zur Pruefung markiert — so bleiben Beleg, Kartenumsatz und Summe
     // gleich. Erhaltenes Bargeld zaehlt bei Karte nicht.
     const charged = CHARGED_PAYMENT_METHODS.has(dto.paymentMethod);
-    const offStep = charged
-      ? offStepInputs(dto, ['tipAmount', 'discountAmount'], currency)
+    const offStep: Record<string, number> = charged
+      ? {
+          ...(options.offStep ?? {}),
+          ...(offStepInputs<'tipAmount' | 'discountAmount'>(
+            dto,
+            ['tipAmount', 'discountAmount'],
+            currency,
+          ) as Record<string, number>),
+        }
       : {};
     if (!charged) {
       assertFieldsOnStep(
@@ -784,6 +819,21 @@ export class PaymentsBatchService {
     }
 
     assertBatchOrdersOpen(orders);
+
+    // Schon gebucht (Wiederholung nach Unterdeckung, Rueckfall der Kasse):
+    // dieselbe Belastung nie ein zweites Mal buchen.
+    const booked = await this.findBookedCharge(
+      manager,
+      orders,
+      dto,
+      options.requestId,
+    );
+    if (booked) {
+      return this.replayedBatch(manager, dto.orderIds, orders, booked, {
+        deviceId,
+        paymentMethod: dto.paymentMethod,
+      });
+    }
 
     const items = await manager.find(OrderItem, {
       where: { orderId: In(dto.orderIds) },
@@ -900,6 +950,7 @@ export class PaymentsBatchService {
               ? { tokenExcessAsTip: tokens.tipAddedCents / 100 }
               : {}),
             ...(mismatch && withMoney ? { totalMismatch: mismatch } : {}),
+            ...(options.requestId ? { requestId: options.requestId } : {}),
           },
           processedByDeviceId: deviceId,
           // Wer kassiert: Bedienung bzw. Mitglied der Sitzung.
@@ -937,7 +988,12 @@ export class PaymentsBatchService {
         order.metadata = {
           ...(order.metadata ?? {}),
           reviewRequired: true,
-          totalMismatch: { ...mismatch, batchId },
+          totalMismatch: {
+            ...mismatch,
+            batchId,
+            paymentMethod: dto.paymentMethod,
+            orderIds: [...dto.orderIds],
+          },
         };
         adjusted.set(order.id, {
           ...(adjusted.get(order.id) ?? {}),
@@ -1027,6 +1083,129 @@ export class PaymentsBatchService {
           }
         : {}),
     } satisfies SettledBatch;
+  }
+
+  /**
+   * Ist diese Kassierung schon gebucht? Eine schon belastete Karte, deren
+   * Buchung eine Unterdeckung offen liess, sieht fuer jede Wiederholung
+   * (Sammelzahlung erneut, `clientRequestId`-Wiederholung, Rueckfall der
+   * Kasse) wie eine offene Bestellung aus — ohne diese Pruefung wuerde
+   * dieselbe Belastung ein zweites Mal gebucht. Erkannt an
+   *
+   * 1. derselben `requestId` an einer Zahlung dieser Bestellungen (jede
+   *    Zahlart),
+   * 2. bei Karte/SumUp mit Transaktions-ID: derselben ID,
+   * 3. bei Karte ohne beides: der gespeicherten Unterdeckung
+   *    (`metadata.totalMismatch`: gleiche Zahlart, gleiche Bestellungen,
+   *    `charged` = `expectedTotal`), solange danach nichts mehr gebucht
+   *    wurde.
+   *
+   * Liefert die Zahlungen der ersten Buchung oder null.
+   */
+  private async findBookedCharge(
+    manager: EntityManager,
+    orders: Order[],
+    dto: BatchPaymentDto,
+    requestId: string | undefined,
+  ): Promise<Payment[] | null> {
+    const charged = CHARGED_PAYMENT_METHODS.has(dto.paymentMethod);
+    if (!requestId && !charged) return null;
+    const existing = await manager.find(Payment, {
+      where: {
+        orderId: In(orders.map((o) => o.id)),
+        status: PaymentTransactionStatus.CAPTURED,
+      },
+    });
+    if (existing.length === 0) return null;
+    const hits = (match: (p: Payment) => boolean) => {
+      const found = existing.filter(match);
+      return found.length ? found : null;
+    };
+
+    if (requestId) {
+      const byRequest = hits((p) => p.metadata?.requestId === requestId);
+      if (byRequest) return byRequest;
+    }
+    if (!charged) return null;
+
+    const transactionId = dto.providerTransactionId?.trim();
+    if (transactionId) {
+      return hits((p) => p.providerTransactionId === transactionId);
+    }
+
+    // Eigene, neue Kennung: eine neue Kassierung, keine Wiederholung.
+    if (dto.expectedTotal === undefined || requestId) return null;
+    const requested = [...dto.orderIds].sort().join(',');
+    for (const order of orders) {
+      const stored = order.metadata?.totalMismatch as
+        | (TotalMismatch & {
+            batchId?: string;
+            paymentMethod?: string;
+            orderIds?: string[];
+          })
+        | undefined;
+      if (
+        !stored?.batchId ||
+        stored.paymentMethod !== dto.paymentMethod ||
+        cents(stored.charged) >= cents(stored.due) ||
+        cents(stored.charged) !== cents(dto.expectedTotal) ||
+        [...(stored.orderIds ?? [])].sort().join(',') !== requested
+      ) {
+        continue;
+      }
+      const batch = existing.filter(
+        (p) => p.metadata?.batchId === stored.batchId,
+      );
+      if (batch.length === 0) continue;
+      // Seither weiter kassiert (z. B. der offene Rest): keine Wiederholung.
+      const bookedAt = Math.max(
+        ...batch.map((p) => new Date(p.createdAt ?? 0).getTime()),
+      );
+      const later = existing.some(
+        (p) =>
+          p.metadata?.batchId !== stored.batchId &&
+          new Date(p.createdAt ?? 0).getTime() > bookedAt,
+      );
+      if (!later) return batch;
+    }
+    return null;
+  }
+
+  /** Ergebnis einer Wiederholung: der gebuchte Stand, nichts Neues. */
+  private async replayedBatch(
+    manager: EntityManager,
+    orderIds: string[],
+    locked: Order[],
+    payments: Payment[],
+    context: { deviceId: string; paymentMethod: PaymentMethod },
+  ): Promise<SettledBatch> {
+    const reloaded = await manager.find(Order, {
+      where: { id: In(orderIds) },
+      relations: ['items'],
+    });
+    const reloadedById = new Map(reloaded.map((o) => [o.id, o]));
+    const lockedById = new Map(locked.map((o) => [o.id, o]));
+    for (const p of payments) {
+      p.amount = Number(p.amount);
+      p.tokenAmount = Number(p.tokenAmount ?? 0);
+      p.tipAmount = Number(p.tipAmount ?? 0);
+    }
+    const totalPaid = round2(
+      payments.reduce((sum, p) => sum + Number(p.amount), 0),
+    );
+    this.logger.warn(
+      `Device ${context.deviceId}: ${context.paymentMethod} already booked (${payments.length} payment(s), ${totalPaid.toFixed(2)}) — repeat ignored`,
+    );
+    return {
+      orders: orderIds.map((id) => reloadedById.get(id) ?? lockedById.get(id)!),
+      payments,
+      totalPaid,
+      change: 0,
+      adjusted: new Map(),
+      settledWithoutPayment: [],
+      tseSigned: true,
+      replayed: true,
+    };
   }
 
   /**
@@ -1166,6 +1345,36 @@ export class PaymentsBatchService {
         `Audit payment_total_mismatch for batch ${review.batchId} not written: ${(error as Error).message}`,
       );
     }
+    // Fuer die Organisation sichtbar: Verlauf jeder Bestellung
+    // (`GET …/orders/:orderId/history`).
+    try {
+      const events = this.dataSource.getRepository(OrderEvent);
+      await events.save(
+        review.orderIds.map((orderId) =>
+          events.create({
+            organizationId,
+            orderId,
+            type: 'payment_total_mismatch',
+            deviceId: review.deviceId,
+            userId: review.userId,
+            waiterId: review.waiterId,
+            actorName: null,
+            data: {
+              batchId: review.batchId,
+              paymentMethod: review.paymentMethod,
+              expected: review.expected,
+              due: review.due,
+              charged: review.charged,
+              ...(review.offStep ? { offStep: review.offStep } : {}),
+            },
+          }),
+        ),
+      );
+    } catch (error) {
+      this.logger.error(
+        `Order events payment_total_mismatch for batch ${review.batchId} not written: ${(error as Error).message}`,
+      );
+    }
   }
 
   /**
@@ -1183,6 +1392,8 @@ export class PaymentsBatchService {
       userId?: string | null;
     } = {},
   ): Promise<void> {
+    // Wiederholung: die Belege sind bei der ersten Buchung signiert.
+    if (outcome.replayed) return;
     const tseSigning = this.tseSigning;
     const [signed, zeroReceipts] = tseSigning
       ? await Promise.all([
@@ -1222,6 +1433,9 @@ export class PaymentsBatchService {
       userId?: string | null;
     } = {},
   ): Promise<void> {
+    // Wiederholung einer gebuchten Zahlung: keine Ereignisse, kein Bon,
+    // kein Protokoll — alles ist bei der ersten Buchung passiert.
+    if (outcome.replayed) return;
     const orderById = new Map(outcome.orders.map((o) => [o.id, o]));
     if (outcome.review) {
       await this.auditTotalMismatch(organizationId, outcome.review);

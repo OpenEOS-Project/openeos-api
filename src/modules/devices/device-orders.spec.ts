@@ -18,7 +18,10 @@ import {
   PaymentStatus,
 } from '../../database/entities/order.entity';
 import { Organization } from '../../database/entities/organization.entity';
-import { PaymentMethod } from '../../database/entities/payment.entity';
+import { Payment, PaymentMethod } from '../../database/entities/payment.entity';
+import { AdminAuditLog } from '../../database/entities/admin-audit-log.entity';
+import { OrderEvent } from '../../database/entities/order-event.entity';
+import { PaymentsBatchService } from '../payments/payments-batch.service';
 import { Product } from '../../database/entities/product.entity';
 import { CreateDeviceOrderDto } from './dto';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
@@ -292,6 +295,9 @@ class FakeDb {
   products: Row[] = [];
   events: Row[] = [];
   organizations: Row[] = [{ id: ORG, settings: {} }];
+  payments: Row[] = [];
+  audits: Record<string, unknown>[] = [];
+  orderEvents: Record<string, unknown>[] = [];
   private seq = 0;
 
   rowsOf(entity: unknown): Row[] {
@@ -300,6 +306,7 @@ class FakeDb {
     if (entity === Product) return this.products;
     if (entity === Event) return this.events;
     if (entity === Organization) return this.organizations;
+    if (entity === Payment) return this.payments;
     throw new Error(`unexpected entity ${String(entity)}`);
   }
 
@@ -394,6 +401,8 @@ class FakeDb {
       }
       if (!row.id)
         row.id = `${String((entity as { name: string }).name)}-${++this.seq}`;
+      // Standardwert der Spalte (orders.paid_amount DEFAULT 0).
+      if (entity === Order && row.paidAmount === undefined) row.paidAmount = 0;
       const { items: _items, ...plain } = row as Row & { items?: unknown };
       const index = rows.findIndex((r) => r.id === row.id);
       if (index >= 0) Object.assign(rows[index], plain);
@@ -412,14 +421,18 @@ class FakeDb {
           this.orders,
           this.items,
           this.products,
+          this.payments,
         ]);
         try {
           return await work(manager);
         } catch (error) {
-          const [orders, items, products] = JSON.parse(snapshot) as Row[][];
+          const [orders, items, products, payments] = JSON.parse(
+            snapshot,
+          ) as Row[][];
           this.orders.splice(0, this.orders.length, ...orders);
           this.items.splice(0, this.items.length, ...items);
           this.products.splice(0, this.products.length, ...products);
+          this.payments.splice(0, this.payments.length, ...payments);
           throw error;
         }
       },
@@ -489,6 +502,8 @@ function setupController(
     orgOrderingMode?: 'immediate' | 'tab';
     /** Weitere Einstellungen der Organisation (SumUp). */
     orgSettings?: Record<string, unknown>;
+    /** Die echte Sammelzahlung (PaymentsBatchService) statt der Attrappe. */
+    realSettle?: boolean;
     /** Spalten der Organisation (Land, Betriebsart, Bestand). */
     org?: {
       country?: string | null;
@@ -603,6 +618,37 @@ function setupController(
     signSettled: jest.fn(),
     afterCommit: jest.fn(),
   };
+  // Echte Sammelzahlung auf derselben In-Memory-DB (Protokoll und
+  // Bestellverlauf landen in `db.audits` / `db.orderEvents`).
+  const batchGateway = {
+    notifyOrderUpdated: jest.fn(),
+    notifyPaymentReceived: jest.fn(),
+  };
+  const batchPrint = {
+    handlePaymentReceived: jest.fn(() => Promise.resolve()),
+  };
+  const log = (into: Record<string, unknown>[]) => ({
+    create: (data: Record<string, unknown>) => ({ ...data }),
+    save: (row: Record<string, unknown> | Record<string, unknown>[]) => {
+      into.push(...(Array.isArray(row) ? row : [row]));
+      return Promise.resolve(row);
+    },
+  });
+  const realBatch = new PaymentsBatchService(
+    {
+      manager,
+      transaction: (work: (m: unknown) => Promise<unknown>) =>
+        (manager.transaction as (w: typeof work) => Promise<unknown>)(work),
+      getRepository: (entity: unknown) =>
+        entity === AdminAuditLog
+          ? log(db.audits)
+          : entity === OrderEvent
+            ? log(db.orderEvents)
+            : db.repo(entity),
+    } as never,
+    batchGateway as never,
+    batchPrint as never,
+  );
   // Konstruktor-Reihenfolge siehe DeviceApiController.
   const controller = makeController({
     0: db.repo(Organization),
@@ -611,7 +657,7 @@ function setupController(
     14: gatewayService,
     15: orderPrintService,
     21: configService,
-    22: paymentsBatchService,
+    22: options.realSettle ? realBatch : paymentsBatchService,
   });
 
   const device = {
@@ -630,6 +676,8 @@ function setupController(
     gatewayService,
     orderPrintService,
     paymentsBatchService,
+    realBatch,
+    batchPrint,
     response,
   };
 }
@@ -970,6 +1018,7 @@ describe('DeviceApiController.createOrder — Kassiermodus (F8)', () => {
         orderIds: [data.id],
       }),
       { waiterId: null, userId: null, name: null },
+      { offStep: {} },
     );
     // Erst nach der Transaktion: Bestellung melden, Küchenbon, dann Zahlung.
     expect(gatewayService.notifyOrderCreated).toHaveBeenCalledTimes(1);
@@ -1291,6 +1340,7 @@ describe('DeviceApiController.createOrder — SumUp im Testmodus', () => {
       'device-1',
       expect.objectContaining({ expectedTotal: 9 }),
       expect.anything(),
+      expect.anything(),
     );
   });
 });
@@ -1354,6 +1404,7 @@ describe('DeviceApiController.createOrder — Betriebsart „Bargeldlos“', () 
       'device-1',
       expect.objectContaining(payment),
       { waiterId: null, userId: null, name: null },
+      { offStep: {} },
     );
   });
 
@@ -1710,6 +1761,7 @@ describe('DeviceApiController — Zuordnung zur Bedienung (bedienungen-plan.md �
       'device-1',
       expect.anything(),
       { waiterId: 'w-anna', userId: null, name: 'Anna Berger' },
+      { offStep: {} },
     );
   });
 
@@ -1859,5 +1911,231 @@ describe('DeviceApiController.createOrder – product options', () => {
     await expect(
       controller.createOrder(device, dto(), response() as never),
     ).rejects.toMatchObject({ response: { reason: 'PRODUCT_NOT_FOUND' } });
+  });
+});
+
+/*
+ * Anlegen und Kassieren in einem (Design §3) mit der echten Sammelzahlung:
+ * eine schon belastete Karte wird nie abgelehnt — gebucht wie belastet und
+ * markiert; Bar mit veraltetem Betrag: 409, nichts angelegt. Wiederholungen
+ * buchen dieselbe Belastung nie zweimal.
+ */
+describe('DeviceApiController.createOrder — charged card, real settlement (CHF)', () => {
+  const CLIENT_REQUEST = '0f6b2a9e-1c1d-4c3e-9a51-6f4f3c2b1a99';
+
+  function swiss() {
+    return setupController({
+      realSettle: true,
+      orgSettings: {
+        currency: 'CHF',
+        integrations: { sumup: { enabled: true } },
+      },
+    });
+  }
+  const sumup = (extra: Record<string, unknown> = {}) => ({
+    paymentMethod: PaymentMethod.SUMUP_TERMINAL,
+    providerTransactionId: 'tx-1',
+    expectedTotal: 8.5,
+    ...extra,
+  });
+  const flagged = (row: Row) =>
+    (row.metadata as { reviewRequired?: boolean } | undefined)
+      ?.reviewRequired === true;
+
+  it('SumUp charged less than the order: order saved, payment booked as charged, flagged', async () => {
+    const { db, controller, device, response } = swiss();
+
+    const { data } = await controller.createOrder(
+      device,
+      dto({ payment: sumup() as never }),
+      response() as never,
+    );
+
+    expect(db.orders).toHaveLength(1);
+    expect(data).toMatchObject({
+      total: 9,
+      paidAmount: 8.5,
+      paymentStatus: PaymentStatus.PARTLY_PAID,
+    });
+    expect(flagged(db.orders[0])).toBe(true);
+    expect(db.payments.map((p) => [p.amount, p.providerTransactionId])).toEqual(
+      [[8.5, 'tx-1']],
+    );
+    expect(db.payments[0].metadata).toMatchObject({
+      totalMismatch: { expected: 8.5, due: 9, charged: 8.5 },
+    });
+    expect(db.audits).toHaveLength(1);
+    expect(db.orderEvents).toEqual([
+      expect.objectContaining({
+        orderId: db.orders[0].id,
+        type: 'payment_total_mismatch',
+      }),
+    ]);
+  });
+
+  it('card with an off-step order tip and discount: booked as charged, flagged (no 400)', async () => {
+    const { db, controller, device, response } = swiss();
+
+    const { data } = await controller.createOrder(
+      device,
+      dto({
+        tipAmount: 0.32,
+        discountAmount: 0.53,
+        payment: { paymentMethod: PaymentMethod.CARD } as never,
+      }),
+      response() as never,
+    );
+
+    // 9,00 − 0,53 = 8,47 → 8,45, dann 0,32 Trinkgeld.
+    expect(data).toMatchObject({
+      total: 8.77,
+      paidAmount: 8.77,
+      paymentStatus: PaymentStatus.PAID,
+    });
+    expect(db.payments.map((p) => p.amount)).toEqual([8.77]);
+    expect(flagged(db.orders[0])).toBe(true);
+    expect(db.payments[0].metadata).toMatchObject({
+      totalMismatch: {
+        expected: null,
+        due: 8.77,
+        charged: 8.77,
+        offStep: { orderTipAmount: 0.32, orderDiscountAmount: 0.53 },
+      },
+    });
+    expect(db.audits).toHaveLength(1);
+  });
+
+  it('cash with a stale expectedTotal: 409, the order is rolled back', async () => {
+    const { db, controller, device, response } = swiss();
+
+    await expect(
+      controller.createOrder(
+        device,
+        dto({
+          payment: {
+            paymentMethod: PaymentMethod.CASH,
+            amountReceived: 10,
+            expectedTotal: 8.5,
+          } as never,
+        }),
+        response() as never,
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'PAYABLE_TOTAL_MISMATCH', params: { due: 9 } },
+    });
+    expect(db.orders).toHaveLength(0);
+    expect(db.items).toHaveLength(0);
+    expect(db.payments).toHaveLength(0);
+    expect(db.audits).toHaveLength(0);
+  });
+
+  it('cash with an off-step order tip is still rejected (400)', async () => {
+    const { db, controller, device, response } = swiss();
+    await expect(
+      controller.createOrder(
+        device,
+        dto({
+          tipAmount: 0.32,
+          payment: {
+            paymentMethod: PaymentMethod.CASH,
+            amountReceived: 10,
+          } as never,
+        }),
+        response() as never,
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: 'AMOUNT_NOT_ON_STEP' },
+    });
+    expect(db.orders).toHaveLength(0);
+  });
+
+  describe('retries of an undercharged card book nothing twice', () => {
+    it.each([
+      ['SumUp (transaction id)', sumup()],
+      [
+        'card without transaction id',
+        { paymentMethod: PaymentMethod.CARD, expectedTotal: 8.5 },
+      ],
+    ])(
+      'same clientRequestId again (%s): 200 with the first booking',
+      async (_name, payment) => {
+        const { db, controller, device, response, batchPrint } = swiss();
+        const body = () =>
+          dto({ clientRequestId: CLIENT_REQUEST, payment: payment as never });
+
+        await controller.createOrder(device, body(), response() as never);
+        const retryResponse = response();
+        const { data } = await controller.createOrder(
+          device,
+          body(),
+          retryResponse as never,
+        );
+
+        expect(retryResponse.status).toHaveBeenCalledWith(HttpStatus.OK);
+        expect(db.orders).toHaveLength(1);
+        expect(db.payments).toHaveLength(1);
+        expect(data).toMatchObject({
+          total: 9,
+          paidAmount: 8.5,
+          paymentStatus: PaymentStatus.PARTLY_PAID,
+        });
+        expect(db.audits).toHaveLength(1);
+        expect(batchPrint.handlePaymentReceived).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('the till fallback (batch with the same SumUp payment) returns the booked state', async () => {
+      const { db, controller, device, response, realBatch } = swiss();
+      const { data } = await controller.createOrder(
+        device,
+        dto({ payment: sumup() as never }),
+        response() as never,
+      );
+
+      const again = await realBatch.payBatch(ORG, 'device-1', {
+        orderIds: [data.id],
+        ...sumup(),
+      } as never);
+
+      expect(again.totalPaid).toBe(8.5);
+      expect(again.payments.map((p) => p.id)).toEqual(
+        db.payments.map((p) => p.id),
+      );
+      expect(db.payments).toHaveLength(1);
+      expect(db.orders[0]).toMatchObject({
+        total: 9,
+        tipAmount: 0,
+        paidAmount: 8.5,
+        paymentStatus: PaymentStatus.PARTLY_PAID,
+      });
+      expect(db.audits).toHaveLength(1);
+    });
+
+    it('a different transaction id on the partly paid order books normally', async () => {
+      const { db, controller, device, response, realBatch } = swiss();
+      const { data } = await controller.createOrder(
+        device,
+        dto({ payment: sumup() as never }),
+        response() as never,
+      );
+
+      const rest = await realBatch.payBatch(ORG, 'device-1', {
+        orderIds: [data.id],
+        ...sumup({ providerTransactionId: 'tx-2', expectedTotal: 0.5 }),
+      } as never);
+
+      expect(rest.totalPaid).toBe(0.5);
+      expect(db.payments.map((p) => p.providerTransactionId)).toEqual([
+        'tx-1',
+        'tx-2',
+      ]);
+      expect(db.orders[0]).toMatchObject({
+        total: 9,
+        paidAmount: 9,
+        paymentStatus: PaymentStatus.PAID,
+      });
+    });
   });
 });
