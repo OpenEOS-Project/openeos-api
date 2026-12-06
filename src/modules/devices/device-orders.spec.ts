@@ -315,9 +315,14 @@ class FakeDb {
       if (v instanceof FindOperator && v.type === 'in') {
         return (v.value as unknown as unknown[]).includes(row[k]);
       }
-      // Relation filter, e.g. `event: { organizationId }`.
+      // Relation filter, e.g. `event: { organizationId }`; die Bestellung
+      // einer Zahlung (`order: { organizationId }`) ueber `orderId`.
       if (v && typeof v === 'object' && !(v instanceof FindOperator)) {
-        const related = row[k] as Row | null | undefined;
+        const related =
+          (row[k] as Row | null | undefined) ??
+          (k === 'order'
+            ? this.orders.find((o) => o.id === row.orderId)
+            : undefined);
         return !!related && this.matches(related, v as Record<string, unknown>);
       }
       return row[k] === v;
@@ -2152,7 +2157,7 @@ describe('DeviceApiController.createOrder — charged card, real settlement (CHF
         ),
       ).rejects.toMatchObject({
         status: 409,
-        response: { code: 'ORDER_ALREADY_PAID' },
+        response: { code: 'PAYMENT_TRANSACTION_ALREADY_BOOKED' },
       });
       expect(db.orders).toHaveLength(1);
       expect(db.payments).toHaveLength(1);
@@ -2161,6 +2166,139 @@ describe('DeviceApiController.createOrder — charged card, real settlement (CHF
       expect(
         db.orderEvents.filter((e) => e.type === 'payment_repeat_ignored'),
       ).toEqual([]);
+    });
+
+    /*
+     * Eine gebuchte Transaktions-ID wird nie fuer eine neue Bestellung noch
+     * einmal gebucht — auch nicht, wenn die erste Bestellung noch offen ist
+     * (Unterdeckung) oder gar nicht mitgeschickt wird. 409, alles
+     * zurueckgerollt: keine Bestellung, keine Positionen, kein Bestand, kein
+     * Kuechenbon, kein Ereignis.
+     */
+    describe('a new order with an already booked transaction id is never committed', () => {
+      async function expectNothingCommitted(
+        ctx: ReturnType<typeof swiss>,
+        payment: Record<string, unknown>,
+      ) {
+        const { db, controller, device, response } = ctx;
+        const before = JSON.stringify([
+          db.orders,
+          db.items,
+          db.products,
+          db.payments,
+          db.audits,
+          db.orderEvents,
+        ]);
+        ctx.orderPrintService.handleOrderCreated.mockClear();
+        ctx.gatewayService.notifyOrderCreated.mockClear();
+        ctx.gatewayService.notifyProductUpdated.mockClear();
+        ctx.batchPrint.handlePaymentReceived.mockClear();
+
+        await expect(
+          controller.createOrder(
+            device,
+            // Ohne clientRequestId (z. B. Antwort verloren, Kasse neu geladen).
+            dto({ payment: payment as never }),
+            response() as never,
+          ),
+        ).rejects.toMatchObject({
+          status: 409,
+          response: {
+            code: 'PAYMENT_TRANSACTION_ALREADY_BOOKED',
+            params: { providerTransactionId: 'tx-1' },
+          },
+        });
+
+        expect(
+          JSON.stringify([
+            db.orders,
+            db.items,
+            db.products,
+            db.payments,
+            db.audits,
+            db.orderEvents,
+          ]),
+        ).toBe(before);
+        expect(db.orders).toHaveLength(1);
+        expect(db.items).toHaveLength(1);
+        expect(db.payments).toHaveLength(1);
+        // Bestand: nur die erste Bestellung (10 − 2).
+        expect(db.products[0].stockQuantity).toBe(8);
+        expect(ctx.orderPrintService.handleOrderCreated).not.toHaveBeenCalled();
+        expect(ctx.gatewayService.notifyOrderCreated).not.toHaveBeenCalled();
+        expect(ctx.gatewayService.notifyProductUpdated).not.toHaveBeenCalled();
+        expect(ctx.batchPrint.handlePaymentReceived).not.toHaveBeenCalled();
+      }
+
+      it('first order undercharged (still open), sent along as orderIds: 409', async () => {
+        const ctx = swiss();
+        const { data: first } = await ctx.controller.createOrder(
+          ctx.device,
+          dto({ payment: sumup() as never }),
+          ctx.response() as never,
+        );
+        expect(first).toMatchObject({
+          paidAmount: 8.5,
+          paymentStatus: PaymentStatus.PARTLY_PAID,
+        });
+
+        await expectNothingCommitted(ctx, sumup({ orderIds: [first.id] }));
+        await expectNothingCommitted(
+          ctx,
+          sumup({ orderIds: [first.id], expectedTotal: 9.5 }),
+        );
+        expect(ctx.db.orders[0]).toMatchObject({
+          paidAmount: 8.5,
+          paymentStatus: PaymentStatus.PARTLY_PAID,
+        });
+      });
+
+      it.each([
+        ['undercharged', sumup(), PaymentStatus.PARTLY_PAID],
+        ['fully paid', sumup({ expectedTotal: undefined }), PaymentStatus.PAID],
+      ])(
+        'first order %s, retry without other orders: 409, no second order',
+        async (_name, payment, paymentStatus) => {
+          const ctx = swiss();
+          const { data: first } = await ctx.controller.createOrder(
+            ctx.device,
+            dto({ payment: payment as never }),
+            ctx.response() as never,
+          );
+          expect(first).toMatchObject({ paymentStatus });
+
+          await expectNothingCommitted(ctx, payment);
+          expect(ctx.db.orders[0]).toMatchObject({ paymentStatus });
+        },
+      );
+
+      it('a different transaction id creates and pays the second order', async () => {
+        const { db, controller, device, response } = swiss();
+        const paid = sumup({ expectedTotal: undefined });
+        await controller.createOrder(
+          device,
+          dto({ payment: paid as never }),
+          response() as never,
+        );
+
+        const { data } = await controller.createOrder(
+          device,
+          dto({
+            payment: { ...paid, providerTransactionId: 'tx-2' } as never,
+          }),
+          response() as never,
+        );
+
+        expect(data).toMatchObject({
+          paymentStatus: PaymentStatus.PAID,
+          paymentReplayed: false,
+        });
+        expect(db.orders).toHaveLength(2);
+        expect(db.payments.map((p) => p.providerTransactionId)).toEqual([
+          'tx-1',
+          'tx-2',
+        ]);
+      });
     });
 
     it('guard: a replay reported for a newly created order rolls it back (409)', async () => {

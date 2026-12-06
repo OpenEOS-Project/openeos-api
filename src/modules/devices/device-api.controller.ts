@@ -682,7 +682,7 @@ export class DeviceApiController {
   @ApiOperation({
     summary: 'Create a new order from device',
     description:
-      'Tischbetrieb je Gerät und Veranstaltung (Spezifikation §2.3). Mit `clientRequestId` idempotent: eine Wiederholung liefert die bestehende Bestellung mit HTTP 200, ohne erneuten Küchenbon. Mit `payment` werden Bestellung und Zahlung in einer Transaktion gebucht; im Kassiermodus `immediate` ist das Pflicht (sonst 400 ORDER_PAYMENT_REQUIRED) — Küchenbon und Stationen bekommen die Bestellung dann erst nach der Zahlung. Mit `payment` trägt die Antwort `paymentReplayed`: `true`, wenn die Zahlung (z. B. bei einer Wiederholung mit derselben `clientRequestId`) schon gebucht war und nichts neu gebucht wurde.',
+      'Tischbetrieb je Gerät und Veranstaltung (Spezifikation §2.3). Mit `clientRequestId` idempotent: eine Wiederholung liefert die bestehende Bestellung mit HTTP 200, ohne erneuten Küchenbon. Mit `payment` werden Bestellung und Zahlung in einer Transaktion gebucht; im Kassiermodus `immediate` ist das Pflicht (sonst 400 ORDER_PAYMENT_REQUIRED) — Küchenbon und Stationen bekommen die Bestellung dann erst nach der Zahlung. Mit `payment` trägt die Antwort `paymentReplayed`: `true`, wenn die Zahlung (z. B. bei einer Wiederholung mit derselben `clientRequestId`) schon gebucht war und nichts neu gebucht wurde. Ist die Transaktions-ID einer Karten-/SumUp-Zahlung in der Organisation schon gebucht (z. B. dieselbe Anlage noch einmal ohne `clientRequestId`): 409 PAYMENT_TRANSACTION_ALREADY_BOOKED — keine Bestellung, keine Zahlung, kein Küchenbon.',
   })
   @WithOperator()
   async createOrder(
@@ -885,7 +885,9 @@ export class DeviceApiController {
 
           // Zahlung gleich mit: Bestellung und Zahlung gelingen zusammen
           // oder gar nicht. Die neue Bestellung ist die letzte (Trinkgeld,
-          // erhaltenes Bargeld).
+          // erhaltenes Bargeld). Eine schon gebuchte Transaktions-ID
+          // (Karte/SumUp) wirft hier 409 PAYMENT_TRANSACTION_ALREADY_BOOKED:
+          // die Transaktion rollt Bestellung, Positionen und Bestand zurueck.
           if (createDto.payment) {
             const { orderIds: others = [], ...payment } = createDto.payment;
             const settled = await this.paymentsBatchService.settle(

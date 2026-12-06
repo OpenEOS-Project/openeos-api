@@ -19,6 +19,7 @@ import {
   BATCH_MAX_ORDERS,
   BATCH_PAYMENT_METHODS,
   EXPECTED_TOTAL_DESCRIPTION,
+  PROVIDER_TRANSACTION_ID_DESCRIPTION,
   TokenTenderFields,
   type BatchPaymentMethod,
 } from '../../payments/dto/batch-payment.dto';
@@ -68,7 +69,7 @@ export class DeviceOrderPaymentDto extends TokenTenderFields {
 
   @ApiPropertyOptional({
     example: 'TX-12345',
-    description: 'Transaktions-ID des Zahlungsanbieters (z. B. SumUp)',
+    description: PROVIDER_TRANSACTION_ID_DESCRIPTION,
   })
   @IsOptional()
   @IsString()

@@ -89,6 +89,11 @@ export const ErrorCodes = {
   // params.expected. Nur fuer Zahlarten ohne geflossenes Geld (Bar);
   // schon belastete Karten werden gebucht und markiert (Design §3).
   PAYABLE_TOTAL_MISMATCH: 'PAYABLE_TOTAL_MISMATCH',
+  // Karte/SumUp: diese Transaktions-ID ist in der Organisation schon
+  // gebucht — fuer Bestellungen, die die Anfrage nicht (alle) abdeckt. Eine
+  // Belastung wird nie zweimal gebucht — 409, params.providerTransactionId,
+  // nichts gebucht (beim Anlegen mit Zahlung auch keine Bestellung).
+  PAYMENT_TRANSACTION_ALREADY_BOOKED: 'PAYMENT_TRANSACTION_ALREADY_BOOKED',
 
   // Stripe Errors
   STRIPE_NOT_CONFIGURED: 'STRIPE_NOT_CONFIGURED',
@@ -321,6 +326,8 @@ export const ErrorMessages: Record<ErrorCode, string> = {
     'Der Betrag muss ein Vielfaches der kleinsten Münze sein',
   [ErrorCodes.PAYABLE_TOTAL_MISMATCH]:
     'Der zu zahlende Betrag hat sich geändert – bitte den neuen Betrag kassieren',
+  [ErrorCodes.PAYMENT_TRANSACTION_ALREADY_BOOKED]:
+    'Diese Kartenzahlung ist schon gebucht und wurde nicht noch einmal gebucht',
   [ErrorCodes.CASHBOOK_TYPE_INVALID]: 'Unbekannte Kassenbuch-Buchung',
   [ErrorCodes.WEBHOOKS_DISABLED]:
     'Webhooks sind auf diesem Server ausgeschaltet',

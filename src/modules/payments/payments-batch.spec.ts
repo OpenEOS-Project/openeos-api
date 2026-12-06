@@ -27,6 +27,7 @@ import { AdminAuditLog } from '../../database/entities/admin-audit-log.entity';
 import { OrderEvent } from '../../database/entities/order-event.entity';
 import { BatchPaymentDto, BatchQuoteDto } from './dto/batch-payment.dto';
 import {
+  PAYMENT_TRANSACTION_LOCK_NAMESPACE,
   PaymentsBatchService,
   amountReceivedFor,
   distributeDiscount,
@@ -72,9 +73,25 @@ class FakeDb {
   }
 
   private filter(entity: unknown, where: Record<string, unknown> = {}) {
-    return this.rowsOf(entity).filter((row) =>
-      Object.entries(where).every(([k, v]) => matches(row[k], v)),
-    );
+    return this.rowsOf(entity).filter((row) => this.rowMatches(row, where));
+  }
+
+  private rowMatches(row: Row, where: Record<string, unknown>): boolean {
+    return Object.entries(where).every(([k, v]) => {
+      // Relation einer Zahlung: `order: { organizationId }`.
+      if (
+        k === 'order' &&
+        v &&
+        typeof v === 'object' &&
+        !(v instanceof FindOperator)
+      ) {
+        const related = this.orders.find((o) => o.id === row.orderId);
+        return (
+          !!related && this.rowMatches(related, v as Record<string, unknown>)
+        );
+      }
+      return matches(row[k], v);
+    });
   }
 
   manager() {
@@ -104,6 +121,8 @@ class FakeDb {
           ),
         );
       },
+      // Advisory-Lock je Transaktions-ID (kein Ergebnis).
+      query: (_sql: string, _params: unknown[] = []) => Promise.resolve([]),
       create: (_entity: unknown, data: Record<string, unknown>) => ({
         ...data,
       }),
@@ -1456,7 +1475,7 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
         pay({ ...probe, orderIds: ['o1', 'o2'], expectedTotal: 3.65 }),
       ).rejects.toMatchObject({
         status: 409,
-        response: { code: 'ORDER_ALREADY_PAID' },
+        response: { code: 'PAYMENT_TRANSACTION_ALREADY_BOOKED' },
       });
       expect(db.payments).toHaveLength(1);
       expect(byId(db.orders, 'o2').paymentStatus).toBe(PaymentStatus.UNPAID);
@@ -1607,6 +1626,306 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
 
       expect(db.payments.map((p) => p.amount)).toEqual([4, 0.3]);
       expect(byId(db.orders, 'o1').paymentStatus).toBe(PaymentStatus.PAID);
+    });
+  });
+
+  /*
+   * Eine Transaktions-ID ist genau eine Belastung. Ist sie in der
+   * Organisation schon gebucht, wird sie nie fuer andere Bestellungen noch
+   * einmal gebucht: Wiederholung (Anfrage ⊆ Buchung) oder 409, nichts
+   * gebucht — egal ob die Bestellungen offen, teilbezahlt oder bezahlt sind.
+   */
+  describe('a booked transaction id is never booked for other orders', () => {
+    const tx1 = {
+      orderIds: ['o1'],
+      paymentMethod: PaymentMethod.SUMUP_TERMINAL as const,
+      providerTransactionId: 'tx-1',
+    };
+    const alreadyBooked = {
+      status: 409,
+      response: {
+        code: 'PAYMENT_TRANSACTION_ALREADY_BOOKED',
+        params: { providerTransactionId: 'tx-1' },
+      },
+    };
+    const state = (db: FakeDb) =>
+      JSON.stringify([
+        db.orders,
+        db.items,
+        db.payments,
+        db.audits,
+        db.orderEvents,
+      ]);
+
+    // Probe aus dem Review: o1 (4,30) mit tx-1 nur 4,00 belastet, dann
+    // [o1, o2] mit tx-1 — frueher 7,95 gebucht fuer eine Belastung von 4,00.
+    it.each([
+      ['without expectedTotal', {}],
+      ['with the first amount', { expectedTotal: 4 }],
+      ['with the open rest', { expectedTotal: 3.95 }],
+    ])(
+      'part-paid order plus another one, same tx id (%s): 409, nothing booked',
+      async (_name, extra) => {
+        const { db, pay, gateway, print } = swiss();
+
+        await pay({ ...tx1, expectedTotal: 4 });
+        expect(byId(db.orders, 'o1').paymentStatus).toBe(
+          PaymentStatus.PARTLY_PAID,
+        );
+        const before = state(db);
+        gateway.notifyPaymentReceived.mockClear();
+        gateway.notifyOrderUpdated.mockClear();
+        print.handlePaymentReceived.mockClear();
+
+        await expect(
+          pay({ ...tx1, orderIds: ['o1', 'o2'], ...extra }),
+        ).rejects.toMatchObject(alreadyBooked);
+
+        expect(state(db)).toBe(before);
+        expect(
+          db.payments.map((p) => [
+            p.orderId,
+            p.amount,
+            p.providerTransactionId,
+          ]),
+        ).toEqual([['o1', 4, 'tx-1']]);
+        expect(byId(db.orders, 'o1')).toMatchObject({
+          paidAmount: 4,
+          paymentStatus: PaymentStatus.PARTLY_PAID,
+        });
+        expect(byId(db.orders, 'o2')).toMatchObject({
+          paidAmount: 0,
+          paymentStatus: PaymentStatus.UNPAID,
+          status: OrderStatus.OPEN,
+        });
+        expect(byId(db.items, 'i2').paidQuantity).toBe(0);
+        // Nur die erste Buchung steht im Protokoll und im Verlauf.
+        expect(db.audits).toHaveLength(1);
+        expect(db.orderEvents.map((e) => e.type)).toEqual([
+          'payment_total_mismatch',
+        ]);
+        expect(gateway.notifyPaymentReceived).not.toHaveBeenCalled();
+        expect(gateway.notifyOrderUpdated).not.toHaveBeenCalled();
+        expect(print.handlePaymentReceived).not.toHaveBeenCalled();
+      },
+    );
+
+    it('another open order alone with the tx id of a booked one: 409, nothing booked', async () => {
+      const { db, pay } = swiss();
+
+      await pay({ ...tx1, expectedTotal: 4.3 });
+      expect(byId(db.orders, 'o1').paymentStatus).toBe(PaymentStatus.PAID);
+      const before = state(db);
+
+      await expect(
+        pay({ ...tx1, orderIds: ['o2'], expectedTotal: 3.65 }),
+      ).rejects.toMatchObject(alreadyBooked);
+
+      expect(state(db)).toBe(before);
+      expect(db.payments).toHaveLength(1);
+      expect(byId(db.orders, 'o2').paymentStatus).toBe(PaymentStatus.UNPAID);
+    });
+
+    it('card (foreign terminal) with a booked transaction id: 409 as well', async () => {
+      const { db, pay } = swiss();
+      const card = { ...tx1, paymentMethod: PaymentMethod.CARD as const };
+
+      await pay({ ...card, expectedTotal: 4 });
+      await expect(
+        pay({ ...card, orderIds: ['o1', 'o2'] }),
+      ).rejects.toMatchObject(alreadyBooked);
+
+      expect(db.payments).toHaveLength(1);
+    });
+
+    it('a stale requestId does not get a booked transaction id through (409)', async () => {
+      const { db, pay } = swiss();
+
+      // r1: Karte ohne ID auf o1; tx-1: SumUp auf o2.
+      await pay({
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.CARD as const,
+        expectedTotal: 4,
+        requestId: 'r1',
+      });
+      await pay({ ...tx1, orderIds: ['o2'], expectedTotal: 3.65 });
+      const before = state(db);
+
+      // Gleiche requestId, aber andere Zahlart: keine Wiederholung von r1 —
+      // und tx-1 gehoert zu o2.
+      await expect(
+        pay({ ...tx1, expectedTotal: 0.3, requestId: 'r1' }),
+      ).rejects.toMatchObject(alreadyBooked);
+
+      expect(state(db)).toBe(before);
+      expect(byId(db.orders, 'o1').paymentStatus).toBe(
+        PaymentStatus.PARTLY_PAID,
+      );
+    });
+
+    it('the same transaction id in another organization does not match (books normally)', async () => {
+      const { db, pay, service } = swiss();
+      db.orders.push(
+        order('x1', {
+          organizationId: 'org-2',
+          subtotal: 4.32,
+          total: 4.3,
+          roundingAmount: -0.02,
+        } as Partial<Order>),
+      );
+      db.items.push(item('ix', 'x1', { totalPrice: 4.32, taxRate: 8.1 }));
+      await service.payBatch('org-2', 'device-9', {
+        ...tx1,
+        orderIds: ['x1'],
+      } as BatchPaymentDto);
+      expect(byId(db.orders, 'x1').paymentStatus).toBe(PaymentStatus.PAID);
+
+      const result = await pay(tx1);
+
+      expect(result.replayed).toBe(false);
+      expect(result.totalPaid).toBe(4.3);
+      expect(
+        db.payments.map((p) => [p.orderId, p.amount, p.providerTransactionId]),
+      ).toEqual([
+        ['x1', 4.3, 'tx-1'],
+        ['o1', 4.3, 'tx-1'],
+      ]);
+      expect(byId(db.orders, 'o1').paymentStatus).toBe(PaymentStatus.PAID);
+      // Die Bestellung der anderen Organisation bleibt unerreichbar.
+      await expect(pay({ ...tx1, orderIds: ['x1'] })).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('a retry naming a subset of the booked orders still replays', async () => {
+      const { db, pay } = swiss();
+      const both = { ...tx1, orderIds: ['o1', 'o2'], expectedTotal: 7.95 };
+
+      const first = await pay(both);
+      expect(first.totalPaid).toBe(7.95);
+      const booked = JSON.stringify([db.orders, db.items, db.payments]);
+
+      for (const id of ['o1', 'o2']) {
+        const again = await pay({ ...tx1, orderIds: [id] });
+        expect(again.replayed).toBe(true);
+        expect(again.payments.map((p) => p.orderId)).toEqual([id]);
+        expect(again.orders.map((o) => o.id)).toEqual([id]);
+      }
+      const exact = await pay(both);
+      expect(exact.replayed).toBe(true);
+      expect(exact.totalPaid).toBe(7.95);
+
+      expect(db.payments.map((p) => [p.orderId, p.amount])).toEqual([
+        ['o1', 4.3],
+        ['o2', 3.65],
+      ]);
+      expect(JSON.stringify([db.orders, db.items, db.payments])).toBe(booked);
+    });
+
+    it('a retry naming only the order the charge did not reach replays, books nothing', async () => {
+      const { db, pay } = swiss();
+
+      // 4,00 fuer [o1, o2] (7,95): alles auf o1, o2 bekommt keine Zahlung.
+      await pay({ ...tx1, orderIds: ['o1', 'o2'], expectedTotal: 4 });
+      expect(db.payments.map((p) => [p.orderId, p.amount])).toEqual([
+        ['o1', 4],
+      ]);
+
+      const again = await pay({ ...tx1, orderIds: ['o2'], expectedTotal: 4 });
+
+      expect(again.replayed).toBe(true);
+      expect(again.payments).toEqual([]);
+      expect(db.payments.map((p) => [p.orderId, p.amount])).toEqual([
+        ['o1', 4],
+      ]);
+      expect(byId(db.orders, 'o2')).toMatchObject({
+        paidAmount: 0,
+        paymentStatus: PaymentStatus.UNPAID,
+      });
+    });
+
+    /** Rohe Abfragen und gelesene Zahlungen der Buchung, in Reihenfolge. */
+    function traced(db: FakeDb) {
+      const calls: unknown[][] = [];
+      const manager = db.manager.bind(db);
+      jest.spyOn(db, 'manager').mockImplementation(() => {
+        const real = manager();
+        return {
+          ...real,
+          query: (sql: string, params: unknown[] = []) => {
+            calls.push(['query', sql, params]);
+            return real.query(sql, params);
+          },
+          find: (
+            entity: unknown,
+            opts: { where?: Record<string, unknown> },
+          ) => {
+            if (entity === Payment) calls.push(['payments', opts.where]);
+            return real.find(entity, opts);
+          },
+        };
+      });
+      return calls;
+    }
+    const ofRequestedOrders = [
+      'payments',
+      { orderId: expect.any(FindOperator) as unknown, status: 'captured' },
+    ];
+
+    it('looks the id up in its own organization only, under an advisory lock per organization and id', async () => {
+      const { db, pay } = swiss();
+      const calls = traced(db);
+
+      await pay({ ...tx1, providerTransactionId: ' tx-1 ' });
+
+      expect(calls).toEqual([
+        ofRequestedOrders,
+        [
+          'query',
+          'SELECT pg_advisory_xact_lock($1, hashtext($2))',
+          [PAYMENT_TRANSACTION_LOCK_NAMESPACE, `${ORG}:tx-1`],
+        ],
+        [
+          'payments',
+          {
+            providerTransactionId: 'tx-1',
+            status: 'captured',
+            order: { organizationId: ORG },
+          },
+        ],
+      ]);
+    });
+
+    it('without a transaction id nothing changes: no lock, only the payments of the requested orders are read', async () => {
+      const { db, pay } = swiss();
+      const calls = traced(db);
+
+      // Bar (ohne requestId): keine Zahlungen gelesen; Karte ohne
+      // Transaktions-ID: nur die der Bestellung.
+      await pay({ orderIds: ['o1'], amountReceived: 5 });
+      await pay({ orderIds: ['o2'], paymentMethod: PaymentMethod.CARD });
+
+      expect(calls).toEqual([ofRequestedOrders]);
+      expect(db.payments.map((p) => [p.orderId, p.amount])).toEqual([
+        ['o1', 4.3],
+        ['o2', 3.65],
+      ]);
+    });
+
+    it('a transaction id on a method without a charge (cash) is not looked up', async () => {
+      const { db, pay } = swiss();
+      await pay({ ...tx1, expectedTotal: 4.3 });
+      const calls = traced(db);
+
+      const result = await pay({
+        orderIds: ['o2'],
+        amountReceived: 5,
+        providerTransactionId: 'tx-1',
+      });
+
+      expect(calls).toEqual([]);
+      expect(result.replayed).toBe(false);
+      expect(byId(db.orders, 'o2').paymentStatus).toBe(PaymentStatus.PAID);
     });
   });
 

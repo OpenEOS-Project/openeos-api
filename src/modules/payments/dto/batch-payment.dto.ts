@@ -85,6 +85,10 @@ export const BATCH_MAX_ORDERS = 50;
 export const EXPECTED_TOTAL_DESCRIPTION =
   'Der kassierte Betrag, wie ihn `POST /device-api/orders/quote` als `due` genannt hat (Geld in der Zahlart inkl. Trinkgeld, ohne Marken). Weicht der Zahlbetrag ab: bei Bar und anderen Zahlarten ohne geflossenes Geld 409 PAYABLE_TOTAL_MISMATCH (params.due); bei `card`/`sumup_terminal` (schon belastet) wird der kassierte Betrag gebucht — Mehrbetrag als Trinkgeld auf die letzte Bestellung, Minderbetrag bleibt offen — und die Bestellungen werden zur Prüfung markiert. Ohne Angabe (ältere Kasse): wie bisher.';
 
+/** `providerTransactionId` der Sammelzahlung und der Bestellung mit Zahlung. */
+export const PROVIDER_TRANSACTION_ID_DESCRIPTION =
+  'Transaktions-ID des Zahlungsanbieters (z. B. SumUp), an jeder Zahlung gespeichert. Bei `card`/`sumup_terminal` steht eine ID für genau eine Belastung und wird je Organisation nur einmal gebucht: dieselbe ID noch einmal für dieselben Bestellungen (oder einen Teil davon) ist eine Wiederholung — nichts wird neu gebucht (`replayed: true`); für andere, weitere oder neue Bestellungen kommt 409 PAYMENT_TRANSACTION_ALREADY_BOOKED (params.providerTransactionId), und nichts wird gebucht oder angelegt.';
+
 /**
  * Mehrere offene Bestellungen (z. B. alle eines Tisches) in einer
  * Transaktion kassieren (Spezifikation §3.4, §5.2.3).
@@ -132,8 +136,7 @@ export class BatchPaymentDto extends TokenTenderFields {
 
   @ApiPropertyOptional({
     example: 'TX-12345',
-    description:
-      'Transaktions-ID des Zahlungsanbieters (z. B. SumUp), an jeder Zahlung gespeichert',
+    description: PROVIDER_TRANSACTION_ID_DESCRIPTION,
   })
   @IsOptional()
   @IsString()

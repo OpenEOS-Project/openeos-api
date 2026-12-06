@@ -596,11 +596,42 @@ interface BookedCharge {
   payments: Payment[];
 }
 
+/**
+ * Die Transaktions-ID ist schon gebucht, aber nicht (nur) fuer die
+ * angefragten Bestellungen: nichts buchen (409).
+ */
+interface BookedElsewhere {
+  bookedElsewhere: true;
+  transactionId: string;
+}
+
+/**
+ * Namensraum der Advisory-Lock je Organisation und Transaktions-ID (erster
+ * Schluessel von pg_advisory_xact_lock, wie die Nummernvergabe 41_201 ff.):
+ * zwei gleichzeitige Buchungen derselben Belastung fuer verschiedene
+ * Bestellungen laufen nacheinander.
+ */
+export const PAYMENT_TRANSACTION_LOCK_NAMESPACE = 41_204;
+
 const transactionIdOf = (value: string | null | undefined): string | null =>
   value?.trim() || null;
 
+/** 409: diese Kartenbelastung ist schon gebucht — fuer andere Bestellungen. */
+function transactionAlreadyBookedError(
+  providerTransactionId: string,
+): ConflictException {
+  return new ConflictException({
+    code: ErrorCodes.PAYMENT_TRANSACTION_ALREADY_BOOKED,
+    message:
+      'Diese Kartenzahlung ist schon gebucht und wurde nicht noch einmal gebucht. Lade die offenen Bestellungen neu und prüfe, was noch offen ist.',
+    // Ohne die Bestellungen der ersten Buchung: sie gehen die anfragende
+    // Kasse nichts an.
+    params: { providerTransactionId },
+  });
+}
+
 /**
- * Wiederholung an einer Kennung erkennen (vor „schon bezahlt“):
+ * Schon gebucht? An einer Kennung erkennen (vor „schon bezahlt“):
  *
  * 1. dieselbe `requestId` an Zahlungen dieser Bestellungen — nur, wenn die
  *    Anfrage der gespeicherten Buchung nicht widerspricht: gleiche
@@ -608,18 +639,23 @@ const transactionIdOf = (value: string | null | undefined): string | null =>
  *    `expectedTotal` (falls gesendet) gleich dem gebuchten Geldbetrag.
  *    Sonst ist es eine neue Belastung und wird gebucht;
  * 2. Karte/SumUp mit Transaktions-ID: dieselbe ID (Leerzeichen zaehlen
- *    nicht).
+ *    nicht) irgendwo in der Organisation (`sameTransaction`). Eine ID ist
+ *    genau eine Belastung: deckt ihre Buchung die Anfrage ab, ist es eine
+ *    Wiederholung — sonst wird nichts gebucht (`bookedElsewhere`), egal ob
+ *    die Bestellungen offen, teilbezahlt oder bezahlt sind. Das gilt auch,
+ *    wenn die `requestId` eine neue Belastung nahelegt.
+ *
+ * Wiederholung nur, wenn jede angefragte Bestellung Teil der gefundenen
+ * Buchung war (`metadata.batchOrderIds` bzw. Bestellung der Zahlung).
  */
-function findReplayById(
+function findBookedById(
   captured: Payment[],
+  sameTransaction: Payment[],
   dto: BatchPaymentDto,
   requestId: string | undefined,
   requestedOrderIds: string[],
-): BookedCharge | null {
+): BookedCharge | BookedElsewhere | null {
   const transactionId = transactionIdOf(dto.providerTransactionId);
-  // Nur eine Wiederholung, wenn jede angefragte Bestellung Teil der
-  // gefundenen Buchung war — sonst der normale Weg (fuer bezahlte
-  // Bestellungen 409, nichts gebucht).
   const coversRequest = (payments: Payment[]) => {
     const booked = new Set<string>();
     for (const p of payments) {
@@ -631,10 +667,10 @@ function findReplayById(
     }
     return requestedOrderIds.every((id) => booked.has(id));
   };
-  const byBatch = (match: (p: Payment) => boolean) => {
+  // Je Buchung (Kassierung) eine Gruppe.
+  const byBatch = (payments: Payment[]) => {
     const groups = new Map<string, Payment[]>();
-    for (const payment of captured) {
-      if (!match(payment)) continue;
+    for (const payment of payments) {
       const batchId = payment.metadata?.batchId;
       const key = typeof batchId === 'string' ? batchId : payment.id;
       groups.set(key, [...(groups.get(key) ?? []), payment]);
@@ -643,7 +679,7 @@ function findReplayById(
   };
   if (requestId) {
     for (const payments of byBatch(
-      (p) => p.metadata?.requestId === requestId,
+      captured.filter((p) => p.metadata?.requestId === requestId),
     )) {
       const money = payments.filter((p) => Number(p.amount) > 0);
       const bookedCents = money.reduce((sum, p) => sum + cents(p.amount), 0);
@@ -661,13 +697,26 @@ function findReplayById(
     }
   }
   if (CHARGED_PAYMENT_METHODS.has(dto.paymentMethod) && transactionId) {
-    for (const payments of byBatch(
-      (p) => transactionIdOf(p.providerTransactionId) === transactionId,
-    )) {
-      if (coversRequest(payments)) {
-        return { rule: 'transaction_id', payments };
+    // Zahlungen der angefragten Bestellungen (auch aeltere, ungekuerzt
+    // gespeicherte IDs) und die der uebrigen Organisation, jede einmal.
+    const withId = new Map<string, Payment>();
+    for (const payment of [...captured, ...sameTransaction]) {
+      if (transactionIdOf(payment.providerTransactionId) === transactionId) {
+        withId.set(payment.id, payment);
       }
     }
+    const bookings = byBatch([...withId.values()]);
+    const requested = new Set(requestedOrderIds);
+    for (const payments of bookings) {
+      if (coversRequest(payments)) {
+        return {
+          rule: 'transaction_id',
+          // Wie bisher nur die Zahlungen der angefragten Bestellungen.
+          payments: payments.filter((p) => requested.has(p.orderId)),
+        };
+      }
+    }
+    if (bookings.length > 0) return { bookedElsewhere: true, transactionId };
   }
   return null;
 }
@@ -891,6 +940,12 @@ export class PaymentsBatchService {
    * dieselbe gespeicherte Unterdeckung): nichts wird erneut gebucht, das
    * Ergebnis ist der gebuchte Stand (`replayed`), im Verlauf steht
    * `payment_repeat_ignored`.
+   *
+   * Karte/SumUp: ist die Transaktions-ID in der Organisation schon gebucht
+   * und deckt diese Buchung die Anfrage nicht ab (andere, weitere oder neue
+   * Bestellungen), wirft `settle` 409 PAYMENT_TRANSACTION_ALREADY_BOOKED
+   * und bucht nichts — der Aufrufer rollt seine Transaktion zurueck (beim
+   * Anlegen mit Zahlung auch die neue Bestellung).
    */
   async settle(
     manager: EntityManager,
@@ -1000,6 +1055,30 @@ export class PaymentsBatchService {
             },
           })
         : [];
+    // Karte/SumUp mit Transaktions-ID: die ID in der ganzen Organisation
+    // suchen (nie darueber hinaus), nicht nur an den angefragten
+    // Bestellungen — sonst liesse sich eine gebuchte Belastung fuer andere
+    // (auch neue) Bestellungen noch einmal buchen. Unter einer Sperre je
+    // Organisation und ID, weil die Zeilensperren der Bestellungen zwei
+    // Anfragen mit verschiedenen Bestellungen nicht trennen. Ohne ID
+    // (aeltere Kasse, Bar) bleibt alles wie bisher.
+    const transactionId = charged
+      ? transactionIdOf(dto.providerTransactionId)
+      : null;
+    let sameTransaction: Payment[] = [];
+    if (transactionId) {
+      await manager.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [
+        PAYMENT_TRANSACTION_LOCK_NAMESPACE,
+        `${organizationId}:${transactionId}`,
+      ]);
+      sameTransaction = await manager.find(Payment, {
+        where: {
+          providerTransactionId: transactionId,
+          status: PaymentTransactionStatus.CAPTURED,
+          order: { organizationId },
+        },
+      });
+    }
     const replayContext = {
       orderIds: dto.orderIds,
       locked: orders,
@@ -1008,14 +1087,21 @@ export class PaymentsBatchService {
       deviceId,
       attribution,
     };
-    const replayById = findReplayById(
+    const bookedById = findBookedById(
       captured,
+      sameTransaction,
       dto,
       options.requestId,
       dto.orderIds,
     );
-    if (replayById) {
-      return this.replayedBatch(manager, replayById, replayContext);
+    if (bookedById && 'bookedElsewhere' in bookedById) {
+      this.logger.warn(
+        `Device ${deviceId}: ${dto.paymentMethod} transaction ${bookedById.transactionId} is already booked for other orders — rejected, nothing booked`,
+      );
+      throw transactionAlreadyBookedError(bookedById.transactionId);
+    }
+    if (bookedById) {
+      return this.replayedBatch(manager, bookedById, replayContext);
     }
 
     assertBatchOrdersOpen(orders);
@@ -1139,7 +1225,7 @@ export class PaymentsBatchService {
             batchId,
             batchOrderCount: orders.length,
             // Welche Bestellungen diese Kassierung umfasste (Wiederholungen
-            // erkennen, `findReplayById`).
+            // erkennen, `findBookedById`).
             batchOrderIds: [...dto.orderIds],
             ...(withMoney
               ? cashReceivedMetadata(dto.paymentMethod, amount, received)
