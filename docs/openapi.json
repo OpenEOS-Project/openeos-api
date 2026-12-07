@@ -19557,6 +19557,298 @@
         ]
       }
     },
+    "/api/organizations/{id}/tax-office-notifications": {
+      "get": {
+        "description": "Mitteilungen über elektronische Aufzeichnungssysteme (§ 146a Abs. 4 AO): `mode` (`automatic` mit Plugin, sonst `manual` = selbst melden), Verfügbarkeit und Testbetrieb des Plugins, Auftrag (`mandate`), Rechtsform, fehlende Angaben, Hinweise des Plugins mit Kenntnisnahme, Soll-Stand je Betriebsstätte (`planned`, mit Vorschau der Angaben) und Verlauf (`notifications`: geplant/gesperrt/übermittelt/fehlgeschlagen, Frist, Transferticket, Übertragungsprotokoll).",
+        "operationId": "taxOfficeNotifications_overview",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "de",
+                "en"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Kassenmeldung overview (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/notices/acknowledge": {
+      "post": {
+        "description": "Bestätigt die Kenntnisnahme der Hinweise (z. B. Datenschutz-Informationen der Steuerverwaltung) in der angezeigten Fassung. Gespeichert werden Benutzer, Zeitpunkt, IP-Adresse, Browser, Fassung und Prüfsumme. 400 `TAX_OFFICE_NOTICE_OUTDATED`, wenn sich der Text geändert hat.",
+        "operationId": "taxOfficeNotifications_acknowledge",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcknowledgeNoticesDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Acknowledge the plugin notices (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/legal-form": {
+      "put": {
+        "operationId": "taxOfficeNotifications_legalForm",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegalFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Set the legal form used in the notification (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/validate": {
+      "post": {
+        "description": "Prüft den Soll-Stand je Betriebsstätte beim Plugin, ohne etwas zu übermitteln.",
+        "operationId": "taxOfficeNotifications_validate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Check the planned notifications with the plugin (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/preview": {
+      "get": {
+        "operationId": "taxOfficeNotifications_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "establishment",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Print preview (PDF) of a planned notification (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/{notificationId}/retry": {
+      "post": {
+        "operationId": "taxOfficeNotifications_retry",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "notificationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Submit a blocked or failed notification again (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/{notificationId}/receipt": {
+      "get": {
+        "operationId": "taxOfficeNotifications_receipt",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "notificationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Transmission protocol (PDF) of a submitted notification (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/admin/tax-office-notifications": {
+      "get": {
+        "description": "Plugin-Zustand (`/v1/health`) und alle nicht übermittelten Mitteilungen aller Organisationen mit Frist (`overdue`), Fehler und Sperrgrund.",
+        "operationId": "taxOfficeNotificationsAdmin_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Open, failed and overdue Kassenmeldungen (super admin)",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
     "/api/organizations/{id}/dsfinvk": {
       "get": {
         "description": "Export nach DSFinV-K 2.4 für Kassen-Nachschau (§ 146b AO) und Außenprüfung: 20 CSV-Dateien, `index.xml` und `gdpdu-01-09-2004.dtd` als ZIP. Zeitraum nach Geschäftstagen (`from`/`to`, 6–6 Uhr) oder Z-Nummern (`zFrom`/`zTo`). Enthält nur abgeschlossene Tage — für den laufenden Tag vorher `POST …/dsfinvk/closings`. Header `X-Checksum-SHA256`. Fehler: 400 DSFINVK_RANGE_INVALID, 404 DSFINVK_NO_CLOSINGS.",
@@ -28882,6 +29174,68 @@
         "required": [
           "categories",
           "products"
+        ]
+      },
+      "NoticeAcknowledgementItemDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "tax-administration-privacy"
+          },
+          "version": {
+            "type": "string",
+            "example": "2021-07-01",
+            "description": "Angezeigte Fassung"
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ]
+      },
+      "AcknowledgeNoticesDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoticeAcknowledgementItemDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "LegalFormDto": {
+        "type": "object",
+        "properties": {
+          "legalForm": {
+            "type": "string",
+            "enum": [
+              "registered_association",
+              "unregistered_association",
+              "foundation",
+              "gmbh",
+              "ggmbh",
+              "ug",
+              "ag",
+              "cooperative",
+              "gbr",
+              "ohg",
+              "kg",
+              "gmbh_co_kg",
+              "public_body",
+              "religious_body",
+              "municipality",
+              "other_private_legal_person"
+            ],
+            "example": "registered_association"
+          }
+        },
+        "required": [
+          "legalForm"
         ]
       },
       "ChangeVatStatusDto": {

@@ -1,0 +1,415 @@
+import { INVALID_WHERE_VALUES_BEHAVIOR } from '../../config/where-values';
+import { randomUUID } from 'crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import * as path from 'path';
+import { DataSource } from 'typeorm';
+
+import { resetPrivateStorageCache } from '../../common/storage/private-storage';
+import {
+  Event,
+  Organization,
+  ProviderNoticeAcknowledgement,
+  TaxNotificationMandate,
+  TaxOfficeNotification,
+  TseUnit,
+  type User,
+} from '../../database/entities';
+import {
+  TAX_NOTIFICATION_MANDATE_VERSION,
+  TaxNotificationMandateService,
+} from '../legal/tax-notification-mandate.service';
+import { KassenmeldungPluginError } from './kassenmeldung-plugin.client';
+import { TaxOfficeNotificationsService } from './tax-office-notifications.service';
+import { FakeKassenmeldungProvider } from './testing/fake-kassenmeldung.provider';
+
+/**
+ * Kassenmeldung gegen ein echtes Postgres mit einem Fake-Plugin: Planung,
+ * Sperren (Auftrag, Hinweise, Angaben), Uebermittlung mit Beleg in der
+ * privaten Ablage, Wiederholung, endgueltige Fehler mit Alarm, Abmeldung.
+ *
+ *   TEST_TAX_OFFICE_NOTIFICATION_DATABASE_URL=postgres://openeos:openeos@127.0.0.1:5572/openeos_kassenmeldung_scratch \
+ *     pnpm test -- tax-office-notifications.db
+ *
+ * Name muss auf `_test` oder `_scratch` enden.
+ */
+const TEST_DB = process.env.TEST_TAX_OFFICE_NOTIFICATION_DATABASE_URL;
+const describeWithDb = TEST_DB ? describe : describe.skip;
+
+describeWithDb('Kassenmeldung outbox (database)', () => {
+  let ds: DataSource;
+  let provider: FakeKassenmeldungProvider;
+  let service: TaxOfficeNotificationsService;
+  let mandates: TaxNotificationMandateService;
+  let storageDir: string;
+  const alerts: { subject: string }[] = [];
+  const orgIds: string[] = [];
+  const userIds: string[] = [];
+  const checkRole = jest.fn(() => Promise.resolve());
+
+  beforeAll(async () => {
+    const name = new URL(TEST_DB!).pathname.replace(/^\//, '');
+    if (!/_(test|scratch)$/.test(name)) {
+      throw new Error(`Database "${name}" does not end in _test/_scratch`);
+    }
+    ds = new DataSource({
+      invalidWhereValuesBehavior: INVALID_WHERE_VALUES_BEHAVIOR,
+      type: 'postgres',
+      url: TEST_DB,
+      entities: [path.join(__dirname, '../../database/entities/*.entity.ts')],
+      migrations: [path.join(__dirname, '../../database/migrations/*.ts')],
+      migrationsRun: true,
+      logging: false,
+    });
+    await ds.initialize();
+    storageDir = mkdtempSync(path.join(tmpdir(), 'kassenmeldung-'));
+    resetPrivateStorageCache();
+  }, 180_000);
+
+  beforeEach(() => {
+    provider = new FakeKassenmeldungProvider();
+    const organizationsService = { checkRole } as never;
+    mandates = new TaxNotificationMandateService(
+      ds.getRepository(TaxNotificationMandate),
+      ds.getRepository(Organization),
+      organizationsService,
+    );
+    const values: Record<string, string> = {
+      PRIVATE_STORAGE_DIR: storageDir,
+      UPLOAD_DIR: path.join(storageDir, 'uploads'),
+      OPERATOR_NAME: 'LUXCODE Test',
+    };
+    service = new TaxOfficeNotificationsService(
+      ds.getRepository(TaxOfficeNotification),
+      ds.getRepository(ProviderNoticeAcknowledgement),
+      ds.getRepository(Organization),
+      ds.getRepository(TseUnit),
+      ds.getRepository(Event),
+      organizationsService,
+      mandates,
+      { get: (key: string) => values[key] } as never,
+      { isSelfHosted: false } as never,
+      {
+        runExclusive: (_n: string, job: () => Promise<void>) =>
+          job().then(() => true),
+      } as never,
+      {
+        sendTaxOfficeNotificationAlertEmail: (o: { subject: string }) => {
+          alerts.push(o);
+          return Promise.resolve(true);
+        },
+      } as never,
+      {
+        resolvePlatformAdminEmail: () => Promise.resolve('ops@example.org'),
+      } as never,
+      provider,
+    );
+  });
+
+  afterAll(async () => {
+    if (!ds?.isInitialized) return;
+    if (orgIds.length) {
+      for (const table of [
+        'tax_office_notifications',
+        'provider_notice_acknowledgements',
+        'tax_notification_mandates',
+        'tse_units',
+        'events',
+      ]) {
+        await ds.query(
+          `DELETE FROM ${table} WHERE organization_id = ANY($1::uuid[])`,
+          [orgIds],
+        );
+      }
+      await ds.query(`DELETE FROM organizations WHERE id = ANY($1::uuid[])`, [
+        orgIds,
+      ]);
+    }
+    if (userIds.length)
+      await ds.query(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [userIds]);
+    await ds.destroy();
+    rmSync(storageDir, { recursive: true, force: true });
+  });
+
+  async function user(): Promise<User> {
+    const id = randomUUID();
+    userIds.push(id);
+    const email = `kassenwart-${id}@example.org`;
+    await ds.query(
+      `INSERT INTO users (id, email, first_name, last_name, is_active) VALUES ($1, $2, 'Erika', 'Muster', true)`,
+      [id, email],
+    );
+    return { id, email } as User;
+  }
+
+  async function org(settings: Record<string, unknown> = {}): Promise<string> {
+    const id = randomUUID();
+    orgIds.push(id);
+    await ds.query(
+      `INSERT INTO organizations (id, name, slug, support_pin, settings, country, operating_mode, operating_mode_legacy)
+       VALUES ($1, 'TSV Musterhausen', $2, '123456', $3, 'DE', 'full', false)`,
+      [
+        id,
+        `t-${id}`,
+        JSON.stringify({
+          legalName: 'TSV Musterhausen 1890 e.V.',
+          taxNumber: '198/113/10010',
+          taxState: 'BY',
+          legalForm: 'registered_association',
+          contact: {
+            address: 'Hauptstraße 12a',
+            zipCode: '80331',
+            city: 'München',
+          },
+          integrations: { tse: { enabled: true } },
+          ...settings,
+        }),
+      ],
+    );
+    return id;
+  }
+
+  async function event(
+    organizationId: string,
+    start: string,
+    end: string,
+    venue: unknown = null,
+  ) {
+    await ds.query(
+      `INSERT INTO events (id, organization_id, name, start_date, end_date, billing_status, venue)
+       VALUES ($1, $2, 'Herbstfest', $3, $4, 'paid', $5)`,
+      [
+        randomUUID(),
+        organizationId,
+        new Date(start),
+        new Date(end),
+        venue ? JSON.stringify(venue) : null,
+      ],
+    );
+  }
+
+  async function tse(
+    organizationId: string,
+    activated: string,
+    deactivated: string | null = null,
+  ) {
+    await ds.query(
+      `INSERT INTO tse_units (id, organization_id, provider, state, serial_number, product_type, client_id, trigger,
+         certification_id, activated_at, deactivated_at)
+       VALUES ($1, $2, 'swissbit', $3, $4, 'S', 'OEOS-TEST', 'auto', 'BSI-K-TR-0490-2021', $5, $6)`,
+      [
+        randomUUID(),
+        organizationId,
+        deactivated ? 'deactivated' : 'active',
+        randomUUID().replace(/-/g, '').repeat(2),
+        new Date(activated),
+        deactivated ? new Date(deactivated) : null,
+      ],
+    );
+  }
+
+  async function rows(organizationId: string) {
+    return ds.getRepository(TaxOfficeNotification).find({
+      where: { organizationId },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  async function grantAll(o: string, u: User) {
+    await mandates.record(o, u, {
+      grant: true,
+      version: TAX_NOTIFICATION_MANDATE_VERSION,
+      context: 'settings',
+    });
+    await service.acknowledgeNotices(o, u, [{ id: 'privacy', version: '1' }], {
+      ip: '203.0.113.9',
+    });
+  }
+
+  it('plans a registration but blocks it until mandate and notices are there', async () => {
+    const o = await org();
+    const u = await user();
+    await tse(o, '2026-11-06T08:00:00Z');
+    await event(o, '2026-11-07T10:00:00Z', '2026-11-08T22:00:00Z');
+
+    await service.runOnce();
+    let [row] = await rows(o);
+    expect(row).toMatchObject({
+      kind: 'registration',
+      status: 'blocked',
+      blockedReason: 'mandate_missing',
+    });
+
+    await mandates.record(o, u, {
+      grant: true,
+      version: TAX_NOTIFICATION_MANDATE_VERSION,
+      context: 'settings',
+    });
+    await service.runOnce();
+    [row] = await rows(o);
+    expect(row.blockedReason).toBe('notices_unacknowledged');
+    expect(provider.submissions).toHaveLength(0);
+
+    await service.acknowledgeNotices(o, u, [{ id: 'privacy', version: '1' }], {
+      ip: '203.0.113.9',
+    });
+    const ack = await ds
+      .getRepository(ProviderNoticeAcknowledgement)
+      .findOneByOrFail({ organizationId: o });
+    expect(ack).toMatchObject({
+      noticeId: 'privacy',
+      userEmail: u.email,
+      ipAddress: '203.0.113.9',
+    });
+
+    await service.runOnce();
+    const all = await rows(o);
+    expect(all).toHaveLength(1);
+    [row] = all;
+    expect(row.status).toBe('submitted');
+    expect(row.providerReference).toMatch(/^tt1/);
+    expect(row.testMode).toBe(true);
+    expect(row.receiptPath).toBeTruthy();
+    const pdf = readFileSync(
+      path.join(storageDir, 'tax-office-notifications', row.receiptPath!),
+    );
+    expect(pdf.toString()).toMatch(/^%PDF-fake/);
+    expect(provider.receipts.size).toBe(0); // deleted at the plugin after storing
+
+    // Nothing changed: no new notification on the next run.
+    await service.runOnce();
+    expect(await rows(o)).toHaveLength(1);
+    expect(provider.submissions).toHaveLength(1);
+  });
+
+  it('blocks when data is missing (legal form)', async () => {
+    const o = await org({ legalForm: undefined });
+    const u = await user();
+    await tse(o, '2026-11-06T08:00:00Z');
+    await event(o, '2026-11-07T10:00:00Z', '2026-11-08T22:00:00Z');
+    await grantAll(o, u);
+    await service.runOnce();
+    const [row] = await rows(o);
+    expect(row).toMatchObject({
+      status: 'blocked',
+      blockedReason: 'data_incomplete',
+    });
+    await service.setLegalForm(o, u, 'registered_association');
+    await service.runOnce();
+    expect((await rows(o))[0].status).toBe('submitted');
+  });
+
+  it('retries on network errors and marks rejections as failed with an alert', async () => {
+    const o = await org();
+    const u = await user();
+    await tse(o, '2026-11-06T08:00:00Z');
+    await event(o, '2026-11-07T10:00:00Z', '2026-11-08T22:00:00Z');
+    await grantAll(o, u);
+    provider.failNext.push(
+      new KassenmeldungPluginError(
+        'E_UPSTREAM_UNAVAILABLE',
+        'unavailable',
+        'down',
+        true,
+        503,
+      ),
+    );
+    await service.runOnce();
+    let [row] = await rows(o);
+    expect(row).toMatchObject({
+      status: 'pending',
+      attempts: 1,
+      lastErrorCode: 'E_UPSTREAM_UNAVAILABLE',
+    });
+    expect(row.nextAttemptAt!.getTime()).toBeGreaterThan(Date.now());
+
+    // Not due yet: nothing happens.
+    await service.runOnce();
+    expect(provider.submissions).toHaveLength(0);
+
+    await ds.query(
+      `UPDATE tax_office_notifications SET next_attempt_at = now() WHERE id = $1`,
+      [row.id],
+    );
+    provider.failNext.push(
+      new KassenmeldungPluginError(
+        'E_SUBMISSION_REJECTED',
+        'request',
+        'rejected',
+        false,
+        409,
+        {
+          server: { code: '610101210' },
+        },
+      ),
+    );
+    alerts.length = 0;
+    await service.runOnce();
+    [row] = await rows(o);
+    expect(row).toMatchObject({
+      status: 'failed',
+      lastErrorCode: 'E_SUBMISSION_REJECTED',
+    });
+    expect(row.providerResponse).toEqual({ server: { code: '610101210' } });
+    expect(alerts.map((a) => a.subject)).toContain(
+      'Kassenmeldung fehlgeschlagen',
+    );
+
+    // Manual retry succeeds.
+    const view = await service.retry(o, row.id, u);
+    expect(view.status).toBe('submitted');
+  });
+
+  it('sends a deregistration when the TSE integration is switched off', async () => {
+    const o = await org();
+    const u = await user();
+    await tse(o, '2026-11-06T08:00:00Z', '2026-11-30T19:00:00Z');
+    await event(o, '2026-11-07T10:00:00Z', '2026-11-08T22:00:00Z');
+    await grantAll(o, u);
+    await service.runOnce();
+    expect((await rows(o))[0].status).toBe('submitted');
+
+    await ds.query(
+      `UPDATE organizations SET settings = jsonb_set(settings, '{integrations,tse,enabled}', 'false') WHERE id = $1`,
+      [o],
+    );
+    await service.runOnce();
+    const all = await rows(o);
+    expect(all.map((r) => [r.kind, r.status])).toEqual([
+      ['registration', 'submitted'],
+      ['deregistration', 'submitted'],
+    ]);
+    const payload = all[1].payload as {
+      systems: { decommissionedOn: string }[];
+    };
+    expect(payload.systems[0].decommissionedOn).toBe('2026-11-30');
+  });
+
+  it('shows the plan without a plugin (manual mode)', async () => {
+    const o = await org();
+    const u = await user();
+    await tse(o, '2026-11-06T08:00:00Z');
+    await event(o, '2026-11-07T10:00:00Z', '2026-11-08T22:00:00Z');
+    const manual = new TaxOfficeNotificationsService(
+      ds.getRepository(TaxOfficeNotification),
+      ds.getRepository(ProviderNoticeAcknowledgement),
+      ds.getRepository(Organization),
+      ds.getRepository(TseUnit),
+      ds.getRepository(Event),
+      { checkRole } as never,
+      mandates,
+      { get: () => undefined } as never,
+      { isSelfHosted: true } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      null,
+    );
+    const view = await manual.overview(o, u);
+    expect(view.mode).toBe('manual');
+    expect(view.planned).toHaveLength(1);
+    expect(view.notifications).toHaveLength(0);
+    await manual.runOnce();
+    expect(await rows(o)).toHaveLength(0);
+  });
+});

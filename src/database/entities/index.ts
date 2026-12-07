@@ -119,3 +119,7 @@ export * from './event-notification.entity';
 // Wertmarken
 export * from './token-type.entity';
 export * from './token-transaction.entity';
+
+// Kassenmeldung (§ 146a Abs. 4 AO) ueber ein Plugin
+export * from './tax-office-notification.entity';
+export * from './provider-notice-acknowledgement.entity';

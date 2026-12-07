@@ -134,6 +134,11 @@ services:
       # Zeitzone für stundenbasierte Auswertungen
       REPORT_TIMEZONE: ${REPORT_TIMEZONE:-Europe/Berlin}
 
+      # Kassenmeldung über ein Plugin (docs/plugins.md). Leer = selbst melden.
+      KASSENMELDUNG_PLUGIN_URL: ${KASSENMELDUNG_PLUGIN_URL:-}
+      KASSENMELDUNG_PLUGIN_SECRET: ${KASSENMELDUNG_PLUGIN_SECRET:-}
+      KASSENMELDUNG_ENABLED: ${KASSENMELDUNG_ENABLED:-}
+
       # Cloud-TSE ueber ein Anbieter-Plugin im internen Netz, README
       # „Cloud-TSE“ und docs/plugins.md. Leer = keine TSE.
       TSE_PLUGIN_URL: ${TSE_PLUGIN_URL:-}

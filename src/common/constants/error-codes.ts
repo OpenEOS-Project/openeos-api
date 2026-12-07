@@ -143,6 +143,12 @@ export const ErrorCodes = {
   // veralteter Fassung bestaetigt — 400
   TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED:
     'TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED',
+  // Kassenmeldung: kein Plugin konfiguriert bzw. nicht erreichbar — 400
+  TAX_OFFICE_NOTIFICATION_UNAVAILABLE: 'TAX_OFFICE_NOTIFICATION_UNAVAILABLE',
+  // Kassenmeldung: Hinweis des Plugins mit veralteter Fassung bestaetigt — 400
+  TAX_OFFICE_NOTICE_OUTDATED: 'TAX_OFFICE_NOTICE_OUTDATED',
+  // Kassenmeldung: Angaben unvollstaendig (`params.issues`) — 400
+  TAX_OFFICE_NOTIFICATION_INVALID: 'TAX_OFFICE_NOTIFICATION_INVALID',
   // Festort einer Veranstaltung unvollstaendig — 400
   EVENT_VENUE_INVALID: 'EVENT_VENUE_INVALID',
   // Es laufen noch TSE-Vorgaenge im Abschlusszeitraum — 409
@@ -307,6 +313,12 @@ export const ErrorMessages: Record<ErrorCode, string> = {
     'Steuernummer, Bundesland, USt-IdNr. oder W-IdNr. hat nicht das richtige Format',
   [ErrorCodes.TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED]:
     'Der Text des Auftrags hat sich geändert – bitte bestätige die aktuelle Fassung',
+  [ErrorCodes.TAX_OFFICE_NOTIFICATION_UNAVAILABLE]:
+    'Die automatische Kassenmeldung ist gerade nicht verfügbar',
+  [ErrorCodes.TAX_OFFICE_NOTICE_OUTDATED]:
+    'Der Hinweis hat sich geändert – bitte lade die Seite neu',
+  [ErrorCodes.TAX_OFFICE_NOTIFICATION_INVALID]:
+    'Die Angaben für die Kassenmeldung sind noch nicht vollständig',
   [ErrorCodes.EVENT_VENUE_INVALID]:
     'Bitte gib Name, Straße, PLZ und Ort des Festorts an',
   [ErrorCodes.DSFINVK_PENDING_TRANSACTIONS]:
@@ -479,6 +491,7 @@ export const ErrorReasons = {
   /** Ankuendigung neuer Rechtstexte verletzt Frist/Reihenfolge oder die Datei fehlt. */
   LEGAL_ANNOUNCEMENT_INVALID: 'LEGAL_ANNOUNCEMENT_INVALID',
   LEGAL_ANNOUNCEMENT_NOT_FOUND: 'LEGAL_ANNOUNCEMENT_NOT_FOUND',
+  LEGAL_FORM_INVALID: 'LEGAL_FORM_INVALID',
   /** Eigenstaendiger Betrieb: keine Rechtstexte von LUXCODE. */
   LEGAL_TEXTS_DISABLED: 'LEGAL_TEXTS_DISABLED',
   MAGIC_LINK_INVALID: 'MAGIC_LINK_INVALID',
@@ -653,6 +666,7 @@ export const ErrorReasons = {
   TABLE_NOT_FOUND: 'TABLE_NOT_FOUND',
   TABLE_OUT_OF_AREA: 'TABLE_OUT_OF_AREA',
   TABLE_REQUIRED: 'TABLE_REQUIRED',
+  TAX_OFFICE_NOTIFICATION_NOT_FOUND: 'TAX_OFFICE_NOTIFICATION_NOT_FOUND',
   TAX_RATE_NOT_ALLOWED: 'TAX_RATE_NOT_ALLOWED',
   // Testzahlung (`test_cash`/`test_card`) auf eine echte Bestellung — 403
   // mit Code FORBIDDEN.
