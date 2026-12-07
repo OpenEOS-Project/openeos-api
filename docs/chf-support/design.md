@@ -502,9 +502,12 @@ rounding switch.
   alignment migration leaves them untouched and only logs them.
 - Confirm whether any CH-country org exists today, and that no CH org
   template predates the per-rate tax loop.
-- Owner/Treuhänder: confirm the card-overcharge handling (excess booked
-  as tip and flagged — it currently also enters waiter card-tip payouts)
-  and the mixed-rate receipt form (gross per rate on CH receipts).
+- Treuhänder: confirm the mixed-rate receipt form (gross per rate on CH
+  receipts).
+- Not part of this work: an already-charged card that exceeds the amount
+  now due books the excess as tip on the last order (as token overpayment
+  does) and flags the order; that tip also counts toward waiter card-tip
+  payouts. Left as is for the maintainers.
 
 ## Known limits (stated, not built)
 
