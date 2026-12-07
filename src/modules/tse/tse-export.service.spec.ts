@@ -89,14 +89,14 @@ function setup(
           id: 'new-export',
           status: 'success',
           createdAt: 1793750000,
-          downloadUrl: 'https://download/new',
+          downloadable: true,
           filename: 'Export_Unixt_1793750000.tar',
         },
         requestId: 'r',
         durationMs: 1,
       }),
     ),
-    downloadExport: jest.fn((_url: string, target: string) => {
+    downloadExport: jest.fn((_tse: unknown, _id: string, target: string) => {
       writeFileSync(target, payload);
       return Promise.resolve({
         path: target,
@@ -113,13 +113,13 @@ function setup(
     exportRepository as never,
     {} as never,
     { enabled: true, settings: { exportDir: dir } } as never,
-    { client } as never,
+    client as never,
     { decrypt: (s: string) => s.replace(/^enc:/, '') } as never,
     {} as never,
     { notifyAdmins: jest.fn() } as never,
     {} as never,
   );
-  // Swissbit verlangt 5 s zwischen Abfragen; im Test nicht warten.
+  // Der Anbieter verlangt ggf. 5 s zwischen Abfragen; im Test nicht warten.
   jest.spyOn(global, 'setTimeout').mockImplementation(((fn: () => void) => {
     fn();
     return 0 as never;
@@ -130,7 +130,7 @@ function setup(
 afterEach(() => jest.restoreAllMocks());
 
 describe('TseExportService', () => {
-  it('starts an export, downloads it with SHA-256 and only then deletes it at Swissbit', async () => {
+  it('starts an export, downloads it with SHA-256 and only then deletes it at the provider', async () => {
     const { service, client, rows, dir, payload } = setup([]);
     try {
       const downloaded = await service.collect(UNIT, {
@@ -143,7 +143,7 @@ describe('TseExportService', () => {
       expect(row).toMatchObject({
         status: 'downloaded',
         trigger: 'scheduled',
-        swissbitExportId: 'new-export',
+        providerExportId: 'new-export',
         sha256: createHash('sha256').update(payload).digest('hex'),
         sizeBytes: String(payload.length),
         filename: 'Export_Unixt_1793750000.tar',
@@ -165,20 +165,20 @@ describe('TseExportService', () => {
     }
   });
 
-  it('collects automatic Swissbit exports and does not start a new one while one is pending', async () => {
+  it('collects automatic provider exports and does not start a new one while one is pending', async () => {
     const { service, client, rows, dir } = setup([
       {
         id: 'auto-1',
         status: 'success',
         createdAt: 1793700000,
-        downloadUrl: 'https://d/1',
+        downloadable: true,
         filename: 'a.tar',
       },
       {
         id: 'auto-2',
         status: 'pending',
         createdAt: 1793710000,
-        downloadUrl: null,
+        downloadable: false,
         filename: null,
       },
     ]);
@@ -186,7 +186,7 @@ describe('TseExportService', () => {
       await service.collect(UNIT, { startNew: true, trigger: 'scheduled' });
       expect(client.startExport).not.toHaveBeenCalled();
       const byId = new Map(
-        [...rows.values()].map((r) => [r.swissbitExportId, r]),
+        [...rows.values()].map((r) => [r.providerExportId, r]),
       );
       expect(byId.get('auto-1')).toMatchObject({
         status: 'downloaded',
@@ -202,13 +202,13 @@ describe('TseExportService', () => {
     }
   });
 
-  it('never deletes at Swissbit when the download failed', async () => {
+  it('never deletes at the provider when the download failed', async () => {
     const { service, client, rows, dir } = setup([
       {
         id: 'x',
         status: 'success',
         createdAt: 1793700000,
-        downloadUrl: 'https://d/x',
+        downloadable: true,
         filename: 'x.tar',
       },
     ]);
@@ -233,7 +233,7 @@ describe('TseExportService', () => {
         id: 'final',
         status: 'success',
         createdAt: 1793700000,
-        downloadUrl: 'https://d/f',
+        downloadable: true,
         filename: 'f.tar',
       },
     ]);
@@ -257,7 +257,7 @@ describe('TseExportService', () => {
       id: 'new-export',
       status: 'failure',
       createdAt: 1,
-      downloadUrl: null,
+      downloadable: false,
       filename: null,
       errorCode: 'E_EXPORT',
       errorMessage: 'nope',

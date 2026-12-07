@@ -107,7 +107,7 @@ const ms = (d: Date | string | null | undefined) =>
  * Kassenabschluesse (DSFinV-K) und Export, openeos-api#102.
  *
  * - **Eine Kasse je Organisation** (Z_KASSE_ID = TSE-Client-ID), Geraete
- *   sind Terminals (tse-swissbit-plan.md §7).
+ *   sind Terminals (Cloud-TSE-Plan §7).
  * - **Ein Abschluss je Geschaeftstag** (6–6 Uhr Berlin), automatisch
  *   stuendlich fuer abgelaufene Tage; auf Knopfdruck zusaetzlich jederzeit
  *   („Kassenabschluss jetzt erstellen“, schliesst bis jetzt ab). Abschluesse

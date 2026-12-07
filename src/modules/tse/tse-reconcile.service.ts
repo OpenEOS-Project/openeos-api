@@ -6,9 +6,9 @@ import { Repository } from 'typeorm';
 import { CronLockService } from '../../common/redis/cron-lock.service';
 import { TseTransaction } from '../../database/entities/tse-transaction.entity';
 import { TseUnit } from '../../database/entities/tse-unit.entity';
-import { errorCodeOf, errorMessageOf } from './swissbit/swissbit.errors';
-import { SwissbitClientProvider } from './swissbit/swissbit-client.provider';
-import type { TseCredentials } from './swissbit/swissbit.types';
+import { errorCodeOf, errorMessageOf } from './provider/tse-provider.errors';
+import { TseProvider } from './provider/tse-provider';
+import type { TseCredentials } from './provider/tse-provider.types';
 import { TseConfig } from './tse.config';
 import { TseCryptoService } from './tse-crypto.service';
 import { PROCESS_TYPE_RECEIPT, abortProcessData } from './tse-process-data';
@@ -57,7 +57,7 @@ export class TseReconcileService {
     @InjectRepository(TseUnit)
     private readonly unitRepository: Repository<TseUnit>,
     private readonly config: TseConfig,
-    private readonly swissbit: SwissbitClientProvider,
+    private readonly provider: TseProvider,
     private readonly crypto: TseCryptoService,
     private readonly cronLock: CronLockService,
   ) {}
@@ -116,7 +116,7 @@ export class TseReconcileService {
       serialNumber: unit.serialNumber,
       accessToken: this.crypto.decrypt(unit.accessTokenEnc),
     };
-    const client = this.swissbit.client;
+    const client = this.provider;
     const started = (await client.listStartedTransactions(credentials)).value;
 
     // In-flight: Vorgaenge, die gerade signiert werden, nie anfassen.
@@ -170,7 +170,7 @@ export class TseReconcileService {
       order: { createdAt: 'DESC' },
     });
     try {
-      const res = await this.swissbit.client.finishTransaction(
+      const res = await this.provider.finishTransaction(
         credentials,
         transactionNumber,
         {
@@ -240,7 +240,7 @@ export class TseReconcileService {
     if (open.length === 0) return;
     try {
       const last = (
-        await this.swissbit.client.getLastTransactionResponse(
+        await this.provider.getLastTransactionResponse(
           credentials,
           unit.clientId,
         )

@@ -237,7 +237,7 @@ export function salesWindow(
   );
   let earlyStartLimitedByMonth = false;
   if (organization.usesCloudTse) {
-    // TSE-Monate rechnet Swissbit nach deutscher Zeit; die Organisation
+    // TSE-Monate rechnet der TSE-Anbieter nach deutscher Zeit; die Organisation
     // einer deutschen TSE liegt ohnehin dort.
     const monthStart = startOfMonthInZone(span.from, 'Europe/Berlin');
     if (realSalesFrom.getTime() < monthStart.getTime()) {
