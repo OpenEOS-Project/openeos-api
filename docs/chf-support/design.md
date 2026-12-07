@@ -186,6 +186,13 @@ customers is the **org currency**.
   split parts must be multiples of the step for CHF (POS input steps by
   0.05). Multi-order batches: each order is rounded on its own, so the sum
   is too (including the batch discount that is spread back over orders).
+  **Decided (2026-12-07): rounding stays per order.** A table paying several
+  open orders together pays the sum of the rounded orders (20.92 + 3.42 →
+  20.90 + 3.40 = 24.30, not 24.34 → 24.35). Each order is its own receipt,
+  so the figures a guest sees always match; the till, quote and receipts
+  agree. Swiss retail usually rounds once per payment instead; doing that
+  would need the rounding stored per payment (partial payments, refunds of
+  one order out of a batch, quote) and is left as a possible follow-up.
 - **Split by items** (`payments/split-payment.ts`, changed during
   implementation): cumulative floor — a part that doesn't settle the order
   is floor(P_after) − floor(P_before), where P is the value of all paid
