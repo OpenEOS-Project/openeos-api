@@ -23,7 +23,7 @@ export type OrganizationLike = OperatingModeOrg &
  * (`operatingMode`, `operatingModeLegacy`, `operatingModeSince`), `tseActive`,
  * `cashAllowed`, `pricesVisible` (operating-mode.util.ts) und die Cloud-TSE
  * (`tse: { available, integrationEnabled, active, state, serialNumber,
- * clientId }`, tse-swissbit-plan.md §8).
+ * clientId }`, Cloud-TSE-Plan §8).
  */
 export type OrganizationView<T extends OrganizationLike = Organization> = T &
   OperatingModeView & {

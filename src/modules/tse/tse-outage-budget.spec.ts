@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 import { OrderItemStatus } from '../../database/entities/order-item.entity';
 import type { TseTransaction } from '../../database/entities/tse-transaction.entity';
 import { kitchenTseMarks } from '../print-jobs/order-print.service';
-import { SwissbitTimeoutError } from './swissbit/swissbit.errors';
+import { TseProviderTimeoutError } from './provider/tse-provider.errors';
 import { TseOutageService } from './tse-outage.service';
 import { TseSigningService } from './tse-signing.service';
 
@@ -87,7 +87,7 @@ function outageRepository() {
   };
 }
 
-function setup(options: { swissbitDown: () => boolean }) {
+function setup(options: { providerDown: () => boolean }) {
   const repo = outageRepository();
   const outages = new TseOutageService(
     repo as never,
@@ -121,10 +121,10 @@ function setup(options: { swissbitDown: () => boolean }) {
   });
   const call = (_c: unknown, _r: unknown, timeoutMs: number) => {
     timeouts.push(timeoutMs);
-    if (options.swissbitDown()) {
-      // Wie ein Swissbit, der nicht antwortet: Zeitlimit des Aufrufs.
+    if (options.providerDown()) {
+      // Wie ein Anbieter, der nicht antwortet: Zeitlimit des Aufrufs.
       return Promise.reject(
-        new SwissbitTimeoutError({
+        new TseProviderTimeoutError({
           operation: 'startTransaction',
           status: null,
           errorCode: 'E_TIMEOUT',
@@ -168,7 +168,7 @@ function setup(options: { swissbitDown: () => boolean }) {
       ),
       invalidate: jest.fn(),
     } as never,
-    { client } as never,
+    client as never,
     outages,
     {
       settings: {
@@ -189,7 +189,7 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 describe('TSE outage: short budget for securing orders before kitchen tickets', () => {
   it('no outage: orders get the full budget', async () => {
-    const { service, timeouts } = setup({ swissbitDown: () => false });
+    const { service, timeouts } = setup({ providerDown: () => false });
 
     const view = await service.signOrderCreated('order-1', {});
 
@@ -200,7 +200,7 @@ describe('TSE outage: short budget for securing orders before kitchen tickets', 
 
   it('open outage: the order is secured with the short budget, kitchen ticket gets the outage mark', async () => {
     let down = true;
-    const { service, outages, timeouts } = setup({ swissbitDown: () => down });
+    const { service, outages, timeouts } = setup({ providerDown: () => down });
 
     // Erster Fehlschlag (z. B. ein Kassenbeleg) oeffnet den Ausfall.
     await service.signPayment('pay-1');
@@ -219,7 +219,7 @@ describe('TSE outage: short budget for securing orders before kitchen tickets', 
   it('payments keep the full budget during an outage, and their success brings orders back to normal', async () => {
     let down = true;
     const { service, outages, timeouts, repo } = setup({
-      swissbitDown: () => down,
+      providerDown: () => down,
     });
     await service.signOrderCreated('order-1', {});
     await settle();
@@ -249,7 +249,7 @@ describe('TSE outage: short budget for securing orders before kitchen tickets', 
   });
 
   it('outage opened by another instance is seen within a few seconds (cached lookup)', async () => {
-    const { outages, repo } = setup({ swissbitDown: () => false });
+    const { outages, repo } = setup({ providerDown: () => false });
     expect(await outages.isOpen('unit-1')).toBe(false);
     // Eine andere Instanz oeffnet den Ausfall in der Datenbank.
     await repo.query('INSERT INTO tse_outages ...');

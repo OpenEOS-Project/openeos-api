@@ -4,9 +4,9 @@ import { AdminAction } from '../../database/entities/admin-audit-log.entity';
 import type { TseUnit } from '../../database/entities/tse-unit.entity';
 import type { User } from '../../database/entities/user.entity';
 import {
-  SwissbitRequestError,
-  SwissbitUnavailableError,
-} from './swissbit/swissbit.errors';
+  TseProviderRequestError,
+  TseProviderUnavailableError,
+} from './provider/tse-provider.errors';
 import { berlinTime } from './tse-dates';
 import { TseUnitService } from './tse-unit.service';
 
@@ -177,9 +177,10 @@ function setup(fixture: Fixture = {}) {
     query: jest.fn(() => Promise.resolve([])),
   };
   const client = {
+    name: 'test-provider',
     createTse: jest.fn(() =>
       Promise.resolve({
-        value: { creationId: 'job-1' },
+        value: { creationId: 'job-1', productType: '850007' },
         requestId: 'r',
         durationMs: 1,
       }),
@@ -189,8 +190,8 @@ function setup(fixture: Fixture = {}) {
       .mockResolvedValueOnce({
         value: {
           status: 'pending',
-          tseSerialNumber: null,
-          tseAccessToken: null,
+          serialNumber: null,
+          accessToken: null,
         },
         requestId: 'r',
         durationMs: 1,
@@ -198,8 +199,8 @@ function setup(fixture: Fixture = {}) {
       .mockResolvedValue({
         value: {
           status: 'success',
-          tseSerialNumber: 'ff00',
-          tseAccessToken: 'plain-token',
+          serialNumber: 'ff00',
+          accessToken: 'plain-token',
           errorCode: null,
           errorMessage: null,
         },
@@ -223,7 +224,7 @@ function setup(fixture: Fixture = {}) {
     registerClient: jest.fn(() =>
       Promise.resolve({ value: null, requestId: 'r', durationMs: 1 }),
     ),
-    disableSecureElement: jest.fn(() =>
+    disable: jest.fn(() =>
       Promise.resolve({ value: null, requestId: 'r', durationMs: 1 }),
     ),
   };
@@ -246,13 +247,9 @@ function setup(fixture: Fixture = {}) {
     {
       enabled: true,
       lifecycle: 'persistent',
-      settings: { swissbit: { productType: '850007' }, timeouts: {} },
+      settings: { timeouts: {} },
     } as never,
-    {
-      client,
-      credit: { clientId: 'c', secret: 's' },
-      hasVendorCredentials: true,
-    } as never,
+    client as never,
     {
       encrypt: (s: string) => `enc:${s}`,
       decrypt: (s: string) => s.replace(/^enc:/, ''),
@@ -309,7 +306,7 @@ async function flush() {
 }
 
 describe('TseUnitService — Anlage (Zustandsmaschine)', () => {
-  it('creating → Swissbit fertig → Status → Client → active', async () => {
+  it('creating → provider done → status → client → active', async () => {
     const f = setup({ events: [paidEvent(new Date(Date.now() - 3600_000))] });
     const unit = await f.service.requestCreation(ORG, admin, {}, {});
     expect(unit.state).toBe('creating');
@@ -320,12 +317,14 @@ describe('TseUnitService — Anlage (Zustandsmaschine)', () => {
 
     const stored = [...f.units.values()][0];
     expect(f.client.createTse).toHaveBeenCalledWith(
-      { clientId: 'c', secret: 's' },
-      expect.objectContaining({ productType: '850007' }),
+      { metadata: expect.stringContaining('"unitId"') as unknown as string },
+      { idempotencyKey: stored.id },
     );
     expect(f.client.creationStatus).toHaveBeenCalledTimes(2);
     expect(stored).toMatchObject({
       state: 'active',
+      provider: 'test-provider',
+      productType: '850007',
       serialNumber: 'ff00',
       accessTokenEnc: 'enc:plain-token',
       publicKey: 'PK',
@@ -354,10 +353,10 @@ describe('TseUnitService — Anlage (Zustandsmaschine)', () => {
     );
   });
 
-  it('stores the access token before any further step (Swissbit returns it only once)', async () => {
+  it('stores the access token before any further step (the provider returns it only once)', async () => {
     const f = setup({ events: [paidEvent(new Date())] });
     f.client.info.mockRejectedValueOnce(
-      new SwissbitUnavailableError({
+      new TseProviderUnavailableError({
         operation: 'info',
         status: 503,
         errorCode: 'E_MAINTENANCE_IN_PROGRESS',
@@ -384,7 +383,7 @@ describe('TseUnitService — Anlage (Zustandsmaschine)', () => {
   it('treats an already registered client as success', async () => {
     const f = setup({ events: [paidEvent(new Date())] });
     f.client.registerClient.mockRejectedValueOnce(
-      new SwissbitRequestError({
+      new TseProviderRequestError({
         operation: 'registerClient',
         status: 400,
         errorCode: 'E_CLIENT_ALREADY_REGISTERED',
@@ -397,13 +396,13 @@ describe('TseUnitService — Anlage (Zustandsmaschine)', () => {
     expect([...f.units.values()][0].state).toBe('active');
   });
 
-  it('marks the unit failed when Swissbit reports a failed creation', async () => {
+  it('marks the unit failed when the provider reports a failed creation', async () => {
     const f = setup({ events: [paidEvent(new Date())] });
     f.client.creationStatus.mockReset().mockResolvedValue({
       value: {
         status: 'failure',
-        tseSerialNumber: null,
-        tseAccessToken: null,
+        serialNumber: null,
+        accessToken: null,
         errorCode: 'E_X',
         errorMessage: 'boom',
       },
@@ -775,7 +774,7 @@ describe('TseUnitService — Deaktivieren', () => {
       { confirm: true, reason: 'Verein aufgelöst' },
       {},
     );
-    expect(f.client.disableSecureElement).toHaveBeenCalledWith({
+    expect(f.client.disable).toHaveBeenCalledWith({
       serialNumber: 'ff00',
       accessToken: 'plain-token',
     });

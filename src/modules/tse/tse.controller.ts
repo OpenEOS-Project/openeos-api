@@ -44,7 +44,7 @@ function meta(request: Request) {
 }
 
 /**
- * Cloud-TSE einer Organisation (Integration `tse`, tse-swissbit-plan.md §8).
+ * Cloud-TSE einer Organisation (Integration `tse`, Cloud-TSE-Plan §8).
  * Nur Admins der Organisation (und Super-Admins). Lesen geht immer, alles
  * Schreibende nur mit eingeschalteter Integration.
  */
@@ -63,7 +63,7 @@ export class TseController {
   @ApiOperation({
     summary: 'Cloud-TSE status (admins)',
     description:
-      'Zustand der Cloud-TSE: Verfügbarkeit auf diesem Server (`available`; feiner `availability`: `available`, `coming_soon` = gehostet und angekündigt über `TSE_COMING_SOON`, `not_configured`), Integration, Voraussetzungen (`eligibility`: bezahlte Veranstaltung, Monat), TSE (`unit`), Live-Status von Swissbit (Speicher, Signaturen im Monat, Produkt, Zertifikat; 60 s zwischengespeichert), offener Ausfall, Zähler der letzten 30 Tage, Exporte und Verlauf aller TSEs.',
+      'Zustand der Cloud-TSE: Verfügbarkeit auf diesem Server (`available`; feiner `availability`: `available`, `coming_soon` = gehostet und angekündigt über `TSE_COMING_SOON`, `not_configured`), Integration, Voraussetzungen (`eligibility`: bezahlte Veranstaltung, Monat), TSE (`unit`), Live-Status des TSE-Anbieters (Speicher, Signaturen im Monat, Produkt, Zertifikat; 60 s zwischengespeichert), offener Ausfall, Zähler der letzten 30 Tage, Exporte und Verlauf aller TSEs.',
   })
   @ApiParam({ name: 'id', description: 'ID der Organisation', format: 'uuid' })
   async getStatus(
@@ -95,7 +95,7 @@ export class TseController {
   @ApiOperation({
     summary: 'Deactivate the Cloud-TSE permanently (admins, confirm required)',
     description:
-      'Nimmt die TSE endgültig außer Betrieb (Swissbit `disableSecureElement`). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.',
+      'Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.',
   })
   async deactivate(
     @Param('id', ParseUUIDPipe) id: string,

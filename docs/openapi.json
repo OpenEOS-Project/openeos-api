@@ -1127,7 +1127,7 @@
     },
     "/api/organizations/{id}/tse": {
       "get": {
-        "description": "Zustand der Cloud-TSE: Verfügbarkeit auf diesem Server (`available`; feiner `availability`: `available`, `coming_soon` = gehostet und angekündigt über `TSE_COMING_SOON`, `not_configured`), Integration, Voraussetzungen (`eligibility`: bezahlte Veranstaltung, Monat), TSE (`unit`), Live-Status von Swissbit (Speicher, Signaturen im Monat, Produkt, Zertifikat; 60 s zwischengespeichert), offener Ausfall, Zähler der letzten 30 Tage, Exporte und Verlauf aller TSEs.",
+        "description": "Zustand der Cloud-TSE: Verfügbarkeit auf diesem Server (`available`; feiner `availability`: `available`, `coming_soon` = gehostet und angekündigt über `TSE_COMING_SOON`, `not_configured`), Integration, Voraussetzungen (`eligibility`: bezahlte Veranstaltung, Monat), TSE (`unit`), Live-Status des TSE-Anbieters (Speicher, Signaturen im Monat, Produkt, Zertifikat; 60 s zwischengespeichert), offener Ausfall, Zähler der letzten 30 Tage, Exporte und Verlauf aller TSEs.",
         "operationId": "tse_getStatus",
         "parameters": [
           {
@@ -1197,7 +1197,7 @@
     },
     "/api/organizations/{id}/tse/deactivate": {
       "post": {
-        "description": "Nimmt die TSE endgültig außer Betrieb (Swissbit `disableSecureElement`). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.",
+        "description": "Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.",
         "operationId": "tse_deactivate",
         "parameters": [
           {
@@ -1555,7 +1555,7 @@
     },
     "/api/admin/tse/usage": {
       "get": {
-        "description": "Nutzungsbericht der Swissbit Billing API für den Credit Token der Plattform: angelegte, aktive (berechnete) und deaktivierte TSEs des Monats, je TSE mit Organisation.",
+        "description": "Nutzungsbericht des TSE-Anbieters für das Konto der Plattform: angelegte, aktive (berechnete) und deaktivierte TSEs des Monats, je TSE mit Organisation. `available: false`, wenn der Anbieter keinen Bericht liefert (Fähigkeit `usage_report`).",
         "operationId": "tseAdmin_usage",
         "parameters": [
           {
@@ -1587,7 +1587,7 @@
             "JWT-auth": []
           }
         ],
-        "summary": "Swissbit usage report for a month (super admin)",
+        "summary": "Cloud-TSE usage report for a month (super admin)",
         "tags": [
           "Admin"
         ]

@@ -31,7 +31,7 @@ export * from './discount-voucher.entity';
 export * from './pfand-type.entity';
 export * from './pfand-return.entity';
 
-// Cloud-TSE (tse-swissbit-plan.md)
+// Cloud-TSE (Cloud-TSE-Plan)
 export * from './tse-unit.entity';
 export * from './tse-transaction.entity';
 export * from './tse-outage.entity';

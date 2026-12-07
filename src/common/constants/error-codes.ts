@@ -102,7 +102,7 @@ export const ErrorCodes = {
   // ist schreibgeschuetzt oder voll — 503, Betreiber muss eingreifen
   UPLOAD_DIR_NOT_WRITABLE: 'UPLOAD_DIR_NOT_WRITABLE',
 
-  // Cloud-TSE (tse-swissbit-plan.md §8). Der Verkauf wirft nie TSE-Fehler;
+  // Cloud-TSE (Cloud-TSE-Plan §8). Der Verkauf wirft nie TSE-Fehler;
   // diese Codes kommen nur aus Einrichtung, Status und Verwaltung.
   // Auf diesem Server ist keine Cloud-TSE eingerichtet (TSE_PROVIDER=none) — 503
   TSE_NOT_AVAILABLE: 'TSE_NOT_AVAILABLE',
@@ -123,7 +123,7 @@ export const ErrorCodes = {
   TSE_DEACTIVATION_CONFIRM_REQUIRED: 'TSE_DEACTIVATION_CONFIRM_REQUIRED',
   // Integration ausschalten geht nur ohne aktive TSE — 409
   TSE_ACTIVE_DEACTIVATE_FIRST: 'TSE_ACTIVE_DEACTIVATE_FIRST',
-  // Swissbit hat nicht oder mit Fehler geantwortet — 502
+  // Der TSE-Anbieter hat nicht oder mit Fehler geantwortet — 502
   TSE_PROVIDER_ERROR: 'TSE_PROVIDER_ERROR',
   TSE_EXPORT_NOT_FOUND: 'TSE_EXPORT_NOT_FOUND',
   // Export noch nicht heruntergeladen oder Datei fehlt — 409

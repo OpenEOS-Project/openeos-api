@@ -2,13 +2,13 @@ import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from './base.entity';
 import { TseUnit } from './tse-unit.entity';
 
-/** `pending`: bei Swissbit in Arbeit; `downloaded`: TAR liegt im Archiv; `failed`. */
+/** `pending`: beim Anbieter in Arbeit; `downloaded`: TAR liegt im Archiv; `failed`. */
 export type TseExportStatus = 'pending' | 'downloaded' | 'failed';
 
 /**
  * Wer den Export angestossen hat: unser naechtlicher Lauf, ein Admin, der
  * Abschlussexport vor der Abmeldung zum Monatsende (`final`), die
- * Deaktivierung (Swissbit exportiert den Rest selbst) oder Swissbit
+ * Deaktivierung (der Anbieter exportiert den Rest selbst) oder der Anbieter
  * automatisch (gefunden, ohne dass wir ihn gestartet haben).
  */
 export type TseExportTrigger =
@@ -16,19 +16,21 @@ export type TseExportTrigger =
   | 'manual'
   | 'final'
   | 'deactivation'
+  // Vom Anbieter selbst angestossen. Der Wert ist historisch (gespeichert
+  // und Teil der API-Antwort) und bleibt deshalb so.
   | 'swissbit';
 
 /**
  * TAR-Export einer TSE (TR-03153). Exporte sind inkrementell; die Datei
  * liegt unter `TSE_EXPORT_DIR/<org>/<serial>/<zeitraum>.tar` (nicht
  * oeffentlich) mit SHA-256. Erst nach erfolgreichem Download wird der
- * Export bei Swissbit geloescht (`remote_deleted_at`).
+ * Export beim Anbieter geloescht (`remote_deleted_at`).
  *
  * `archived_at`/`archive_ref`: Ablage im Langzeitarchiv (ELeFANT, folgt).
  */
 @Entity('tse_exports')
 @Index('IDX_tse_exports_org', ['organizationId', 'createdAt'])
-@Index('UQ_tse_exports_unit_export', ['tseUnitId', 'swissbitExportId'], {
+@Index('UQ_tse_exports_unit_export', ['tseUnitId', 'providerExportId'], {
   unique: true,
 })
 export class TseExport extends BaseEntity {
@@ -46,7 +48,7 @@ export class TseExport extends BaseEntity {
   serialNumber: string;
 
   @Column({ name: 'swissbit_export_id', type: 'varchar', length: 100 })
-  swissbitExportId: string;
+  providerExportId: string;
 
   @Column({ type: 'varchar', length: 20 })
   status: TseExportStatus;
@@ -87,7 +89,7 @@ export class TseExport extends BaseEntity {
     type: 'timestamp with time zone',
     nullable: true,
   })
-  swissbitCreatedAt: Date | null;
+  providerCreatedAt: Date | null;
 
   @Column({
     name: 'downloaded_at',
