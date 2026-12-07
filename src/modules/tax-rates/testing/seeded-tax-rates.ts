@@ -38,7 +38,7 @@ const ROWS: SeedRow[] = [
   ['ES', 21, 'standard', '2024-01-01', null],
   ['ES', 10, 'reduced', '2024-01-01', null],
   ['ES', 0, 'zeroNotTaxable', '2024-01-01', null],
-  ['FI', 25.5, 'standard', '2024-01-01', null],
+  ['FI', 25.5, 'standard', '2024-09-01', null],
   ['FI', 13.5, 'reduced', '2026-01-01', null],
   ['FI', 0, 'zeroNotTaxable', '2024-01-01', null],
   ['FR', 20, 'standard', '2024-01-01', null],
@@ -70,9 +70,9 @@ const ROWS: SeedRow[] = [
   ['SI', 22, 'standard', '2024-01-01', null],
   ['SI', 9.5, 'reduced', '2024-01-01', null],
   ['SI', 0, 'zeroNotTaxable', '2024-01-01', null],
-  ['SK', 23, 'standard', '2024-01-01', null],
-  ['SK', 19, 'reduced', '2024-01-01', null],
-  ['SK', 5, 'reduced', '2024-01-01', null],
+  ['SK', 23, 'standard', '2025-01-01', null],
+  ['SK', 19, 'reduced', '2025-01-01', null],
+  ['SK', 5, 'reduced', '2025-01-01', null],
   ['SK', 0, 'zeroNotTaxable', '2024-01-01', null],
 ];
 

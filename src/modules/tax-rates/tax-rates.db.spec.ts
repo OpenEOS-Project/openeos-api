@@ -150,9 +150,9 @@ describeWithDb('Steuersaetze against Postgres', () => {
     });
 
     it('creates a successor against the real null-handling and closes the open row', async () => {
-      await ds.query(
+      const first = await ds.query<{ id: string }[]>(
         `INSERT INTO tax_rates (country, rate, label_key, valid_from)
-         VALUES ('LI', 8.1, 'standard', '2024-01-01')`,
+         VALUES ('LI', 8.1, 'standard', '2024-01-01') RETURNING id`,
       );
       const created = await admins.create(
         {
@@ -160,6 +160,7 @@ describeWithDb('Steuersaetze against Postgres', () => {
           rate: 8.5,
           labelKey: 'standard',
           validFrom: '2099-01-01',
+          replacesId: first[0].id,
         },
         admin,
         client,
@@ -172,6 +173,19 @@ describeWithDb('Steuersaetze against Postgres', () => {
         [8.1, '2099-01-01'],
         [8.5, null],
       ]);
+      expect(rows[1].replacesId).toBe(first[0].id);
+      await expect(
+        admins.create(
+          {
+            country: 'LI',
+            rate: 9,
+            labelKey: 'standard',
+            validFrom: '2100-01-01',
+          },
+          admin,
+          client,
+        ),
+      ).rejects.toMatchObject({ response: { reason: 'TAX_RATE_INVALID' } });
       const closed = await admins.close(
         created.id,
         { validTo: '2100-01-01' },

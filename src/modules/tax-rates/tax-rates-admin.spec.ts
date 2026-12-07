@@ -96,8 +96,13 @@ describe('TaxRatesAdminService', () => {
 
   it('creates CH standard 8.5 from 2030-01-01 and closes the open 8.1 row', async () => {
     const { service, rows, audit } = setup([row({})]);
-    const created = await service.create(create({}), admin, client);
+    const created = await service.create(
+      create({ replacesId: 'r1' }),
+      admin,
+      client,
+    );
     expect(rows[0].validTo).toBe('2030-01-01');
+    expect(rows[1].replacesId).toBe('r1');
     expect(created).toMatchObject({ rate: 8.5, validFrom: '2030-01-01' });
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({
@@ -110,7 +115,11 @@ describe('TaxRatesAdminService', () => {
   it('rejects a validFrom in the past', async () => {
     const { service, rows } = setup([row({})]);
     await expect(
-      service.create(create({ validFrom: '2026-12-04' }), admin, client),
+      service.create(
+        create({ validFrom: '2026-12-04', replacesId: 'r1' }),
+        admin,
+        client,
+      ),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(rows[0].validTo).toBeNull();
   });
@@ -128,7 +137,7 @@ describe('TaxRatesAdminService', () => {
   it('rejects a successor starting before the open row', async () => {
     const { service } = setup([row({ validFrom: '2031-01-01' })]);
     await expect(
-      service.create(create({}), admin, client),
+      service.create(create({ replacesId: 'r1' }), admin, client),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
@@ -138,7 +147,12 @@ describe('TaxRatesAdminService', () => {
     ]);
     await expect(
       service.create(
-        create({ labelKey: 'special', rate: 3.5, validFrom: '2027-06-01' }),
+        create({
+          labelKey: 'special',
+          rate: 3.5,
+          validFrom: '2027-06-01',
+          replacesNone: true,
+        }),
         admin,
         client,
       ),
@@ -150,12 +164,119 @@ describe('TaxRatesAdminService', () => {
       row({ id: 's', rate: 3.8, labelKey: 'special', validTo: '2028-01-01' }),
     ]);
     const created = await service.create(
-      create({ labelKey: 'special', rate: 3.5, validFrom: '2029-01-01' }),
+      create({
+        labelKey: 'special',
+        rate: 3.5,
+        validFrom: '2029-01-01',
+        replacesId: 's',
+      }),
       admin,
       client,
     );
     expect(created.validFrom).toBe('2029-01-01');
     expect(rows[0].validTo).toBe('2028-01-01');
+    expect(rows[1].replacesId).toBe('s');
+  });
+
+  describe('explicit choice (BE/SE)', () => {
+    const se = (over: Partial<TaxRate>) =>
+      row({ country: 'SE', labelKey: 'reduced', ...over });
+    const seRows = () => [
+      se({ id: 'se12', rate: 12 }),
+      se({
+        id: 'se6',
+        rate: 6,
+        validFrom: '2026-04-01',
+        validTo: '2028-01-01',
+      }),
+    ];
+    const seCreate = (over: Record<string, unknown>) =>
+      create({
+        country: 'SE',
+        labelKey: 'reduced',
+        rate: 6,
+        validFrom: '2028-01-01',
+        ...over,
+      });
+
+    it('SE extension with replacesNone closes nothing', async () => {
+      const { service, rows, audit } = setup(seRows());
+      const created = await service.create(
+        seCreate({ replacesNone: true }),
+        admin,
+        client,
+      );
+      expect(rows[0].validTo).toBeNull();
+      expect(rows[1].validTo).toBe('2028-01-01');
+      expect(created.replacesId).toBeNull();
+      expect(audit[0]).toMatchObject({ details: { closed: null } });
+    });
+
+    it('SE replacement with replacesId closes exactly that row', async () => {
+      const { service, rows } = setup(seRows());
+      const created = await service.create(
+        seCreate({ rate: 13, replacesId: 'se12' }),
+        admin,
+        client,
+      );
+      expect(rows[0].validTo).toBe('2028-01-01');
+      expect(rows[1].validTo).toBe('2028-01-01');
+      expect(created.replacesId).toBe('se12');
+    });
+
+    it('BE with two open reduced rows: choice required, replacesId picks one', async () => {
+      const be = (over: Partial<TaxRate>) =>
+        row({ country: 'BE', labelKey: 'reduced', ...over });
+      const { service, rows } = setup([
+        be({ id: 'be12', rate: 12 }),
+        be({ id: 'be6', rate: 6 }),
+      ]);
+      const input = create({ country: 'BE', labelKey: 'reduced', rate: 7 });
+      await expect(service.create(input, admin, client)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await service.create({ ...input, replacesId: 'be6' }, admin, client);
+      expect(rows.map((r) => r.validTo)).toEqual([null, '2030-01-01', null]);
+    });
+
+    it('rejects a missing choice with TAX_RATE_INVALID and changes nothing', async () => {
+      const { service, rows } = setup(seRows());
+      await expect(
+        service.create(seCreate({}), admin, client),
+      ).rejects.toMatchObject({
+        response: { reason: 'TAX_RATE_INVALID' },
+      });
+      expect(rows).toHaveLength(2);
+      expect(rows[0].validTo).toBeNull();
+    });
+
+    it('rejects both choices, an unknown replacesId and a second successor', async () => {
+      const { service } = setup(seRows());
+      await expect(
+        service.create(
+          seCreate({ replacesId: 'se12', replacesNone: true }),
+          admin,
+          client,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.create(seCreate({ replacesId: 'nope' }), admin, client),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await service.create(seCreate({ replacesId: 'se12' }), admin, client);
+      await expect(
+        service.create(
+          seCreate({ rate: 14, validFrom: '2029-01-01', replacesId: 'se12' }),
+          admin,
+          client,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('needs no choice when the country and label have no rate yet', async () => {
+      const { service, rows } = setup([]);
+      await service.create(seCreate({}), admin, client);
+      expect(rows).toHaveLength(1);
+    });
   });
 
   it('closes a rate and audits it', async () => {

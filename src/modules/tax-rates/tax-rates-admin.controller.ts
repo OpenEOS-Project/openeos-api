@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsIn,
   IsNumber,
   IsOptional,
@@ -48,13 +49,22 @@ export class CreateTaxRateDto {
   validFrom: string;
 
   /**
-   * Offener Satz, den der neue abloest. Pflicht, wenn das Land mehrere
-   * offene Saetze mit derselben Beschriftung hat (z. B. BE `reduced` 12 und
-   * 6); sonst optional.
+   * Satz, den der neue ablöst (offen: endet am `validFrom` des neuen;
+   * beendet: muss davor enden). Gibt es für Land und Label schon Sätze,
+   * ist genau eines von `replacesId` und `replacesNone` Pflicht. Nur diese
+   * Verknüpfung stellt Artikel, Pfand und Token beim Wechsel um.
    */
   @IsOptional()
   @IsUUID()
   replacesId?: string;
+
+  /**
+   * `true`: paralleler Satz (z. B. Verlängerung eines befristeten Satzes),
+   * es wird nichts beendet und nichts umgestellt. Schließt `replacesId` aus.
+   */
+  @IsOptional()
+  @IsBoolean()
+  replacesNone?: boolean;
 }
 
 export class CloseTaxRateDto {
@@ -78,7 +88,7 @@ export class TaxRatesAdminController {
   @Post()
   @ApiOperation({
     summary:
-      'Steuersatz anlegen; beendet den offenen Satz desselben Landes und Labels zum validFrom (bei mehreren offenen Saetzen mit diesem Label den mit `replacesId`, sonst 400 TAX_RATE_INVALID) (Super-Admin)',
+      'Steuersatz anlegen; gibt es für Land und Label schon Sätze, muss genau eines von `replacesId` (löst diesen Satz ab, ein offener endet zum validFrom) oder `replacesNone: true` (paralleler Satz, nichts wird beendet) angegeben werden, sonst 400 TAX_RATE_INVALID (Super-Admin)',
   })
   async create(
     @Body() dto: CreateTaxRateDto,

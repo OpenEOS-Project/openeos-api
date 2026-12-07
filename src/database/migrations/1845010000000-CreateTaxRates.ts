@@ -19,7 +19,14 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * CY, MT.
  *
  * Gueltig ab: DE 2007-01-01, sonst 2024-01-01, ausser die Quelle nennt
- * einen spaeteren Beginn (EE 24, FI 13,5, SE 6). Ein Land kann mehrere
+ * einen spaeteren Beginn (EE 24, FI 13,5, SE 6; FI 25,5 seit 2024-09-01,
+ * SK 23/19/5 seit 2025-01-01). 2024-01-01 ist ein Platzhalter fuer Saetze,
+ * die damals schon galten; Vorgaengersaetze (FI 24, SK 20/10/5, BG 9 %
+ * Gastronomie bis 2024-12-31) sind bewusst nicht angelegt.
+ *
+ * `replaces_id`: ausdruecklicher Vorgaenger, den ein Satz abloest. Nur
+ * solche Verknuepfungen verschiebt `TaxRateSuccessionJob`. Seeds haben
+ * keine. Ein Land kann mehrere
  * ermaessigte Saetze haben (Label `reduced`, hoeherer zuerst).
  *
  * 0 %: `zeroNotTaxable` (0 % bei steuerpflichtigen Organisationen, nicht
@@ -43,6 +50,7 @@ export class CreateTaxRates1845010000000 implements MigrationInterface {
         label_key varchar(20) NOT NULL,
         valid_from date NOT NULL,
         valid_to date,
+        replaces_id uuid REFERENCES tax_rates(id),
         created_at timestamptz NOT NULL DEFAULT now(),
         CONSTRAINT "UQ_tax_rates_country_label_rate_from"
           UNIQUE (country, label_key, rate, valid_from)
@@ -109,7 +117,7 @@ export class CreateTaxRates1845010000000 implements MigrationInterface {
         -- https://vero.fi/yritykset-ja-yhteisot/verot-ja-maksut/arvonlisaverotus/arvonlisaveroprosentit/.
         -- 13,5 (seit 2026-01-01): Lebensmittel, alkoholfreie Getraenke,
         -- Gastronomie; 25,5: Alkohol, Merch
-        ('FI', 25.5, 'standard', '2024-01-01', NULL),
+        ('FI', 25.5, 'standard', '2024-09-01', NULL),
         ('FI', 13.5, 'reduced', '2026-01-01', NULL),
         ('FI', 0, 'zeroNotTaxable', '2024-01-01', NULL),
         -- FR: Quelle TEDB. 10: Verzehr vor Ort und zum sofortigen Verzehr;
@@ -169,9 +177,9 @@ export class CreateTaxRates1845010000000 implements MigrationInterface {
         -- SK: Quelle TEDB. 5: Speisen in der Gastronomie,
         -- Grundnahrungsmittel; 19: alkoholfreie Getraenke vor Ort, sonstige
         -- Lebensmittel; 23: Alkohol, Merch
-        ('SK', 23, 'standard', '2024-01-01', NULL),
-        ('SK', 19, 'reduced', '2024-01-01', NULL),
-        ('SK', 5, 'reduced', '2024-01-01', NULL),
+        ('SK', 23, 'standard', '2025-01-01', NULL),
+        ('SK', 19, 'reduced', '2025-01-01', NULL),
+        ('SK', 5, 'reduced', '2025-01-01', NULL),
         ('SK', 0, 'zeroNotTaxable', '2024-01-01', NULL)
       ON CONFLICT (country, label_key, rate, valid_from) DO NOTHING
     `);

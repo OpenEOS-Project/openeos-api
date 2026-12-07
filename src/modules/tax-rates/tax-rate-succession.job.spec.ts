@@ -20,7 +20,13 @@ const RATES = [
     validFrom: '2024-01-01',
     validTo: '2030-01-01',
   }),
-  rate({ id: 'b', country: 'CH', rate: 8.5, validFrom: '2030-01-01' }),
+  rate({
+    id: 'b',
+    country: 'CH',
+    rate: 8.5,
+    validFrom: '2030-01-01',
+    replacesId: 'a',
+  }),
   rate({
     id: 'c',
     country: 'CH',
@@ -35,7 +41,13 @@ const RATES = [
     validFrom: '2007-01-01',
     validTo: '2031-01-01',
   }),
-  rate({ id: 'e', country: 'DE', rate: 20, validFrom: '2031-01-01' }),
+  rate({
+    id: 'e',
+    country: 'DE',
+    rate: 20,
+    validFrom: '2031-01-01',
+    replacesId: 'd',
+  }),
 ];
 
 function setup(
@@ -45,10 +57,14 @@ function setup(
   const orgs = [
     { id: 'ch', country: 'CH', settings: { timezone: 'Europe/Zurich' } },
     { id: 'de', country: 'DE', settings: {} },
+    { id: 'be', country: 'BE', settings: {} },
+    { id: 'se', country: 'SE', settings: {} },
   ];
   const events = [
     { id: 'ev-ch', organizationId: 'ch' },
     { id: 'ev-de', organizationId: 'de' },
+    { id: 'ev-be', organizationId: 'be' },
+    { id: 'ev-se', organizationId: 'se' },
   ];
   const products = extra.products ?? [
     { id: 'p1', eventId: 'ev-ch', taxRate: 8.1 },
@@ -197,8 +213,15 @@ describe('TaxRateSuccessionJob', () => {
         rate: 16,
         validFrom: '2020-07-01',
         validTo: '2021-01-01',
+        replacesId: '1',
       }),
-      rate({ id: '3', country: 'DE', rate: 19, validFrom: '2021-01-01' }),
+      rate({
+        id: '3',
+        country: 'DE',
+        rate: 19,
+        validFrom: '2021-01-01',
+        replacesId: '2',
+      }),
     ];
     const products = [
       { id: 'a', eventId: 'ev-de', taxRate: 19 },
@@ -229,6 +252,7 @@ describe('TaxRateSuccessionJob', () => {
         rate: 5,
         labelKey: 'reduced',
         validFrom: '2020-01-01',
+        replacesId: '1',
       }),
       rate({
         id: '3',
@@ -261,11 +285,85 @@ describe('TaxRateSuccessionJob', () => {
         rate: 3.5,
         labelKey: 'special',
         validFrom: '2029-01-01',
+        replacesId: '1',
       }),
     ];
     const products = [{ id: 'a', eventId: 'ev-ch', taxRate: 3.8 }];
     const { job, products: rows } = setup(rates, { products });
     await job.run(new Date('2029-06-01T12:00:00Z'));
     expect(rows[0].taxRate).toBe(3.5);
+  });
+
+  describe('declared successors only (BE/SE)', () => {
+    const be = (o: Partial<TaxRate>) =>
+      rate({ country: 'BE', labelKey: 'reduced', ...o });
+    const se = (o: Partial<TaxRate>) =>
+      rate({ country: 'SE', labelKey: 'reduced', ...o });
+
+    it('BE: a parallel 6 next to 12 never moves anything', async () => {
+      const rates = [
+        be({ id: '1', rate: 12, validFrom: '2024-01-01' }),
+        be({
+          id: '2',
+          rate: 6,
+          validFrom: '2024-01-01',
+          validTo: '2026-01-01',
+        }),
+      ];
+      const products = [
+        { id: 'a', eventId: 'ev-be', taxRate: 12 },
+        { id: 'b', eventId: 'ev-be', taxRate: 6 },
+      ];
+      const { job, products: rows, audit } = setup(rates, { products });
+      await job.run(new Date('2026-12-05T12:00:00Z'));
+      expect(rows.map((p) => p.taxRate)).toEqual([12, 6]);
+      expect(audit).toHaveLength(0);
+    });
+
+    it('SE: extending the temporary 6 (replacesNone) moves no 12 % row', async () => {
+      const rates = [
+        se({ id: '1', rate: 12, validFrom: '2024-01-01' }),
+        se({
+          id: '2',
+          rate: 6,
+          validFrom: '2026-04-01',
+          validTo: '2028-01-01',
+        }),
+        se({ id: '3', rate: 6, validFrom: '2028-01-01' }),
+      ];
+      const products = [
+        { id: 'a', eventId: 'ev-se', taxRate: 12 },
+        { id: 'b', eventId: 'ev-se', taxRate: 6 },
+      ];
+      const { job, products: rows, audit } = setup(rates, { products });
+      await job.run(new Date('2028-02-01T12:00:00Z'));
+      expect(rows.map((p) => p.taxRate)).toEqual([12, 6]);
+      expect(audit).toHaveLength(0);
+    });
+
+    it('SE: replacing 12 via replacesId moves only that rate', async () => {
+      const rates = [
+        se({
+          id: '1',
+          rate: 12,
+          validFrom: '2024-01-01',
+          validTo: '2028-01-01',
+        }),
+        se({
+          id: '2',
+          rate: 6,
+          validFrom: '2026-04-01',
+          validTo: '2030-01-01',
+        }),
+        se({ id: '3', rate: 13, validFrom: '2028-01-01', replacesId: '1' }),
+      ];
+      const products = [
+        { id: 'a', eventId: 'ev-se', taxRate: 12 },
+        { id: 'b', eventId: 'ev-se', taxRate: 6 },
+      ];
+      const { job, products: rows } = setup(rates, { products });
+      await job.run(new Date('2028-02-01T12:00:00Z'));
+      expect(rows.map((p) => p.taxRate)).toEqual([13, 6]);
+    });
   });
 });

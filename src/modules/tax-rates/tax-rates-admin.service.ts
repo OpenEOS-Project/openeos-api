@@ -66,11 +66,15 @@ export class TaxRatesAdminService {
   }
 
   /**
-   * Legt einen Satz an. Der offene Satz desselben Landes und Labels endet
-   * am `validFrom` des neuen. Hat das Land mehrere offene Saetze mit dem
-   * Label (z. B. zwei ermaessigte), sagt `replacesId`, welcher abgeloest
-   * wird. Ein `validFrom` in der Vergangenheit ist nicht erlaubt, weil
-   * Artikel dann rueckwirkend umgestellt wuerden.
+   * Legt einen Satz an. Gibt es für Land und Label schon einen Satz (offen
+   * oder beendet), wird nie implizit etwas beendet: der Aufruf muss genau
+   * eines von `replacesId` (Satz, der abgelöst wird; ein offener endet am
+   * `validFrom` des neuen, ein schon beendeter muss davor enden) oder
+   * `replacesNone` (paralleler Satz, nichts wird beendet) angeben. Nur
+   * `replacesId` wird gespeichert und vom Nachfolge-Job verfolgt. Gibt es
+   * noch keinen Satz, ist keines von beiden nötig. Ein `validFrom` in der
+   * Vergangenheit ist nicht erlaubt, weil Artikel dann rückwirkend
+   * umgestellt würden.
    */
   async create(
     input: {
@@ -79,6 +83,7 @@ export class TaxRatesAdminService {
       labelKey: TaxLabelKey;
       validFrom: string;
       replacesId?: string;
+      replacesNone?: boolean;
     },
     admin: User,
     client: AdminClientInfo = {},
@@ -96,35 +101,47 @@ export class TaxRatesAdminService {
     if (validFrom < localDate(new Date(), ADMIN_TIMEZONE)) {
       throw invalid('validFrom darf nicht in der Vergangenheit liegen.');
     }
+    const replacesNone = input.replacesNone === true;
+    if (input.replacesId && replacesNone) {
+      throw invalid('replacesId und replacesNone schließen sich aus.');
+    }
 
     return this.dataSource.transaction(async (manager) => {
       const rows = await manager.find(TaxRate, {
         where: { country, labelKey: input.labelKey },
         order: { validFrom: 'ASC' },
       });
-      const openRows = rows.filter((r) => r.validTo == null);
-      let open: TaxRate | null;
+      let replaced: TaxRate | null = null;
+      if (rows.length > 0 && !input.replacesId && !replacesNone) {
+        throw invalid(
+          'Für dieses Land und Label gibt es schon Sätze – bitte replacesId (abgelöster Satz) oder replacesNone: true (paralleler Satz, nichts wird beendet) angeben.',
+        );
+      }
       if (input.replacesId) {
-        open = openRows.find((r) => r.id === input.replacesId) ?? null;
-        if (!open) {
+        replaced = rows.find((r) => r.id === input.replacesId) ?? null;
+        if (!replaced) {
           throw invalid(
-            'replacesId ist kein offener Satz dieses Landes mit diesem Label.',
+            'replacesId ist kein Satz dieses Landes mit diesem Label.',
           );
         }
-      } else if (openRows.length > 1) {
-        throw invalid(
-          'Es gibt mehrere offene Sätze mit diesem Label – bitte mit replacesId angeben, welcher abgelöst wird.',
-        );
-      } else {
-        open = openRows[0] ?? null;
+        if (rows.some((r) => r.replacesId === replaced!.id)) {
+          throw invalid('Dieser Satz hat schon einen Nachfolger.');
+        }
+        if (replaced.validTo == null) {
+          if (String(replaced.validFrom) >= validFrom) {
+            throw invalid(
+              'validFrom muss nach dem Beginn des abgelösten Satzes liegen.',
+            );
+          }
+        } else if (validFrom < String(replaced.validTo)) {
+          throw invalid(
+            'validFrom darf nicht vor dem Ende des abgelösten Satzes liegen.',
+          );
+        }
       }
-      if (open && String(open.validFrom) >= validFrom) {
-        throw invalid(
-          'validFrom muss nach dem Beginn des aktuellen Satzes liegen.',
-        );
-      }
+      const open = replaced && replaced.validTo == null ? replaced : null;
       const latest = rows[rows.length - 1];
-      if (!open && latest?.validTo && validFrom < String(latest.validTo)) {
+      if (!replaced && latest?.validTo && validFrom < String(latest.validTo)) {
         throw invalid(
           'validFrom darf sich nicht mit dem bisherigen Satz überschneiden.',
         );
@@ -138,13 +155,20 @@ export class TaxRatesAdminService {
         labelKey: input.labelKey,
         validFrom,
         validTo: null,
+        replacesId: replaced?.id ?? null,
       });
       await this.audit(
         manager,
         AdminAction.TAX_RATE_CREATED,
         created.id,
         {
-          after: { country, rate, labelKey: input.labelKey, validFrom },
+          after: {
+            country,
+            rate,
+            labelKey: input.labelKey,
+            validFrom,
+            replacesId: replaced?.id ?? null,
+          },
           closed: open ? { id: open.id, validTo: validFrom } : null,
         },
         admin,

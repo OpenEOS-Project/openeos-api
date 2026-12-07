@@ -57,6 +57,14 @@ export class TaxRate {
   @Column({ name: 'valid_to', type: 'date', nullable: true })
   validTo: string | null;
 
+  /**
+   * Satz, den dieser ausdruecklich ablaest (`replacesId` beim Anlegen durch
+   * den Super-Admin). Nur solche Verknuepfungen verschiebt der Nachfolge-Job
+   * (`TaxRateSuccessionJob`); parallele Saetze und Seeds haben keinen.
+   */
+  @Column({ name: 'replaces_id', type: 'uuid', nullable: true })
+  replacesId: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamp with time zone' })
   createdAt: Date;
 }

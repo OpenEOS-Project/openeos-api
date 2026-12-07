@@ -85,14 +85,12 @@ export class TaxRateSuccessionJob {
   }
 
   /**
-   * Je Label: Ziel ist der heute gueltige Satz. Verschoben wird ein Satz,
-   * der fuer das Label schon beendet ist, heute fuer kein Label des Landes
-   * gilt und vom Ziel abweicht. Ein Satz, der heute (unter irgendeinem
-   * Label) gilt, bleibt, auch wenn er frueher einmal abgeloest wurde.
-   *
-   * Gelten fuer ein Label heute mehrere Saetze (z. B. BE `reduced` 12 und
-   * 6), ist das Ziel nur der direkte Nachfolger (`validFrom` = `validTo`
-   * des beendeten Satzes); ohne eindeutigen Nachfolger bleibt der Satz.
+   * Je Label: Verschoben wird nur entlang ausdruecklich deklarierter
+   * Nachfolger (`replacesId` des neuen Satzes). Ein beendeter Satz folgt
+   * seiner Kette bis zum heute gueltigen Satz; das ist das Ziel. Satz ohne
+   * deklarierten Nachfolger (parallele Saetze, Verlaengerungen, Seeds)
+   * bleiben unveraendert. Ein Satz, der heute (unter irgendeinem Label)
+   * gilt, bleibt, auch wenn er frueher einmal abgeloest wurde.
    */
   private movesFor(rates: TaxRate[], today: string): Move[] {
     const current = (r: TaxRate) =>
@@ -104,24 +102,24 @@ export class TaxRateSuccessionJob {
     const moves: Move[] = [];
     for (const labelKey of TAX_LABEL_KEYS) {
       const own = rates.filter((r) => r.labelKey === labelKey);
-      const targets = own.filter(current);
-      if (targets.length === 0) continue;
       const seen = new Set<number>();
       for (const ended of own) {
         if (ended.validTo == null || String(ended.validTo) > today) continue;
         const from = Number(ended.rate);
         if (seen.has(from) || currentRates.has(from)) continue;
-        const successors =
-          targets.length === 1
-            ? targets
-            : targets.filter(
-                (t) => String(t.validFrom) === String(ended.validTo),
-              );
-        if (successors.length !== 1) continue;
-        const to = Number(successors[0].rate);
+        let target: TaxRate | null = null;
+        let step: TaxRate = ended;
+        for (let i = 0; i < own.length && !target; i++) {
+          const next = own.filter((r) => r.replacesId === step.id);
+          if (next.length !== 1) break;
+          step = next[0];
+          if (current(step)) target = step;
+        }
+        if (!target) continue;
+        const to = Number(target.rate);
         if (to === from) continue;
         seen.add(from);
-        moves.push({ country: successors[0].country, labelKey, from, to });
+        moves.push({ country: target.country, labelKey, from, to });
       }
     }
     return moves;

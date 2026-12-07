@@ -227,13 +227,17 @@ Table `tax_rates`:
 | label_key | varchar | `standard`, `reduced`, `special`, `zero`, `zeroNotTaxable`, `exempt` |
 | valid_from | date | inclusive |
 | valid_to | date null | exclusive; null = open |
+| replaces_id | uuid null | the row this one explicitly succeeds (`replacesId` on create); only these links move articles at the switch |
 
 Seed migration: every country of the former hardcoded list (DE, AT, BE,
 BG, CH, CZ, DK, EE, ES, FI, FR, HU, IT, LT, LU, NL, PL, SE, SI, SK; sources
 per country in the migration). DE 19 / 7 / 0 (`zeroNotTaxable`) from
 2007-01-01; the others from 2024-01-01 unless the source names a later
-start (EE 24 from 2025-07-01, FI 13.5 from 2026-01-01, SE 6 from 2026-04-01
-until 2027-12-31). A country may have several `reduced` rows (BE, FR, HU,
+start (EE 24 from 2025-07-01, FI 25.5 from 2024-09-01, FI 13.5 from
+2026-01-01, SK 23/19/5 from 2025-01-01, SE 6 from 2026-04-01 until
+2027-12-31); 2024-01-01 is a placeholder start for rates already valid
+then. Predecessor rows (FI 24, SK 20/10/5, BG 9 % catering until
+2024-12-31) are not seeded. A country may have several `reduced` rows (BE, FR, HU,
 SE, SK); the unique key is (country, label, rate, valid_from) and the
 higher reduced rate is listed first. 0 % of VAT-liable orgs is
 `zeroNotTaxable`; CH 0 is `exempt` (§4a). Exotic rates (accommodation,
@@ -248,8 +252,15 @@ stays defined for a later reviewed row.
   form, token admin and menu import read from the API.
 - Hardcoded 19 % fallbacks become "standard rate of the org's country
   (today)": service-fee default
-  (`receipt-tax.util.ts`), `pfand-policy.ts`, `refund-calc.ts:341`,
-  template default `tax_rate|default("19")`. The menu-import schema type
+  (`receipt-tax.util.ts`; `SERVICE_FEE_TAX_RATE` in `refund-calc.ts` only
+  for legacy orders without a stored rate), `pfand-policy.ts`
+  (`fallbackRate`), the tip-without-goods rate (`tipByRate` in
+  `refund-calc.ts`), template default `tax_rate|default("19")`. The
+  fallback rules are one shared contract
+  (`TaxRatesService.countryStandardRate` / `pfandVatRates`): **no country
+  → standard rate 19** (legacy from when only Germany existed); **a
+  country without seeded rates → 0** (an unchecked 19 % is worse than
+  none); Pfand VAT rates are `[0]` for both. The menu-import schema type
   `0 | 7 | 19` and its LLM prompt take the allowed rates of the org.
   `invoices.service.ts:172` is OpenEOS's own invoicing (EUR, German VAT)
   and stays at 19 %.
@@ -257,6 +268,17 @@ stays defined for a later reviewed row.
   a page in the existing web admin area (`(dashboard)/admin/`). Rates are
   never deleted or edited once valid, only closed with `valid_to` and
   succeeded.
+- **Create never closes a row implicitly.** If the country+label has any
+  row (open or ended), the create call must give exactly one of
+  `replacesId` (the row being replaced; an open one gets
+  `valid_to = validFrom`, an ended one must end before `validFrom`) or
+  `replacesNone: true` (a parallel rate, e.g. Sweden extending its
+  temporary 6 % past 2027: nothing is closed). Neither is needed for the
+  first row; a missing or double choice is 400 `TAX_RATE_INVALID`. The
+  `replacesId` link is stored in `replaces_id`, and the hourly succession
+  job only moves articles, Pfand and tokens along these declared links
+  (chains followed to the row valid today); parallel rows and seeds never
+  move anything.
 - **Self-hosted installs** never see rates entered in the hosted admin
   page, so every reviewed rate change also ships as a migration; the admin
   page is for the hosted instance and for corrections.
@@ -457,9 +479,20 @@ rounding switch.
   engine; fix any that fail before deploy.
 - The new partial index on `payments.provider_transaction_id` is a plain
   `CREATE INDEX` — deploy off-hours (or switch to `CONCURRENTLY`).
-- Staging/dev databases that ran an earlier version of migration
-  `1844550000000` lack the `payment_review_resolved` enum value and the
-  index — re-run it there.
+- Staging/scratch databases that ran the earlier migration names must be
+  reset before migrating, or all five re-run under their new names and
+  `1845010000000` fails (ON CONFLICT target mismatch on the old
+  `tax_rates`): `DROP TABLE tax_rates;` and delete the old rows from
+  `migrations`: `AlignOrganizationCurrency1844500000000`,
+  `CreateTaxRates1844510000000`, `AddTaxRateAdminActions1844530000000`,
+  `AddOrderRoundingAmount1844540000000`,
+  `AddPaymentTotalMismatchReview1844550000000` (leave
+  `AddTaxNotificationData1844500000000`, it is dev's). The enum values
+  and columns they added are guarded (`IF NOT EXISTS`) and stay.
+- Before deploy, check production for organization currency codes other
+  than EUR/CHF (`SELECT id, country, settings->>'currency' FROM
+  organizations WHERE settings->>'currency' NOT IN ('EUR','CHF')`); the
+  alignment migration leaves them untouched and only logs them.
 - Confirm whether any CH-country org exists today, and that no CH org
   template predates the per-rate tax loop.
 - Owner/Treuhänder: confirm the card-overcharge handling (excess booked
@@ -467,6 +500,12 @@ rounding switch.
   and the mixed-rate receipt form (gross per rate on CH receipts).
 
 ## Known limits (stated, not built)
+
+- Organizations in DK/SE/PL/CZ/HU run in EUR until their currency is
+  added to the registry (the registry knows only EUR and CHF; VAT rates
+  for these countries are seeded, but the currency is not). BG uses EUR
+  since 2026-01-01, which is correct. The alignment migration never
+  rewrites a currency code outside the registry, it only logs it.
 
 - "A third currency by one definition" holds for display and step; it
   assumes 2 minor units in arithmetic (`cents()` helpers), tax-inclusive

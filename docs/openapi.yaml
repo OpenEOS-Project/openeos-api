@@ -979,7 +979,7 @@ paths:
         "201":
           description: ""
       security: *a10
-      summary: Steuersatz anlegen; beendet den offenen Satz desselben Landes und Labels zum validFrom (bei mehreren offenen Saetzen mit diesem Label den mit `replacesId`, sonst 400 TAX_RATE_INVALID) (Super-Admin)
+      summary: "Steuersatz anlegen; gibt es für Land und Label schon Sätze, muss genau eines von `replacesId` (löst diesen Satz ab, ein offener endet zum validFrom) oder `replacesNone: true` (paralleler Satz, nichts wird beendet) angegeben werden, sonst 400 TAX_RATE_INVALID (Super-Admin)"
       tags: *a11
   /api/admin/tax-rates/{id}/close:
     post:
