@@ -1,4 +1,4 @@
-import { SERVICE_FEE_TAX_RATE, tipByRate } from '../refunds/refund-calc';
+import { SERVICE_FEE_TAX_RATE } from '../refunds/refund-calc';
 
 /** § 19 Abs. 1 UStG (ab 2025): Grenzen fuer Kleinunternehmer in Euro. */
 export const SMALL_BUSINESS_LIMIT_CURRENT = 100_000;
@@ -16,7 +16,12 @@ export interface SmallBusinessStatus {
   /** Nur fuer Kleinunternehmer in Deutschland: ab 80 % `approaching`, darueber `exceeded`. */
   warning: 'approaching' | 'exceeded' | null;
 }
-import { Injectable, Logger, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ForbiddenException,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -47,6 +52,8 @@ import { DeviceType } from '../../database/entities/device.entity';
 import { PaymentTransactionStatus } from '../../database/entities/payment.entity';
 import { PrintJobStatus } from '../../database/entities/print-job.entity';
 import { QueryReportsDto, ReportExportFormat } from './dto';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
+import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import {
   OPERATING_MODE_SELECT,
@@ -63,7 +70,10 @@ import { normalizeBusinessDayStartHour } from '../../common/utils/event-schedule
 import type { PfandReturnLine } from '../../database/entities/pfand-return.entity';
 import {
   buildVatReport,
+  roundingCentsByRate,
+  tipsForVat,
   type RefundCompositionRecord,
+  type RoundingItemRow,
   type VatReport,
 } from './vat-report';
 
@@ -86,6 +96,17 @@ export interface SalesReport {
   cancelledOrders: number;
   /** cancelledOrders / (totalOrders + cancelledOrders), in percent. */
   cancellationRate: number;
+  /**
+   * Summe der Rundungszeilen (CHF 0.05, Design §3), in `totalRevenue`
+   * enthalten; EUR immer 0.
+   */
+  roundingTotal: number;
+  /**
+   * Nur wo Pfand kein Entgelt ist (Schweiz, `vatRulesFor().pfandTaxable`):
+   * Pfand eingenommen, ausgezahlt und offen — nicht in der MWST. Verfallenes
+   * Pfand wird nicht als Umsatz gebucht (offener Treuhaender-Punkt).
+   */
+  pfand?: { collected: number; refunded: number; net: number };
 }
 
 export interface ChannelReport {
@@ -216,12 +237,14 @@ const GOODWILL_TIP = `COALESCE((SELECT SUM(rf.tip_amount) FROM refunds rf WHERE 
  */
 const NET_FACTOR = `(CASE WHEN order.subtotal > 0 THEN (order.total - order.pfandTotal - order.tipAmount) / order.subtotal ELSE 0 END)`;
 /**
- * Wie `NET_FACTOR`, aber ohne die Servicegebuehr des Shops: fuer die
- * Umsatzsteuer je Satz, in der die Gebuehr eine eigene Zeile mit ihrem
- * Satz ist (`order.serviceFeeTaxRate`). Die Umsatzuebersicht rechnet die
- * Gebuehr weiter anteilig zu den Waren (sie hat dort keine eigene Zeile).
+ * Wie `NET_FACTOR`, aber ohne die Servicegebuehr des Shops und ohne die
+ * Rundung (CHF 0.05): fuer die Umsatzsteuer je Satz, in der die Gebuehr
+ * eine eigene Zeile mit ihrem Satz ist (`order.serviceFeeTaxRate`) und die
+ * Rundung wie auf dem Bon beim groessten Warenanteil steht
+ * (`roundingCentsByRate`). Die Umsatzuebersicht rechnet beides weiter
+ * anteilig zu den Waren (sie hat dort keine eigene Zeile).
  */
-const GOODS_FACTOR = `(CASE WHEN order.subtotal > 0 THEN (order.total - order.pfandTotal - order.tipAmount - order.serviceFee) / order.subtotal ELSE 0 END)`;
+const GOODS_FACTOR = `(CASE WHEN order.subtotal > 0 THEN (order.total - order.pfandTotal - order.tipAmount - order.serviceFee - order.roundingAmount) / order.subtotal ELSE 0 END)`;
 /** Noch nicht erstatteter Anteil einer Position (Kulanz nach Positionen). */
 const OPEN_SHARE = `(CASE WHEN item.quantity > 0 THEN CAST(item.quantity - item.refundedQuantity AS numeric) / item.quantity ELSE 0 END)`;
 /** Erstatteter Anteil einer Position. */
@@ -256,6 +279,8 @@ export const REPORT_MONEY_KEYS = new Set([
   'pfandCollected',
   'pfandReturned',
   'pfandBalance',
+  'pfand',
+  'roundingTotal',
   'goods',
   'deposits',
   'depositReturns',
@@ -336,6 +361,9 @@ export class ReportsService {
     private readonly configService: ConfigService,
     @InjectRepository(Organization)
     private readonly organizationRepository: Repository<Organization>,
+    /* Normalsatz des Landes fuer Servicegebuehren ohne gespeicherten Satz;
+       ohne (Tests, die den Dienst von Hand bauen) die deutschen 19 %. */
+    @Optional() private readonly taxRates?: TaxRatesService,
   ) {}
 
   /**
@@ -477,12 +505,14 @@ export class ReportsService {
         'COUNT(order.id) as "totalOrders"',
         `AVG(order.total - order.pfandTotal + ${GOODWILL_NET}) as "averageOrderValue"`,
         `SUM(order.pfandTotal + ${GOODWILL_PFAND}) as "pfandCollected"`,
+        'SUM(order.roundingAmount) as "roundingTotal"',
       ])
       .getRawOne<{
         totalRevenue: string | null;
         totalOrders: string | null;
         averageOrderValue: string | null;
         pfandCollected: string | null;
+        roundingTotal: string | null;
       }>();
 
     // Deposits paid back to guests (separate ledger), same time/event filter.
@@ -557,6 +587,20 @@ export class ReportsService {
     const pfandReturned = Number(returnsResult?.pfandReturned || 0);
     const totalOrders = Number(result?.totalOrders || 0);
     const totalConsidered = totalOrders + cancelledCount;
+    // Schweiz: Pfand ist kein Entgelt — eigene Zahlen statt MWST (Design §4a).
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+      select: { id: true, country: true },
+    });
+    const pfand = vatRulesFor(organization?.country).pfandTaxable
+      ? {}
+      : {
+          pfand: {
+            collected: round2(pfandCollected),
+            refunded: round2(pfandReturned),
+            net: round2(pfandCollected - pfandReturned),
+          },
+        };
 
     return {
       totalRevenue: Number(result?.totalRevenue || 0),
@@ -569,6 +613,8 @@ export class ReportsService {
       cancelledOrders: cancelledCount,
       cancellationRate:
         totalConsidered > 0 ? (cancelledCount / totalConsidered) * 100 : 0,
+      roundingTotal: round2(Number(result?.roundingTotal || 0)),
+      ...pfand,
     };
   }
 
@@ -684,9 +730,17 @@ export class ReportsService {
     await this.checkPermission(organizationId, user.id);
     const organization = await this.organizationRepository.findOne({
       where: { id: organizationId },
-      select: { id: true, settings: true },
+      select: { id: true, country: true, settings: true },
     });
     const vatExempt = organization?.settings?.vatExempt !== false;
+    const rules = vatRulesFor(organization?.country);
+    // Servicegebuehr ohne gespeicherten Satz: Normalsatz des Landes (DE 19).
+    const feeRate = Number(
+      this.taxRates
+        ? await this.taxRates.countryStandardRate(organization ?? {})
+        : SERVICE_FEE_TAX_RATE,
+    );
+    const feeRateSql = `COALESCE(order.serviceFeeTaxRate, ${Number.isFinite(feeRate) ? feeRate : SERVICE_FEE_TAX_RATE})`;
 
     const goodsRows = await this.soldItemsQuery(organizationId, queryDto)
       .select('item.taxRate', 'rate')
@@ -696,10 +750,7 @@ export class ReportsService {
     // Servicegebuehr des Shops: eigene Leistung mit ihrem Satz.
     const feeQb = this.orderRepository
       .createQueryBuilder('order')
-      .select(
-        `COALESCE(order.serviceFeeTaxRate, ${SERVICE_FEE_TAX_RATE})`,
-        'rate',
-      )
+      .select(feeRateSql, 'rate')
       .addSelect('SUM(order.serviceFee)', 'gross')
       .where('order.organizationId = :organizationId', { organizationId })
       .andWhere('order.status NOT IN (:...excludedStatuses)', {
@@ -708,7 +759,7 @@ export class ReportsService {
       .andWhere('order.serviceFee <> 0');
     this.applyOrderFilters(feeQb, queryDto);
     const feeRows = await feeQb
-      .groupBy(`COALESCE(order.serviceFeeTaxRate, ${SERVICE_FEE_TAX_RATE})`)
+      .groupBy(feeRateSql)
       .getRawMany<{ rate: string; gross: string | null }>();
     const depositRows = await this.soldItemsQuery(organizationId, queryDto)
       .select('COALESCE(item.depositTaxRate, 0)', 'rate')
@@ -789,18 +840,22 @@ export class ReportsService {
       );
       tipOrders.set(row.orderId, entry);
     }
-    const clubByRate = new Map<number, number>();
-    let employeeCents = 0;
-    for (const entry of tipOrders.values()) {
-      const employee = Math.min(Math.max(entry.employee, 0), entry.tip);
-      employeeCents += employee;
-      for (const [rate, value] of tipByRate(
-        entry.goods,
-        entry.tip - employee,
-      )) {
-        clubByRate.set(rate, (clubByRate.get(rate) ?? 0) + value);
-      }
-    }
+    const { clubByRate, employeeCents } = tipsForVat(
+      tipOrders.values(),
+      rules.tipsTaxable,
+    );
+
+    // Rundung (CHF 0.05) je Bestellung beim groessten Warenanteil.
+    const roundingRows = await this.soldItemsQuery(organizationId, queryDto)
+      .select('order.id', 'orderId')
+      .addSelect('order.roundingAmount', 'rounding')
+      .addSelect('order.discountAmount', 'discount')
+      .addSelect('item.taxRate', 'rate')
+      .addSelect('item.totalPrice', 'totalPrice')
+      .addSelect('item.createdAt', 'createdAt')
+      .addSelect('item.id', 'itemId')
+      .andWhere('order.roundingAmount <> 0')
+      .getRawMany<RoundingItemRow>();
 
     const tokens = await this.vatTokenFigures(
       organizationId,
@@ -810,10 +865,14 @@ export class ReportsService {
 
     return buildVatReport({
       vatExempt,
+      pfandTaxable: rules.pfandTaxable,
       tips: { clubByRate, employeeCents },
       tokens,
       sales: {
-        goodsByRate: addRateMaps(toMap(goodsRows), toMap(feeRows)),
+        goodsByRate: addRateMaps(
+          addRateMaps(toMap(goodsRows), toMap(feeRows)),
+          roundingCentsByRate(roundingRows),
+        ),
         depositsByRate: toMap(depositRows),
       },
       goodwillRefunds: refundRows.map(
@@ -1785,12 +1844,32 @@ export class ReportsService {
   private convertToCSV(data: unknown[]): string {
     if (data.length === 0) return '';
 
-    const headers = Object.keys(data[0] as Record<string, unknown>);
-    const rows = data.map((row) =>
+    // Verschachtelte Werte (Schweiz: `pfand`) als eigene Spalten `pfand.collected`.
+    const flat = data.map((row) => {
+      const out: Record<string, CsvZelle> = {};
+      for (const [key, value] of Object.entries(
+        row as Record<string, unknown>,
+      )) {
+        if (
+          value &&
+          typeof value === 'object' &&
+          !Array.isArray(value) &&
+          !(value instanceof Date)
+        ) {
+          for (const [inner, v] of Object.entries(value))
+            out[`${key}.${inner}`] = v as CsvZelle;
+        } else {
+          out[key] = value as CsvZelle;
+        }
+      }
+      return out;
+    });
+    const headers = Object.keys(flat[0]);
+    const rows = flat.map((row) =>
       headers
         .map((h) => {
           // Berichtszeilen tragen nur primitive Werte (Zahlen, Texte, null).
-          const val = (row as Record<string, CsvZelle>)[h];
+          const val = row[h];
           if (typeof val === 'string' && val.includes(',')) {
             return `"${val}"`;
           }

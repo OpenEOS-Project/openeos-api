@@ -9,6 +9,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
+import { assertOnStep, orgCurrency } from '../../common/currency';
 import { OPERATING_MODE_SELECT } from '../../common/utils/operating-mode.util';
 import { Category } from '../../database/entities/category.entity';
 import { Event } from '../../database/entities/event.entity';
@@ -21,7 +22,11 @@ import {
   UserOrganization,
 } from '../../database/entities/user-organization.entity';
 import { CreateTokenTypeDto, UpdateTokenTypeDto } from './dto';
-import { isTokensAllowed, singlePurposeProblem } from './token-rules';
+import {
+  defaultTokenKind,
+  isTokensAllowed,
+  singlePurposeProblem,
+} from './token-rules';
 
 /** Markentyp mit dem Hinweis, ob er schon gebucht wurde. */
 export type TokenTypeView = TokenType & { inUse?: boolean };
@@ -104,11 +109,13 @@ export class TokenTypesService {
     const values = await this.validated(organizationId, {
       name: dto.name.trim(),
       value: dto.value,
-      kind: dto.kind ?? 'multi_purpose',
+      // Ohne Angabe: Standard des Landes (DE Mehrzweck-, CH Wertgutschein).
+      kind: dto.kind,
       vatRate: dto.vatRate ?? null,
       eventId: dto.eventId ?? null,
       allowedCategoryIds: dto.allowedCategoryIds ?? [],
       allowedProductIds: dto.allowedProductIds ?? [],
+      valueGiven: true,
     });
     const type = this.tokenTypeRepository.create({
       organizationId,
@@ -167,7 +174,10 @@ export class TokenTypesService {
         });
       }
     }
-    const values = await this.validated(organizationId, next);
+    const values = await this.validated(organizationId, {
+      ...next,
+      valueGiven: dto.value !== undefined,
+    });
     Object.assign(type, values);
     if (dto.color !== undefined) type.color = dto.color;
     if (dto.buybackAllowed !== undefined)
@@ -232,18 +242,21 @@ export class TokenTypesService {
 
   /**
    * Prueft Veranstaltung, Artikelauswahl und Einzweckgutschein; liefert die
-   * zu speichernden Werte (Mehrzweck ohne Satz).
+   * zu speichernden Werte (Mehrzweck ohne Satz). Ohne Art gilt der
+   * Standard des Landes der Organisation.
    */
   private async validated(
     organizationId: string,
     input: {
       name: string;
       value: number;
-      kind: TokenType['kind'];
+      kind: TokenType['kind'] | undefined;
       vatRate: number | null;
       eventId: string | null;
       allowedCategoryIds: string[];
       allowedProductIds: string[];
+      /** Nennwert gesendet: auf dem Schritt pruefen (alte Werte bleiben). */
+      valueGiven: boolean;
     },
   ): Promise<{
     name: string;
@@ -254,6 +267,16 @@ export class TokenTypesService {
     allowedCategoryIds: string[];
     allowedProductIds: string[];
   }> {
+    const organization = await this.manager.findOne(Organization, {
+      where: { id: organizationId },
+      select: { id: true, settings: true, country: true },
+    });
+    // CHF: Nennwert in 0.05-Schritten (Design §3). Markenverkauf wird
+    // nicht gerundet — diese Pruefung haelt ihn auf dem Schritt.
+    if (input.valueGiven) {
+      assertOnStep(Number(input.value), orgCurrency(organization), 'value');
+    }
+    const kind = input.kind ?? defaultTokenKind();
     const categories = [...new Set(input.allowedCategoryIds)];
     const products = [...new Set(input.allowedProductIds)];
     if (input.eventId) {
@@ -313,15 +336,12 @@ export class TokenTypesService {
       }
       restrictedRates = foundProducts.map((p) => Number(p.taxRate));
     }
-    if (input.kind === 'single_purpose') {
-      const organization = await this.manager.findOne(Organization, {
-        where: { id: organizationId },
-        select: { id: true, settings: true },
-      });
+    if (kind === 'single_purpose') {
       const problem = singlePurposeProblem({
         vatRate: input.vatRate,
         vatExempt: organization?.settings?.vatExempt,
         restrictedRates,
+        country: organization?.country,
       });
       if (problem) {
         throw new BadRequestException({
@@ -335,8 +355,8 @@ export class TokenTypesService {
     return {
       name: input.name,
       value: Math.round(Number(input.value) * 100) / 100,
-      kind: input.kind,
-      vatRate: input.kind === 'single_purpose' ? Number(input.vatRate) : null,
+      kind,
+      vatRate: kind === 'single_purpose' ? Number(input.vatRate) : null,
       eventId: input.eventId,
       allowedCategoryIds: categories,
       allowedProductIds: products,

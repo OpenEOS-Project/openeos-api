@@ -14,6 +14,7 @@ import {
   Res,
   HttpStatus,
   BadRequestException,
+  ConflictException,
   NotFoundException,
   ForbiddenException,
   GoneException,
@@ -70,6 +71,7 @@ import { Public } from '../../common/decorators/public.decorator';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import { SelectedOptionDto } from '../orders/dto';
 import { CreatePaymentDto, DeviceSplitPaymentDto } from '../payments/dto';
+import { BatchQuoteDto } from '../payments/dto/batch-payment.dto';
 import { SumUpApiService } from '../sumup/sumup-api.service';
 import { assertIntegrationEnabled } from '../integrations/integration-catalog';
 import { TseSigningService } from '../tse/tse-signing.service';
@@ -94,6 +96,18 @@ import {
   orderTaxTotal,
 } from '../print-jobs/receipt-tax.util';
 import { serviceFeeOf } from '../refunds/refund-calc';
+import {
+  assertFieldsOnStep,
+  assertOnStep,
+  isOnStep,
+  orgCurrency,
+  type CurrencyDefinition,
+} from '../../common/currency';
+import { applyOrderRounding } from '../orders/order-totals';
+import {
+  vatRulesFor,
+  type CountryVatRules,
+} from '../../common/vat/country-vat-rules';
 import { assertTestPaymentAllowed } from '../../common/utils/test-payment.util';
 import { PrintJobsService } from '../print-jobs/print-jobs.service';
 import { OrdersService } from '../orders/orders.service';
@@ -111,6 +125,7 @@ import {
 } from '../../common/utils/sumup-test-mode.util';
 import { resolveOrderingMode } from '../../common/utils/ordering-mode';
 import {
+  CHARGED_PAYMENT_METHODS,
   PaymentsBatchService,
   type SettledBatch,
 } from '../payments/payments-batch.service';
@@ -443,8 +458,12 @@ export class DeviceApiController {
     const templates = await this.printTemplateRepository.find({
       where: { organizationId },
     });
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+      select: ['id', 'country'],
+    });
 
-    const templateMap = agentTemplateMap(templates);
+    const templateMap = agentTemplateMap(templates, organization?.country);
 
     return {
       data: {
@@ -665,7 +684,7 @@ export class DeviceApiController {
   @ApiOperation({
     summary: 'Create a new order from device',
     description:
-      'Tischbetrieb je Gerät und Veranstaltung (Spezifikation §2.3). Mit `clientRequestId` idempotent: eine Wiederholung liefert die bestehende Bestellung mit HTTP 200, ohne erneuten Küchenbon. Mit `payment` werden Bestellung und Zahlung in einer Transaktion gebucht; im Kassiermodus `immediate` ist das Pflicht (sonst 400 ORDER_PAYMENT_REQUIRED) — Küchenbon und Stationen bekommen die Bestellung dann erst nach der Zahlung.',
+      'Tischbetrieb je Gerät und Veranstaltung (Spezifikation §2.3). Mit `clientRequestId` idempotent: eine Wiederholung liefert die bestehende Bestellung mit HTTP 200, ohne erneuten Küchenbon. Mit `payment` werden Bestellung und Zahlung in einer Transaktion gebucht; im Kassiermodus `immediate` ist das Pflicht (sonst 400 ORDER_PAYMENT_REQUIRED) — Küchenbon und Stationen bekommen die Bestellung dann erst nach der Zahlung. Mit `payment` trägt die Antwort `paymentReplayed`: `true`, wenn die Zahlung (z. B. bei einer Wiederholung mit derselben `clientRequestId`) schon gebucht war und nichts neu gebucht wurde. Ist die Transaktions-ID einer Karten-/SumUp-Zahlung in der Organisation schon gebucht (z. B. dieselbe Anlage noch einmal ohne `clientRequestId`): 409 PAYMENT_TRANSACTION_ALREADY_BOOKED — keine Bestellung, keine Zahlung, kein Küchenbon.',
   })
   @WithOperator()
   async createOrder(
@@ -747,6 +766,14 @@ export class DeviceApiController {
         createDto.payment.paymentMethod,
       );
     }
+    // CHF: Trinkgeld und eingetippter Rabatt in 0.05-Schritten (Design §3);
+    // die Zahlung prueft PaymentsBatchService.settle. Mit schon belasteter
+    // Karte (SumUp, fremdes Kartengeraet) nie ablehnen: settle bucht wie
+    // belastet und markiert die Bestellung zur Pruefung.
+    const orderOffStep = await this.orderInputsOffStep(
+      organizationId,
+      createDto,
+    );
 
     // Bestellung, Positionen, Bestand und Summen in einer Transaktion:
     // scheitert eine Position (Bestand, Produkt), bleibt keine leere
@@ -821,6 +848,9 @@ export class DeviceApiController {
               organization?.settings,
             );
 
+          // Laenderregeln (Schweiz: Pfand und Trinkgeld ohne MWST).
+          const vatRules = vatRulesFor(organization?.country);
+
           const stockChanges: Product[] = [];
           if (createDto.items && createDto.items.length > 0) {
             for (const itemDto of createDto.items) {
@@ -831,12 +861,15 @@ export class DeviceApiController {
                 chargePfand,
                 stockChanges,
                 attribution,
+                vatRules,
               );
             }
             await this.recalculateOrderTotals(
               manager,
               order.id,
               organization?.settings?.vatExempt,
+              vatRules,
+              orgCurrency(organization),
             );
           }
 
@@ -854,7 +887,9 @@ export class DeviceApiController {
 
           // Zahlung gleich mit: Bestellung und Zahlung gelingen zusammen
           // oder gar nicht. Die neue Bestellung ist die letzte (Trinkgeld,
-          // erhaltenes Bargeld).
+          // erhaltenes Bargeld). Eine schon gebuchte Transaktions-ID
+          // (Karte/SumUp) wirft hier 409 PAYMENT_TRANSACTION_ALREADY_BOOKED:
+          // die Transaktion rollt Bestellung, Positionen und Bestand zurueck.
           if (createDto.payment) {
             const { orderIds: others = [], ...payment } = createDto.payment;
             const settled = await this.paymentsBatchService.settle(
@@ -869,7 +904,28 @@ export class DeviceApiController {
                 ],
               },
               attribution,
+              {
+                requestId: clientRequestId ?? undefined,
+                offStep: orderOffStep,
+              },
             );
+            // Eine neue Bestellung kann nicht Teil einer frueheren Buchung
+            // sein: nie eine unbezahlte Bestellung als „schon gebucht“
+            // anlegen — wie frueher 409, alles wird zurueckgerollt (kein
+            // Kuechenbon).
+            if (settled.replayed) {
+              throw new ConflictException({
+                code: ErrorCodes.ORDER_ALREADY_PAID,
+                reason: ErrorReasons.ORDER_ALREADY_PAID,
+                message:
+                  'Diese Zahlung ist schon für andere Bestellungen gebucht. Lade die offenen Bestellungen neu.',
+                params: {
+                  orderIds: [
+                    ...new Set(settled.payments.map((p) => p.orderId)),
+                  ],
+                },
+              });
+            }
             const paidOrder =
               settled.orders.find((o) => o.id === completeOrder.id) ??
               completeOrder;
@@ -1092,6 +1148,10 @@ export class DeviceApiController {
     return {
       data: Object.assign(completeOrder, {
         tseTransactions: collectTseViews(orderTse, created.settled),
+        // Mit Zahlung: war sie schon gebucht (Wiederholung), nichts neu.
+        ...(created.settled
+          ? { paymentReplayed: created.settled.replayed === true }
+          : {}),
       }),
     };
   }
@@ -1112,7 +1172,16 @@ export class DeviceApiController {
       (existing.paymentStatus === PaymentStatus.UNPAID ||
         existing.paymentStatus === PaymentStatus.PARTLY_PAID) &&
       !existing.closedWithoutPaymentAt;
-    if (!createDto.payment || !open) return existing;
+    if (!createDto.payment) return existing;
+    // Schon bezahlt (haeufigste Wiederholung): die Zahlung der ersten
+    // Anfrage ist gebucht, nichts neu.
+    if (!open) {
+      return Object.assign(existing, {
+        paymentReplayed:
+          existing.paymentStatus === PaymentStatus.PAID ||
+          existing.paymentStatus === PaymentStatus.REFUNDED,
+      });
+    }
 
     const organizationId = requireOrganization(device);
     const { orderIds: others = [], ...payment } = createDto.payment;
@@ -1126,6 +1195,9 @@ export class DeviceApiController {
           orderIds: [...others.filter((id) => id !== existing.id), existing.id],
         },
         attribution,
+        // Dieselbe Anlage: war ihre Zahlung schon gebucht (Unterdeckung
+        // einer belasteten Karte), wird nichts erneut gebucht.
+        { requestId: createDto.clientRequestId ?? undefined },
       ),
     );
     await this.paymentsBatchService.afterCommit(organizationId, settled, {
@@ -1136,7 +1208,32 @@ export class DeviceApiController {
     const order = settled.orders.find((o) => o.id === existing.id) ?? existing;
     return Object.assign(order, {
       tseTransactions: collectTseViews(null, settled),
+      // Die Zahlung der ersten Anfrage war schon gebucht: nichts neu.
+      paymentReplayed: settled.replayed === true,
     });
+  }
+
+  @DeviceCapability(DeviceCapabilityName.SALES)
+  @Post('orders/quote')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Quote the payable total of open orders (books nothing)',
+    description:
+      'Design §3: die Kasse rechnet den Zahlbetrag nicht selbst. Sie fragt ihn hier ab (dieselbe Rechnung wie `POST /device-api/payments/batch`: Rabatt von hinten verteilt, jede Bestellung neu gerundet, Trinkgeld auf die letzte, Wertmarken zuerst), kassiert genau `due` — bei SumUp vor der Buchung am Lesegerät — und schickt ihn als `expectedTotal` mit. Antwort: `{ orders: [{ id, total, roundingAmount }], due, tip, tokenAmount, currency }`. Nichts wird gesperrt oder gespeichert. Fehler wie bei der Sammelzahlung (404, 400 storniert, 409 ORDER_ALREADY_PAID, 400 AMOUNT_NOT_ON_STEP).',
+  })
+  @WithOperator()
+  async quoteOrders(
+    @CurrentDevice() device: Device,
+    @Body() dto: BatchQuoteDto,
+    @CurrentOperator() operator: Operator | null = null,
+  ) {
+    const organizationId = requireOrganization(device);
+    if (Number(dto.discountAmount || 0) > 0) {
+      assertOperatorMay(operator, 'discount');
+    }
+    return {
+      data: await this.paymentsBatchService.quoteBatch(organizationId, dto),
+    };
   }
 
   @DeviceCapability(DeviceCapabilityName.SALES)
@@ -1178,6 +1275,14 @@ export class DeviceApiController {
     assertTestPaymentAllowed(createDto.paymentMethod, [order]);
 
     const remainingAmount = Number(order.total) - Number(order.paidAmount);
+    // CHF: freier Teilbetrag und erhaltenes Bargeld in 0.05-Schritten —
+    // auch der Rest: die Teilung nach Positionen rundet ihre Teile, jeder
+    // offene Betrag liegt auf dem Schritt.
+    const currency = await this.currencyOf(organizationId);
+    assertOnStep(createDto.amount, currency, 'amount');
+    if (createDto.amountReceived !== undefined) {
+      assertOnStep(createDto.amountReceived, currency, 'amountReceived');
+    }
     if (createDto.amount > remainingAmount + 0.01) {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
@@ -1305,6 +1410,11 @@ export class DeviceApiController {
       createDto.paymentMethod,
     );
     const provider = this.getProviderForMethod(createDto.paymentMethod);
+    // CHF: Teile auf 0.05 gerundet, erhaltenes Bargeld ebenso.
+    const currency = await this.currencyOf(organizationId);
+    if (createDto.amountReceived !== undefined) {
+      assertOnStep(createDto.amountReceived, currency, 'amountReceived');
+    }
 
     /* Pruefen und Buchen in einer Transaktion mit gesperrter Bestellung:
        zwei Kassen, die gleichzeitig dieselben Positionen kassieren, sehen
@@ -1347,6 +1457,7 @@ export class DeviceApiController {
           locked,
           createDto.items,
           createDto.amount,
+          currency,
         );
         await this.assertSumUpAllowedForOrder(locked, createDto.paymentMethod);
 
@@ -1523,7 +1634,7 @@ export class DeviceApiController {
   @ApiOperation({
     summary: 'Initiate SumUp checkout on linked card reader',
     description:
-      'Im Testmodus der Veranstaltung abgelehnt (400 SUMUP_DISABLED_IN_TEST_MODE): Testbestellungen lösen keine echten Kartenzahlungen aus. Status und Abbruch bleiben erreichbar.',
+      'Kassiert in der Währung der Organisation; `currency` im Body ist veraltet und wird ignoriert. Im Testmodus der Veranstaltung abgelehnt (400 SUMUP_DISABLED_IN_TEST_MODE): Testbestellungen lösen keine echten Kartenzahlungen aus. Status und Abbruch bleiben erreichbar.',
   })
   @WithOperator()
   async initiateSumupCheckout(
@@ -1564,11 +1675,17 @@ export class DeviceApiController {
       });
     }
 
+    // Waehrung der Organisation, nie die der Kasse: `body.currency` ist
+    // veraltet und wird ignoriert (aeltere Kassen schicken fest `EUR`).
+    // Der Betrag liegt auf dem Schritt der Waehrung (CHF 0.05), bevor die
+    // Karte belastet wird.
+    const currency = orgCurrency(organization);
+    assertOnStep(body.amount, currency, 'amount');
     const result = await this.sumupApiService.initiateCheckout(
       sumupSettings.apiKey,
       sumupSettings.merchantCode,
       readerId,
-      { amount: body.amount, currency: body.currency || 'EUR' },
+      { amount: body.amount, currency: currency.code },
     );
 
     return { data: result };
@@ -2083,6 +2200,8 @@ export class DeviceApiController {
     chargePfand: boolean,
     stockChanges: Product[],
     attribution: Attribution,
+    /** Laenderregeln: in der Schweiz ist Pfand kein Entgelt (Satz 0). */
+    vatRules: CountryVatRules,
   ): Promise<OrderItem> {
     const productRepository = manager.getRepository(Product);
     const orderItemRepository = manager.getRepository(OrderItem);
@@ -2138,7 +2257,7 @@ export class DeviceApiController {
     const pfandTypeId = depositAmount > 0 ? product.pfandTypeId : null;
     // Steuersatz des Pfands festhalten (Teil des Entgelts, Satz der Pfandart).
     const depositTaxRate =
-      depositAmount > 0 ? pfandVatRate(product.pfandType) : null;
+      depositAmount > 0 ? pfandVatRate(product.pfandType, vatRules) : null;
 
     // Determine the next sort order
     const existingItems = await orderItemRepository.count({
@@ -2196,6 +2315,8 @@ export class DeviceApiController {
     manager: EntityManager,
     orderId: string,
     vatExempt: boolean | undefined,
+    vatRules: CountryVatRules,
+    currency: CurrencyDefinition,
   ): Promise<void> {
     const order = await manager.findOne(Order, {
       where: { id: orderId },
@@ -2226,12 +2347,8 @@ export class DeviceApiController {
       subtotal,
     );
     order.discountAmount = effectiveDiscount;
-    order.total =
-      subtotal -
-      effectiveDiscount +
-      Number(order.tipAmount || 0) +
-      pfandTotal +
-      Number(order.serviceFee || 0);
+    // CHF vor dem Trinkgeld auf 0.05 gerundet (Rundungszeile, Design §3).
+    applyOrderRounding(order, currency);
 
     // Wie in OrdersService.recalculateOrderTotals: enthaltene Steuer,
     // dieselbe Rechnung wie auf dem Bon.
@@ -2239,7 +2356,9 @@ export class DeviceApiController {
       order.items,
       effectiveDiscount,
       vatExempt,
+      vatRules,
       serviceFeeOf(order),
+      order.roundingAmount,
     );
 
     await manager.save(order);
@@ -2294,6 +2413,49 @@ export class DeviceApiController {
         select: OPERATING_MODE_SELECT,
       }),
     );
+  }
+
+  private async currencyOf(
+    organizationId: string,
+  ): Promise<CurrencyDefinition> {
+    return orgCurrency(
+      await this.organizationRepository.findOne({
+        where: { id: organizationId },
+        select: { id: true, settings: true },
+      }),
+    );
+  }
+
+  /**
+   * CHF: Trinkgeld und Rabatt einer neuen Bestellung in 0.05-Schritten —
+   * 400 AMOUNT_NOT_ON_STEP, solange kein Geld geflossen ist. Mit schon
+   * belasteter Karte (`CHARGED_PAYMENT_METHODS`) keine Ablehnung: liefert
+   * die Werte ausserhalb des Schritts, settle bucht und markiert sie.
+   */
+  private async orderInputsOffStep(
+    organizationId: string,
+    dto: Pick<CreateDeviceOrderDto, 'tipAmount' | 'discountAmount' | 'payment'>,
+  ): Promise<Record<string, number>> {
+    if (!dto.tipAmount && !dto.discountAmount) return {};
+    const currency = await this.currencyOf(organizationId);
+    if (
+      !dto.payment ||
+      !CHARGED_PAYMENT_METHODS.has(dto.payment.paymentMethod)
+    ) {
+      assertFieldsOnStep(dto, ['tipAmount', 'discountAmount'], currency);
+      return {};
+    }
+    const off: Record<string, number> = {};
+    if (dto.tipAmount && !isOnStep(dto.tipAmount, currency.roundingStep)) {
+      off.orderTipAmount = dto.tipAmount;
+    }
+    if (
+      dto.discountAmount &&
+      !isOnStep(dto.discountAmount, currency.roundingStep)
+    ) {
+      off.orderDiscountAmount = dto.discountAmount;
+    }
+    return off;
   }
 
   /** 403 ORDER_ONLY_MODE, wenn die Organisation „Nur Bons“ nutzt. */

@@ -66,6 +66,8 @@ export const ErrorCodes = {
   SUMUP_API_ERROR: 'SUMUP_API_ERROR',
   // SumUp rejected the stored API key / merchant code (upstream 401/403).
   SUMUP_INVALID_CREDENTIALS: 'SUMUP_INVALID_CREDENTIALS',
+  // The SumUp merchant account books in another currency than the org.
+  SUMUP_CURRENCY_MISMATCH: 'SUMUP_CURRENCY_MISMATCH',
 
   // Integration Errors
   INTEGRATION_NOT_FOUND: 'INTEGRATION_NOT_FOUND',
@@ -80,6 +82,20 @@ export const ErrorCodes = {
   ORDER_ONLY_MODE: 'ORDER_ONLY_MODE',
   // Wertmarken in Deutschland nur mit aktiver Cloud-TSE (Kassenfunktion).
   TSE_REQUIRED_FOR_TOKENS: 'TSE_REQUIRED_FOR_TOKENS',
+
+  // Betrag nicht auf dem Schritt der Waehrung (CHF 0.05) — 400,
+  // params.field und params.step (Design §3)
+  AMOUNT_NOT_ON_STEP: 'AMOUNT_NOT_ON_STEP',
+  // Sammelzahlung: `expectedTotal` (der kassierte, vom Server genannte
+  // Betrag) passt nicht mehr zum Zahlbetrag — 409, params.due und
+  // params.expected. Nur fuer Zahlarten ohne geflossenes Geld (Bar);
+  // schon belastete Karten werden gebucht und markiert (Design §3).
+  PAYABLE_TOTAL_MISMATCH: 'PAYABLE_TOTAL_MISMATCH',
+  // Karte/SumUp: diese Transaktions-ID ist in der Organisation schon
+  // gebucht — fuer Bestellungen, die die Anfrage nicht (alle) abdeckt. Eine
+  // Belastung wird nie zweimal gebucht — 409, params.providerTransactionId,
+  // nichts gebucht (beim Anlegen mit Zahlung auch keine Bestellung).
+  PAYMENT_TRANSACTION_ALREADY_BOOKED: 'PAYMENT_TRANSACTION_ALREADY_BOOKED',
 
   // Stripe Errors
   STRIPE_NOT_CONFIGURED: 'STRIPE_NOT_CONFIGURED',
@@ -250,6 +266,8 @@ export const ErrorMessages: Record<ErrorCode, string> = {
   [ErrorCodes.SUMUP_API_ERROR]: 'SumUp API Fehler',
   [ErrorCodes.SUMUP_INVALID_CREDENTIALS]:
     'SumUp hat die Zugangsdaten abgelehnt. Bitte API-Schlüssel und Händlercode prüfen.',
+  [ErrorCodes.SUMUP_CURRENCY_MISMATCH]:
+    'Das SumUp-Konto rechnet in einer anderen Währung als die Organisation.',
 
   [ErrorCodes.INTEGRATION_NOT_FOUND]: 'Integration nicht gefunden',
   [ErrorCodes.INTEGRATION_DISABLED]: 'Integration ist nicht aktiviert',
@@ -331,6 +349,12 @@ export const ErrorMessages: Record<ErrorCode, string> = {
   [ErrorCodes.DSFINVK_NO_CLOSINGS]:
     'Für diesen Zeitraum gibt es keinen Kassenabschluss',
   [ErrorCodes.CASHBOOK_AMOUNT_INVALID]: 'Bitte gib einen gültigen Betrag an',
+  [ErrorCodes.AMOUNT_NOT_ON_STEP]:
+    'Der Betrag muss ein Vielfaches der kleinsten Münze sein',
+  [ErrorCodes.PAYABLE_TOTAL_MISMATCH]:
+    'Der zu zahlende Betrag hat sich geändert – bitte den neuen Betrag kassieren',
+  [ErrorCodes.PAYMENT_TRANSACTION_ALREADY_BOOKED]:
+    'Diese Kartenzahlung ist schon gebucht und wurde nicht noch einmal gebucht',
   [ErrorCodes.CASHBOOK_TYPE_INVALID]: 'Unbekannte Kassenbuch-Buchung',
   [ErrorCodes.WEBHOOKS_DISABLED]:
     'Webhooks sind auf diesem Server ausgeschaltet',
@@ -400,6 +424,8 @@ export const ErrorReasons = {
   COUNTRY_INVALID: 'COUNTRY_INVALID',
   COUNTRY_REQUIRED: 'COUNTRY_REQUIRED',
   COUNTRY_UNCHANGED: 'COUNTRY_UNCHANGED',
+  CURRENCY_LOCKED: 'CURRENCY_LOCKED',
+  CURRENCY_NOT_ALLOWED: 'CURRENCY_NOT_ALLOWED',
   CURRENT_PASSWORD_REQUIRED: 'CURRENT_PASSWORD_REQUIRED',
   DEPOSIT_RETURN_AMOUNT_INVALID: 'DEPOSIT_RETURN_AMOUNT_INVALID',
   DEPOSIT_RETURN_NOT_FOUND: 'DEPOSIT_RETURN_NOT_FOUND',
@@ -551,6 +577,8 @@ export const ErrorReasons = {
   ORGANIZATION_NOT_FOUND: 'ORGANIZATION_NOT_FOUND',
   ORGANIZATION_NOT_SPECIFIED: 'ORGANIZATION_NOT_SPECIFIED',
   ORGANIZATION_PURGE_BLOCKED: 'ORGANIZATION_PURGE_BLOCKED',
+  TAX_RATE_INVALID: 'TAX_RATE_INVALID',
+  TAX_RATE_NOT_FOUND: 'TAX_RATE_NOT_FOUND',
   ORGANIZATION_PURGE_CONFIRMATION_MISMATCH:
     'ORGANIZATION_PURGE_CONFIRMATION_MISMATCH',
   ORGANIZATION_READ_ONLY: 'ORGANIZATION_READ_ONLY',
@@ -558,6 +586,8 @@ export const ErrorReasons = {
   PAIRING_CODE_EXPIRED: 'PAIRING_CODE_EXPIRED',
   PAIRING_CODE_UNAVAILABLE: 'PAIRING_CODE_UNAVAILABLE',
   PASSWORD_INCORRECT: 'PASSWORD_INCORRECT',
+  // Sammelzahlung: `expectedTotal` passt nicht (mehr) zum Zahlbetrag (409).
+  PAYABLE_TOTAL_MISMATCH: 'PAYABLE_TOTAL_MISMATCH',
   PAYMENT_ALREADY_REFUNDED: 'PAYMENT_ALREADY_REFUNDED',
   PAYMENT_AMOUNT_MISMATCH: 'PAYMENT_AMOUNT_MISMATCH',
   PAYMENT_EXCEEDS_REMAINING: 'PAYMENT_EXCEEDS_REMAINING',
@@ -567,6 +597,8 @@ export const ErrorReasons = {
   PAYMENT_METHOD_UNSUPPORTED: 'PAYMENT_METHOD_UNSUPPORTED',
   PAYMENT_NOT_FOUND: 'PAYMENT_NOT_FOUND',
   PAYMENT_NOT_REFUNDABLE: 'PAYMENT_NOT_REFUNDABLE',
+  // Transaktions-ID einer Karten-/SumUp-Zahlung schon gebucht (409).
+  PAYMENT_TRANSACTION_ALREADY_BOOKED: 'PAYMENT_TRANSACTION_ALREADY_BOOKED',
   PENDING_DEVICE_LIMIT_REACHED: 'PENDING_DEVICE_LIMIT_REACHED',
   PERMISSIONS_EXCEED_OWN: 'PERMISSIONS_EXCEED_OWN',
   PIN_ALREADY_IN_USE: 'PIN_ALREADY_IN_USE',

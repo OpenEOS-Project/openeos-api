@@ -64,13 +64,22 @@ import { EmailService } from '../email/email.service';
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { GatewayService } from '../gateway/gateway.service';
 import { orderTaxTotal } from '../print-jobs/receipt-tax.util';
-import { serviceFeeOf, serviceFeeTaxRateFor } from '../refunds/refund-calc';
+import { SERVICE_FEE_TAX_RATE, serviceFeeOf } from '../refunds/refund-calc';
 import { saveOrderWithNumbers } from '../orders/order-numbering';
 import { findTableIdByLabel } from '../tables/table-lookup';
 import { escapeHtml } from '../email/email-template';
 import { assertTestEventOrderLimitNotReached } from '../../common/utils/test-event-order-limit.util';
 import { assertLegalInfoComplete } from '../organizations/legal/legal-settings.util';
 import { TseSigningService } from '../tse/tse-signing.service';
+import { TaxRatesService } from '../tax-rates/tax-rates.service';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
+import {
+  currencyOf,
+  formatMoney,
+  orgCurrency,
+  roundToStep,
+} from '../../common/currency';
+import { payableBeforeRounding } from '../orders/order-totals';
 import type { TseReceiptView } from '../tse/tse-view';
 import { withdrawalUrl } from './shop-withdrawal.service';
 import {
@@ -136,6 +145,9 @@ export class EventsShopCheckoutController {
     // Cloud-TSE: Kassenbeleg der Online-Zahlung (ohne aktive TSE nichts).
     @Optional()
     private readonly tseSigning?: TseSigningService,
+    // Normalsatz des Landes fuer die Servicegebuehr (ohne: 19 %, Tests).
+    @Optional()
+    private readonly taxRates?: TaxRatesService,
   ) {}
 
   private get eventPhase(): EventPhaseService {
@@ -467,7 +479,17 @@ export class EventsShopCheckoutController {
     const rawFee = event.settings?.shop?.serviceFee;
     const serviceFee =
       typeof rawFee === 'number' && rawFee > 0 ? Number(rawFee.toFixed(2)) : 0;
-    const totalAmount = Number((itemsTotal + serviceFee).toFixed(2));
+    // Belastet wird der gerundete Betrag (CHF 0.05, Design §3); die
+    // Bestellung traegt die Differenz als Rundungszeile.
+    const totalAmount = roundToStep(
+      payableBeforeRounding({
+        subtotal: itemsTotal,
+        discountAmount: 0,
+        pfandTotal: 0,
+        serviceFee,
+      }),
+      orgCurrency(organization).roundingStep,
+    );
 
     const fulfillmentType =
       body.fulfillmentType === ShopCheckoutFulfillment.TABLE_SERVICE
@@ -689,11 +711,9 @@ export class EventsShopCheckoutController {
         }),
       ]);
 
-      const formatAmount = (value: number) =>
-        new Intl.NumberFormat('de-DE', {
-          style: 'currency',
-          currency: checkout.currency || 'EUR',
-        }).format(value);
+      // Format der Waehrung wie Kasse und Bon (CHF „CHF 12.35“).
+      const currency = currencyOf(checkout.currency);
+      const formatAmount = (value: number) => formatMoney(value, currency);
 
       const rows = checkout.items
         .map((item) => {
@@ -723,6 +743,17 @@ export class EventsShopCheckoutController {
           </tr>`
           : '';
 
+      // Rundung (CHF 0.05, Design §3): ohne sie passen die Zeilen nicht
+      // zum belasteten Gesamtbetrag (bis 0.02 Unterschied).
+      const rounding = Number(order.roundingAmount || 0);
+      const roundingRow =
+        rounding !== 0
+          ? `<tr>
+            <td style="padding: 4px 8px 4px 0; color: #666;">Rundung</td>
+            <td style="padding: 4px 0; text-align: right;">${formatAmount(rounding)}</td>
+          </tr>`
+          : '';
+
       const name = [
         checkout.customerName?.firstName,
         checkout.customerName?.lastName,
@@ -738,7 +769,7 @@ export class EventsShopCheckoutController {
         eventName: event?.name || 'Event',
         orderNumber: order.orderNumber,
         tableNumber: checkout.tableNumber,
-        itemsHtml: `<table style="width: 100%; border-collapse: collapse; font-size: 14px;">${rows}${feeRow}</table>`,
+        itemsHtml: `<table style="width: 100%; border-collapse: collapse; font-size: 14px;">${rows}${feeRow}${roundingRow}</table>`,
         totalFormatted: formatAmount(Number(checkout.totalAmount)),
         // Widerrufsfunktion (§ 356a BGB) nur, wenn der Verein sie anbietet.
         withdrawalUrl:
@@ -788,14 +819,34 @@ export class EventsShopCheckoutController {
       ? await this.categoryRepository.find({ where: { id: In(categoryIds) } })
       : [];
 
+    // `total` ist der bei SumUp belastete Betrag (gerundet, Design §3); die
+    // Rundung ist seine Differenz zu Ware + Gebuehr (gleiche Rechnung wie in
+    // createCheckout). Checkouts von vor der Rundung ergeben 0.
+    const total = Number(checkout.totalAmount);
+    const fee = Number(checkout.serviceFee || 0);
+    const subtotal = payableBeforeRounding({
+      subtotal: checkout.items.reduce(
+        (acc, i) =>
+          acc + lineUnitPrice(Number(i.unitPrice), i.options) * i.quantity,
+        0,
+      ),
+      discountAmount: 0,
+      pfandTotal: 0,
+      serviceFee: 0,
+    });
+    const rounding = Math.round((total - fee - subtotal) * 100) / 100 || 0;
+    // Steuer, Laenderregeln und Satz der Servicegebuehr haengen an der
+    // Organisation (Normalsatz ihres Landes, heute).
     const organization = await this.organizationRepository.findOne({
       where: { id: checkout.organizationId },
       select: ['id', 'settings', 'country'],
     });
-
-    const total = Number(checkout.totalAmount);
-    const fee = Number(checkout.serviceFee || 0);
-    const subtotal = Number((total - fee).toFixed(2));
+    const serviceFeeTaxRate =
+      fee > 0
+        ? this.taxRates && organization
+          ? await this.taxRates.countryStandardRate(organization)
+          : SERVICE_FEE_TAX_RATE
+        : null;
     const feeNote =
       fee > 0 ? ` · Servicegebühr: ${fee.toFixed(2)} ${checkout.currency}` : '';
 
@@ -839,14 +890,14 @@ export class EventsShopCheckoutController {
         fulfillmentType: orderFulfillmentType,
         source: OrderSource.ONLINE,
         subtotal,
+        roundingAmount: rounding,
         total,
         paidAmount: total,
         tipAmount: 0,
         // Eigene Leistung des Vereins mit eigenem Satz (Bon, Kassenbeleg,
         // DSFinV-K), nicht anteilig in den Waren.
         serviceFee: fee,
-        serviceFeeTaxRate:
-          fee > 0 ? serviceFeeTaxRateFor(organization?.country) : null,
+        serviceFeeTaxRate,
         discountAmount: 0,
         // Wird nach dem Anlegen der Positionen berechnet (unten).
         taxTotal: 0,
@@ -912,7 +963,9 @@ export class EventsShopCheckoutController {
       items,
       0,
       organization?.settings?.vatExempt,
+      vatRulesFor(organization?.country),
       serviceFeeOf(order),
+      order.roundingAmount,
     );
     await this.orderRepository.save(order);
 

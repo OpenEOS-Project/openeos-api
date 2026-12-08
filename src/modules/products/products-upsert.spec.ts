@@ -4,6 +4,9 @@ import type { Repository } from 'typeorm';
 import { Category, Product } from '../../database/entities';
 import type { User } from '../../database/entities';
 import type { GatewayService } from '../gateway/gateway.service';
+import type { TaxRate } from '../../database/entities/tax-rate.entity';
+import { seededTaxRatesService } from '../tax-rates/testing/seeded-tax-rates';
+import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { ProductsService, type ProductUpsertBatch } from './products.service';
 
 /**
@@ -21,11 +24,24 @@ const user = { id: 'user-1' } as User;
 
 type Row = Record<string, unknown>;
 
+const DE_SEED = [
+  { country: 'DE', rate: 19, labelKey: 'standard', validFrom: '2007-01-01' },
+  { country: 'DE', rate: 7, labelKey: 'reduced', validFrom: '2007-01-01' },
+  {
+    country: 'DE',
+    rate: 0,
+    labelKey: 'zeroNotTaxable',
+    validFrom: '2007-01-01',
+  },
+] as unknown as TaxRate[];
+
 function setup(
   options: {
     settings?: Record<string, unknown>;
     country?: string | null;
     membership?: Row | null;
+    /** Saetze aller Laender aus der Migration (statt nur DE). */
+    seeded?: boolean;
   } = {},
 ) {
   const committed = { categories: [] as Row[], products: [] as Row[] };
@@ -111,6 +127,11 @@ function setup(
     {} as never,
     {} as never,
     gateway as unknown as GatewayService,
+    options.seeded
+      ? seededTaxRatesService()
+      : new TaxRatesService({
+          find: () => Promise.resolve(DE_SEED),
+        } as unknown as Repository<TaxRate>),
   );
   return { service, committed, transaction, gateway };
 }
@@ -212,6 +233,32 @@ describe('ProductsService.upsertMany', () => {
     expect(committed.products).toHaveLength(0);
   });
 
+  it('refuses CHF prices off the 0.05 step before writing anything', async () => {
+    const { service, committed, transaction } = setup({
+      seeded: true,
+      country: 'CH',
+      settings: { vatExempt: false, currency: 'CHF' },
+    });
+    await expect(
+      service.upsertMany(
+        EVENT,
+        batch({
+          newCategories: [],
+          create: [{ dto: { name: 'A', price: 4.35, categoryId: CAT } }],
+          update: [{ id: PROD, dto: { price: 4.32 } }],
+        }),
+        user,
+      ),
+    ).rejects.toMatchObject({
+      response: {
+        code: 'AMOUNT_NOT_ON_STEP',
+        params: { field: 'price', step: 0.05 },
+      },
+    });
+    expect(transaction).not.toHaveBeenCalled();
+    expect(committed.products).toHaveLength(0);
+  });
+
   it('checks the products permission first', async () => {
     const { service, transaction } = setup({
       membership: { role: 'member', permissions: {} },
@@ -232,5 +279,32 @@ describe('ProductsService.upsertMany', () => {
     expect(await setup({ settings: {} }).service.allowedTaxRates(ORG)).toEqual([
       0,
     ]);
+  });
+
+  it('hides the special rate (3.8 %, accommodation) from Swiss products', async () => {
+    const swiss = setup({
+      seeded: true,
+      country: 'CH',
+      settings: { vatExempt: false },
+    });
+    expect(await swiss.service.allowedTaxRates(ORG)).toEqual([8.1, 2.6, 0]);
+    await expect(
+      swiss.service.upsertMany(
+        EVENT,
+        batch({
+          newCategories: [],
+          create: [
+            {
+              dto: { name: 'Zimmer', price: 80, taxRate: 3.8, categoryId: CAT },
+            },
+          ],
+          update: [],
+        }),
+        user,
+      ),
+    ).rejects.toMatchObject({
+      response: { reason: 'TAX_RATE_NOT_ALLOWED', params: { rate: 3.8 } },
+    });
+    expect(swiss.transaction).not.toHaveBeenCalled();
   });
 });
