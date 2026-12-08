@@ -1487,7 +1487,8 @@ export function paymentReceiptData(
 /**
  * Kopie der Positionen fuer die DSFinV-K (Bonpos, Bonpos_Zusatzinfo): je
  * Position Name, Menge, Stueckpreis inkl. Optionen, Satz, Pfand, Artikel,
- * Warengruppe und Optionen (Varianten).
+ * Warengruppe und Optionen (Varianten; abgewaehlte Zutaten mit
+ * `excluded: true`).
  */
 export function snapshotItems(
   items: OrderItem[] | undefined,
@@ -1512,6 +1513,9 @@ export function snapshotItems(
         group: o.group,
         option: o.option,
         priceModifier: Number(o.priceModifier) || 0,
+        // Abgewaehlte Zutat: nur dann gesetzt, damit Kopien ohne
+        // abgewaehlte Zutaten unveraendert bleiben.
+        ...(o.excluded === true ? { excluded: true } : {}),
       })),
     }));
 }
