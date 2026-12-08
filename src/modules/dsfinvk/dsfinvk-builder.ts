@@ -299,10 +299,25 @@ function itemSnapshot(raw: Record<string, unknown>): ItemSnapshot {
     productId: str(raw.productId),
     categoryId: str(raw.categoryId),
     categoryName: str(raw.categoryName),
-    options: arr(raw.options).map((o) => ({
-      name: [str(o.group), str(o.option)].filter(Boolean).join(': '),
-      cents: cents(o.priceModifier),
-    })),
+    options: arr(raw.options).map(optionSnapshot),
+  };
+}
+
+/**
+ * Option einer Position fuer Bonpos_Zusatzinfo. Abgewaehlte Zutaten
+ * (`excluded`) heissen wie auf Bon und Kuechenzettel „ohne <Zutat>“ und
+ * haben nie einen Preis; sonst „<Gruppe>: <Option>“ mit Aufpreis.
+ */
+function optionSnapshot(o: Record<string, unknown>): {
+  name: string;
+  cents: number;
+} {
+  if (o.excluded === true) {
+    return { name: `ohne ${str(o.option) || str(o.group)}`, cents: 0 };
+  }
+  return {
+    name: [str(o.group), str(o.option)].filter(Boolean).join(': '),
+    cents: cents(o.priceModifier),
   };
 }
 
