@@ -1,3 +1,4 @@
+import type { BillingBreakdown } from '../../modules/events/monthly-price-cap';
 import {
   Entity,
   Column,
@@ -275,6 +276,14 @@ export class Event extends SoftDeleteEntity {
    */
   @Column({ name: 'billed_days', type: 'int', nullable: true })
   billedDays: number | null;
+
+  /**
+   * Monatsdeckel: wie sich der Preis beim Freischalten auf die
+   * Kalendermonate verteilt hat (siehe monthly-price-cap.ts). `null` bei
+   * Altfaellen, erlassenen und nicht freigeschalteten Veranstaltungen.
+   */
+  @Column({ name: 'billing_breakdown', type: 'jsonb', nullable: true })
+  billingBreakdown: BillingBreakdown | null;
 
   /**
    * Gehoert die Cloud-TSE zu dieser Freischaltung? `true` bei „Alle

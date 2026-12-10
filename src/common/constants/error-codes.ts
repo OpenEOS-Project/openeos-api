@@ -446,6 +446,8 @@ export const ErrorReasons = {
   EVENT_NO_STRIPE_INVOICE: 'EVENT_NO_STRIPE_INVOICE',
   EVENT_INVOICE_NOT_OPEN: 'EVENT_INVOICE_NOT_OPEN',
   EVENT_PAID_DAYS_EXCEEDED: 'EVENT_PAID_DAYS_EXCEEDED',
+  // Bezahlte Veranstaltung: neuer Zeitraum kostet mit Monatsdeckel mehr als bezahlt
+  EVENT_PAID_PERIOD_COSTS_MORE: 'EVENT_PAID_PERIOD_COSTS_MORE',
   // Verkaufsfenster hat begonnen: Beginn/Ende nicht mehr verschiebbar
   EVENT_DATES_LOCKED: 'EVENT_DATES_LOCKED',
   EVENT_DATES_OVERRIDE_REASON_REQUIRED: 'EVENT_DATES_OVERRIDE_REASON_REQUIRED',

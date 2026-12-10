@@ -5704,7 +5704,7 @@ paths:
       tags: *a57
   /api/organizations/{organizationId}/event-price-preview:
     get:
-      description: Same calculation as the real price, so the preview cannot disagree with the invoice. Dates as YYYY-MM-DD; end defaults to start.
+      description: "Same calculation as the real price, so the preview cannot disagree with the invoice. Dates as YYYY-MM-DD; end defaults to start. Monthly cap (`BILLING_MONTHLY_CAP_EUR`, `monthlyCap`, 0 = none): per calendar month the day price costs at most the cap, minus what other paid/invoiced unlocks of the organization already count in that month; `months` holds the split (`days`, `base` = days × day price, `charged` = after the cap), `cappedPrice` the sum before the discount, `finalPrice` after it."
       operationId: eventBilling_previewPrice
       parameters:
         - name: organizationId
@@ -5802,7 +5802,7 @@ paths:
       tags: *a59
   /api/organizations/{organizationId}/events/{eventId}/checkout:
     post:
-      description: "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut)."
+      description: "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Monatsdeckel: ist nichts zu zahlen (alles im Deckel, unter 0,50 €), wird ohne Zahlungsseite freigeschaltet (`unlockedWithoutPayment: true`, `checkoutUrl` = Erfolgsseite der App, `priceCharged` 0). Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut)."
       operationId: eventBilling_createCheckout
       parameters:
         - name: organizationId
@@ -7811,6 +7811,7 @@ paths:
               - event_payment_dispute_opened
               - event_payment_dispute_closed
               - event_duplicate_payment
+              - event_cap_overpayment
               - event_invoice_issued
               - event_invoice_paid
               - event_invoice_payment_failed

@@ -446,6 +446,7 @@ Die vollständige, kommentierte Liste steht in `.env.example` (Entwicklung) und 
 | `FRONTEND_URL` | Rückfall für die Rückleitung nach einer Online-Zahlung, wenn der Client keine `returnUrl` schickt | – |
 | `SENTRY_DSN` | Fehlerberichte an Sentry (leer: aus) | – |
 | `EVENT_PRICE_EUR` | Preis pro abgerechnetem Veranstaltungstag | 25 |
+| `BILLING_MONTHLY_CAP_EUR` | Monatsdeckel: höchstens so viel je Organisation und Kalendermonat für die Veranstaltungstage (bezahlte und auf Rechnung bestellte Freischaltungen; Nachlass danach, TSE-Zuschlag je Veranstaltung dazu). `0` = kein Deckel | 149 |
 | `BUSINESS_DAY_START_HOUR` | Tageswechsel der Abrechnung (Stunde 1–23, Ortszeit der Organisation). Ein Veranstaltungstag läuft von 6 bis 6 Uhr; ein Ende bis einschließlich 6:00 zählt zum Vortag (Sa 20 Uhr – So 2 Uhr = 1 Tag). Bereits bezahlte Veranstaltungen behalten ihre Tage. | 6 |
 | `EVENT_DATE_PHASES` | Phasen freigeschalteter Veranstaltungen (Geplant – Aktiv – Beendet). `false`: nur der Status zählt, wie vor 2026-11 | true |
 | `EVENT_EARLY_START_HOURS` | Echte Verkäufe beginnen so viele Stunden vor dem ersten Geschäftstag (Fest am 16. → ab 15. um 18 Uhr). Mit Cloud-TSE nie im Vormonat (dann ab 0 Uhr am 1.) | 12 |

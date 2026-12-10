@@ -29,6 +29,8 @@ export enum AdminAction {
   EVENT_PAYMENT_DISPUTE_OPENED = 'event_payment_dispute_opened',
   EVENT_PAYMENT_DISPUTE_CLOSED = 'event_payment_dispute_closed',
   EVENT_DUPLICATE_PAYMENT = 'event_duplicate_payment',
+  // Zahlung ueber dem Monatsdeckel (gleichzeitige Zahlungsseiten im Monat)
+  EVENT_CAP_OVERPAYMENT = 'event_cap_overpayment',
   // Kauf auf Rechnung ueber Stripe Invoicing
   EVENT_INVOICE_ISSUED = 'event_invoice_issued',
   EVENT_INVOICE_PAID = 'event_invoice_paid',
