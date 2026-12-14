@@ -204,26 +204,51 @@ function parseOptionEntry(entry: string): {
   // Aufpreis nach dem letzten Vorzeichen, mit Waehrungsangabe wie der Preis
   // (`+Fr. 1.50`, `+2,00 €`, `+1'000.00`). Kein Betrag dahinter
   // („Senf +gratis“): bleibt Teil des Namens.
-  const m = text.match(/^(.*?\S)\s*([+-])\s*([^+-]+)$/);
+  const split = splitAtLastSign(text);
   // `-` nur mit Leerzeichen davor und Betrag mit Nachkommastellen — „Cola 0-5“
   // oder „Größe XS-40“ sind Namen.
   const negativeOk =
-    m?.[2] === '+' ||
-    /\s-\s*[^\d\s+-]*\s*\d+[.,]\d{2}(\s*[^\d\s]+)?$/.test(text);
-  const amount = m && negativeOk ? parseNumber(m[3]) : null;
+    split?.sign === '+' ||
+    (split !== null &&
+      /\s/.test(text[split.index - 1] ?? '') &&
+      NEGATIVE_AMOUNT.test(split.amount.trim()));
+  const amount = split && negativeOk ? parseNumber(split.amount) : null;
   if (
-    m &&
+    split &&
     amount !== null &&
     amount >= 0 &&
     Math.abs(Math.round(amount * 100) - amount * 100) < 1e-6
   ) {
     return {
-      name: m[1].trim(),
-      priceModifier: m[2] === '-' ? -amount : amount,
+      name: split.name,
+      priceModifier: split.sign === '-' ? -amount : amount,
       isDefault: marked,
     };
   }
   return { name: text, priceModifier: 0, isDefault: marked };
+}
+
+/**
+ * Betrag nach einem `-` (ohne Leerzeichen am Rand): optional eine Waehrung
+ * davor oder dahinter, immer zwei Nachkommastellen. Die Zeichenklassen
+ * ueberlappen nicht, so laeuft der Ausdruck auch bei langen Eingaben linear.
+ */
+const NEGATIVE_AMOUNT = /^[^\d\s+-]*\s*\d+[.,]\d{2}(?:\s*[^\d\s]+)?$/;
+
+/**
+ * Teilt `Name +Betrag` am letzten Vorzeichen, ohne Regex mit Rueckverfolgung
+ * (Eingaben stammen aus hochgeladenen Dateien). `null`, wenn kein Vorzeichen
+ * mit einem Namen davor und Text dahinter vorkommt.
+ */
+function splitAtLastSign(
+  text: string,
+): { name: string; sign: '+' | '-'; amount: string; index: number } | null {
+  const index = Math.max(text.lastIndexOf('+'), text.lastIndexOf('-'));
+  if (index <= 0) return null;
+  const name = text.slice(0, index).trim();
+  const amount = text.slice(index + 1);
+  if (!name || amount.trim() === '') return null;
+  return { name, sign: text[index] as '+' | '-', amount, index };
 }
 
 function parseEntries(cell: string) {
