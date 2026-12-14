@@ -217,4 +217,24 @@ describe('parseProductCsv — amounts', () => {
       { name: 'Senf +gratis', priceModifier: 0 },
     ]);
   });
+
+  it('extras take a discount only after " -" with two decimals', () => {
+    const result = parseProductCsv(
+      'name;price;extras\nBurger;12.50;Ohne Sauce -0,50 | Rabatt - Fr. 1.50 | Cola 0-5 | Größe XS-40 | Sauce-0,50\n',
+    );
+    expect(result.rows[0].options.groups?.[0].options).toEqual([
+      { name: 'Ohne Sauce', priceModifier: -0.5 },
+      { name: 'Rabatt', priceModifier: -1.5 },
+      { name: 'Cola 0-5', priceModifier: 0 },
+      { name: 'Größe XS-40', priceModifier: 0 },
+      { name: 'Sauce-0,50', priceModifier: 0 },
+    ]);
+  });
+
+  it('extras parse in linear time (no regex backtracking on uploads)', () => {
+    const long = ' '.repeat(50_000);
+    const started = Date.now();
+    parseProductCsv(`name;price;extras\nA;1;!+${long}! | a -${long}!\n`);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
 });
