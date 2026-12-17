@@ -88,6 +88,7 @@ describeWithDb('Cloud-TSE all inclusive (database)', () => {
     if (!ds?.isInitialized) return;
     if (orgIds.length) {
       for (const table of [
+        'tse_units',
         'admin_audit_logs',
         'organization_operating_mode_changes',
         'events',
@@ -135,17 +136,19 @@ describeWithDb('Cloud-TSE all inclusive (database)', () => {
     organizationId: string,
     start: Date,
     billingStatus = 'paid',
+    tseIncluded: boolean | null = true,
   ): Promise<string> {
     const id = randomUUID();
     await ds.query(
-      `INSERT INTO events (id, organization_id, name, start_date, end_date, billing_status)
-       VALUES ($1, $2, 'Weihnachtsmarkt', $3, $4, $5)`,
+      `INSERT INTO events (id, organization_id, name, start_date, end_date, billing_status, tse_included)
+       VALUES ($1, $2, 'Weihnachtsmarkt', $3, $4, $5, $6)`,
       [
         id,
         organizationId,
         start,
         new Date(start.getTime() + 8 * 3600_000),
         billingStatus,
+        tseIncluded,
       ],
     );
     return id;
@@ -181,7 +184,7 @@ describeWithDb('Cloud-TSE all inclusive (database)', () => {
       eventId,
       eventName: 'Weihnachtsmarkt',
       path: 'invoice' as const,
-      withTse: undefined,
+      withTse: true,
       actorUserId: null,
     };
     const first = await auto.onEventUnlocked(params);
@@ -291,10 +294,135 @@ describeWithDb('Cloud-TSE all inclusive (database)', () => {
       auto: { source: 'operating_mode', eventId },
     });
 
+    const withoutTse = await org('DE', 'full', false);
+    await event(
+      withoutTse,
+      new Date(Date.now() + 30 * 86400_000),
+      'paid',
+      false,
+    );
+    expect((await auto.onModeSwitchedToFull(withoutTse, null)).tseFollows).toBe(
+      false,
+    );
+
     const unpaid = await org('DE', 'full', false);
     await event(unpaid, new Date(Date.now() + 30 * 86400_000), 'none');
     expect((await auto.onModeSwitchedToFull(unpaid, null)).tseFollows).toBe(
       false,
     );
+  });
+
+  it('autoCreate ignores paid events bought without Cloud-TSE (and cancelled ones)', async () => {
+    const enabled = { integrations: { tse: { enabled: true } } };
+    const without = await org('DE', 'full', false, enabled);
+    await event(without, new Date(Date.now() - 3600_000), 'paid', false);
+    const legacy = await org('DE', 'full', false, enabled);
+    await event(legacy, new Date(Date.now() - 3600_000), 'paid', null);
+    const cancelled = await org('DE', 'full', false, enabled);
+    await event(cancelled, new Date(Date.now() - 3600_000), 'none', null);
+    const withTse = await org('DE', 'full', false, enabled);
+    await event(withTse, new Date(Date.now() - 3600_000), 'paid', true);
+    for (const id of [without, legacy, cancelled, withTse]) {
+      await units.autoCreate(new Date(), id);
+    }
+    expect(created).toEqual([withTse]);
+    const eligibility = await units.eligibility({
+      id: without,
+      country: 'DE',
+      settings: {
+        ...enabled,
+        taxNumber: '12/345/67890',
+        contact: {
+          address: 'Hauptstr. 1',
+          zipCode: '12345',
+          city: 'Musterstadt',
+        },
+      } as never,
+    });
+    expect(eligibility.reason).toBe('TSE_REQUIRES_PAID_EVENT');
+  });
+
+  it('free cancellation: the auto-enabled integration goes off again, a later purchase without TSE creates none', async () => {
+    const id = await org('DE', 'full', false);
+    const eventId = await event(id, new Date(Date.now() + 30 * 86400_000));
+    await auto.onEventUnlocked({
+      organizationId: id,
+      eventId,
+      eventName: 'Weihnachtsmarkt',
+      path: 'checkout',
+      withTse: true,
+      actorUserId: null,
+    });
+    expect((await orgRow(id)).settings.integrations?.tse).toMatchObject({
+      enabled: true,
+      auto: { eventId },
+    });
+    // Storno wie EventUnlockCancellationService: Status zurueck, tse_included weg.
+    await ds.query(
+      `UPDATE events SET billing_status = 'none', tse_included = NULL WHERE id = $1`,
+      [eventId],
+    );
+    await expect(
+      auto.onEventUnlockCancelled({
+        organizationId: id,
+        eventId,
+        eventName: 'Weihnachtsmarkt',
+      }),
+    ).resolves.toBe('disabled');
+    const tse = (await orgRow(id)).settings.integrations?.tse;
+    expect(tse?.enabled).toBe(false);
+    expect(tse?.auto).toBeUndefined();
+    expect((await audits(id)).map((a) => a.action)).toEqual([
+      'tse_integration_enabled',
+      'tse_integration_disabled',
+    ]);
+
+    // Spaeter „Nein, ohne Cloud-TSE“ gekauft: keine TSE, Integration bleibt aus.
+    const later = await event(
+      id,
+      new Date(Date.now() - 3600_000),
+      'paid',
+      false,
+    );
+    const result = await auto.onEventUnlocked({
+      organizationId: id,
+      eventId: later,
+      eventName: 'Fest',
+      path: 'checkout',
+      withTse: false,
+      actorUserId: null,
+    });
+    expect(result.tseFollows).toBe(false);
+    await units.autoCreate(new Date(), id);
+    expect(created).toEqual([]);
+  });
+
+  it('free cancellation with another Cloud-TSE event left: stays on, hint follows it', async () => {
+    const id = await org('DE', 'full', false);
+    const first = await event(id, new Date(Date.now() + 30 * 86400_000));
+    const second = await event(id, new Date(Date.now() + 60 * 86400_000));
+    await auto.onEventUnlocked({
+      organizationId: id,
+      eventId: first,
+      eventName: 'Weihnachtsmarkt',
+      path: 'checkout',
+      withTse: true,
+      actorUserId: null,
+    });
+    await ds.query(
+      `UPDATE events SET billing_status = 'none', tse_included = NULL WHERE id = $1`,
+      [first],
+    );
+    await expect(
+      auto.onEventUnlockCancelled({
+        organizationId: id,
+        eventId: first,
+        eventName: 'Weihnachtsmarkt',
+      }),
+    ).resolves.toBe('retargeted');
+    expect((await orgRow(id)).settings.integrations?.tse).toMatchObject({
+      enabled: true,
+      auto: { source: 'purchase', eventId: second },
+    });
   });
 });

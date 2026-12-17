@@ -476,6 +476,7 @@ Die vollständige, kommentierte Liste steht in `.env.example` (Entwicklung) und 
 | `TSE_COMING_SOON` | `true`: ohne eingerichteten Provider kündigt die gehostete Installation die Cloud-TSE als „Bald verfügbar“ an (`availability: 'coming_soon'`); eigene Installationen ignorieren den Wert | false |
 | `TSE_LIFECYCLE` | `monthly` (TSE läuft für den Monat der Veranstaltung, Abmeldung am letzten Tag 20:00 Berlin; `per_event` = alter Name) oder `persistent` (TSE bleibt aktiv) | monthly |
 | `TSE_KEEP_WINDOW_MONTHS` | Nur `monthly`: TSE zum Monatsende behalten, wenn die nächste bezahlte Veranstaltung in einem der nächsten N Kalendermonate beginnt (z. B. 10 € Aktivierung vs. 3,90 €/Monat; die Leermonate trägt der Betreiber). 1 = nur Folgemonat, 0 = nie, max. 12 | 3 |
+| `TSE_LOW_CREDIT_THRESHOLD` | Täglich 8 Uhr: Warnung an den Betreiber (`ADMIN_NOTIFY_EMAIL`), wenn das TSE-Plugin (`credit_info`) nur noch so viele TSE-Anlagen meldet; erneut nur bei weiter sinkendem Guthaben oder nach 7 Tagen. Eine endgültig gescheiterte TSE-Anlage meldet sich zusätzlich (entprellt, 24 h) beim Betreiber | 5 |
 | `TSE_ENCRYPTION_KEY` | Schlüssel für die Access Tokens der TSEs (leer: `TWO_FACTOR_ENCRYPTION_KEY`) — sichern! | – |
 | `TSE_EXPORT_DIR` | Ablage der TAR-Exporte und des DSFinV-K-Archivs (nicht öffentlich, nie im Upload-Verzeichnis) | `PRIVATE_STORAGE_DIR/tse-exports` |
 | `TSE_TX_TIMEOUT_MS` / `TSE_SIGN_BUDGET_MS` / `TSE_ADMIN_TIMEOUT_MS` | Zeitlimit je Transaktionsaufruf / Gesamtbudget je Vorgang / Verwaltung | 5000 / 8000 / 15000 |
