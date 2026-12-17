@@ -1028,7 +1028,7 @@ paths:
         - Legal
   /api/organizations/{id}/legal/tax-notification-mandate:
     get:
-      description: "Stand des Auftrags an OpenEOS, die Mitteilung über elektronische Aufzeichnungssysteme zu übermitteln: `status` (`none` | `granted` | `revoked`), aktueller Text mit Fassung (`version`, `text`) und Verlauf (wer, wann, Fassung, Kontext)."
+      description: "Stand des Auftrags an OpenEOS, die Mitteilung über elektronische Aufzeichnungssysteme zu übermitteln: `status` (`none` | `granted` | `revoked`), aktueller Text mit Fassung (`version`, `text`), Verlauf (wer, wann, Fassung, Kontext) und `automatic` – ob die automatische Kassenmeldung auf diesem Server eingerichtet ist (sonst meldet der Verein selbst in „Mein ELSTER“)."
       operationId: legalElster_mandate
       parameters:
         - name: id
@@ -5733,6 +5733,7 @@ paths:
         - Event Billing
   /api/organizations/{organizationId}/events/{eventId}/billing:
     get:
+      description: "`masterData`: Pflichtangaben vor dem Kauf (`missing`, `missingWithTse`), Stand des Auftrags zur Übermittlung (`mandate`) und `kassenmeldung.automatic` – ob OpenEOS die Mitteilung nach § 146a Abs. 4 AO auf diesem Server automatisch übermittelt. Ohne automatische Kassenmeldung wird der Auftrag nicht verlangt; der Verein meldet selbst in „Mein ELSTER“."
       operationId: eventBilling_getBillingInfo
       parameters:
         - name: organizationId
@@ -5802,7 +5803,7 @@ paths:
       tags: *a59
   /api/organizations/{organizationId}/events/{eventId}/checkout:
     post:
-      description: "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut)."
+      description: "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut) – nur mit automatischer Kassenmeldung (`masterData.kassenmeldung.automatic`), sonst wird der Auftrag nicht verlangt."
       operationId: eventBilling_createCheckout
       parameters:
         - name: organizationId

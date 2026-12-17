@@ -245,6 +245,8 @@ function setup(
   options: {
     legacy?: boolean;
     mandate?: 'none' | 'granted' | 'revoked';
+    /** Automatische Kassenmeldung eingerichtet (Standard: ja). */
+    automatic?: boolean;
   } = {},
 ) {
   if (options.legacy) org.operatingModeLegacy = true;
@@ -289,6 +291,7 @@ function setup(
   const audit = { record: jest.fn() };
   const mandateState = { status: options.mandate ?? 'none' };
   const mandates = {
+    automatic: options.automatic ?? true,
     statusOf: jest.fn(() => Promise.resolve(mandateState.status)),
     record: jest.fn(() => {
       mandateState.status = 'granted';
@@ -626,6 +629,48 @@ describe('EventBillingService — required data at purchase', () => {
       await expect(
         f.billing.createStripeCheckout(ORG, EVENT_ID, admin, { withTse: true }),
       ).resolves.toBeDefined();
+    });
+
+    it('automatic Kassenmeldung: the billing status says so and the mandate is required', () => {
+      const f = setup(freshOrg(complete), { mandate: 'none' });
+      const status = f.billing.masterDataStatus(freshOrg(complete), 'none');
+      expect(status.kassenmeldung).toEqual({ automatic: true });
+      expect(status.missingWithTse).toEqual(['transmissionMandate']);
+    });
+
+    it('without automatic Kassenmeldung the mandate is neither required nor blocking; tax data still is', async () => {
+      const f = setup(freshOrg(complete), {
+        mandate: 'none',
+        automatic: false,
+      });
+      const status = f.billing.masterDataStatus(freshOrg(complete), 'none');
+      expect(status.kassenmeldung).toEqual({ automatic: false });
+      expect(status.mandate.status).toBe('none');
+      expect(status.missingWithTse).toEqual([]);
+      await expect(
+        f.billing.createStripeCheckout(ORG, EVENT_ID, admin, { withTse: true }),
+      ).resolves.toBeDefined();
+
+      // Steuernummer bleibt fuer die Cloud-TSE Pflicht.
+      const g = setup(freshOrg(), { mandate: 'revoked', automatic: false });
+      const response = await errorOf(
+        g.billing.createStripeCheckout(ORG, EVENT_ID, admin, { withTse: true }),
+      );
+      expect(response.code).toBe(ErrorCodes.PURCHASE_MASTER_DATA_REQUIRED);
+      expect(String(response.params?.missing)).toContain('taxNumber');
+      expect(String(response.params?.missing)).not.toContain(
+        'transmissionMandate',
+      );
+    });
+
+    it('without automatic Kassenmeldung a granted mandate stays visible', () => {
+      const f = setup(freshOrg(complete), {
+        mandate: 'granted',
+        automatic: false,
+      });
+      const status = f.billing.masterDataStatus(freshOrg(complete), 'granted');
+      expect(status.mandate.status).toBe('granted');
+      expect(status.kassenmeldung.automatic).toBe(false);
     });
 
     it('save: derives the state from the 13-digit format, validates state and W-IdNr.', async () => {
