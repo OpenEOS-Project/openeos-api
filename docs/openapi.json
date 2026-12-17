@@ -9585,6 +9585,30 @@
         ]
       }
     },
+    "/api/public/shop/table-codes/{code}": {
+      "get": {
+        "operationId": "eventsShopPublic_resolveTableCode",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Resolve a table QR code to its shop event and table",
+        "tags": [
+          "Shop (Public)"
+        ]
+      }
+    },
     "/api/public/shop/{eventId}/categories": {
       "get": {
         "operationId": "eventsShopPublic_getCategories",
@@ -27435,10 +27459,15 @@
             "example": "550e8400-e29b-41d4-a716-446655440000",
             "description": "ID des zugehörigen Events"
           },
+          "tableId": {
+            "type": "string",
+            "example": "550e8400-e29b-41d4-a716-446655440000",
+            "description": "Tisch aus Verwaltung → Tische (für Tisch-QR-Codes). Gesetzt, gilt seine Bezeichnung als Tischnummer."
+          },
           "tableNumber": {
             "type": "string",
             "example": "T5",
-            "description": "Tischnummer (für Tisch-QR-Codes)"
+            "description": "Tischnummer (für Tisch-QR-Codes ohne `tableId`; passt sie zu einem Tisch, wird er verknüpft)"
           },
           "name": {
             "type": "string",
@@ -27456,7 +27485,14 @@
           "count": {
             "type": "number",
             "example": 10,
-            "description": "Anzahl der zu erstellenden QR-Codes"
+            "description": "Anzahl der zu erstellenden QR-Codes (nummeriert, ohne `tableIds`)"
+          },
+          "tableIds": {
+            "description": "Je ein Tisch-QR-Code für diese Tische (Verwaltung → Tische). Tische, die schon einen aktiven Code für dieselbe Veranstaltung haben, werden übersprungen.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "type": {
             "type": "string",
@@ -27485,7 +27521,6 @@
           }
         },
         "required": [
-          "count",
           "type"
         ]
       },
