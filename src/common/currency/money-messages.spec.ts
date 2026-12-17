@@ -19,8 +19,8 @@ import {
 import { orderData } from '../../modules/webhooks/webhook-payloads';
 import { currencyOf, formatAmount, orgCurrency } from './index';
 
-const CHF = orgCurrency({ settings: { currency: 'CHF' } });
-const EUR = orgCurrency({ settings: { currency: 'EUR' } });
+const CHF = orgCurrency({ country: 'CH', settings: { currency: 'CHF' } });
+const EUR = orgCurrency({ country: 'DE', settings: { currency: 'EUR' } });
 
 const messageOf = (error: { getResponse(): unknown }): string =>
   (error.getResponse() as { message: string }).message;

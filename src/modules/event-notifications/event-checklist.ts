@@ -97,6 +97,7 @@ export function sumUpCurrencyFacts(
     | Partial<Pick<OrganizationSettings, 'currency' | 'integrations' | 'sumup'>>
     | null
     | undefined,
+  country: string | null | undefined,
 ): NonNullable<ChecklistFacts['sumup']> {
   const merchantCurrency = settings?.sumup?.merchantCurrency;
   return {
@@ -105,7 +106,7 @@ export function sumUpCurrencyFacts(
       typeof merchantCurrency === 'string' && merchantCurrency
         ? merchantCurrency.toUpperCase()
         : null,
-    currency: orgCurrency({ settings }).code,
+    currency: orgCurrency({ country, settings }).code,
   };
 }
 

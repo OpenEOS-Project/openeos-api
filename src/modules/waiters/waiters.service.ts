@@ -681,7 +681,7 @@ export class WaitersService {
       .getRepository(Organization)
       .findOne({
         where: { id: organizationId },
-        select: { id: true, settings: true },
+        select: { id: true, settings: true, country: true },
       });
     return {
       exportedAt: new Date(),

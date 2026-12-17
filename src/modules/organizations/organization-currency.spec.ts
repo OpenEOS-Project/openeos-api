@@ -385,6 +385,125 @@ describe('AdminService.setOrganizationCurrency (super-admin override)', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  describe('PATCH /admin/organizations/:id (generic update) follows the same rules', () => {
+    const update = (
+      service: AdminService,
+      dto: { settings?: Record<string, unknown>; confirmMoneyMoved?: boolean },
+    ) =>
+      service.updateOrganization(
+        ORG_ID,
+        dto as never,
+        'admin-1',
+        '203.0.113.1',
+        'jest',
+      );
+
+    it('rejects CHF for a German organization (and one without country), nothing written', async () => {
+      for (const country of ['DE', null]) {
+        const { service, organizationRepository, auditLogRepository } =
+          adminService({ country });
+        const error: unknown = await update(service, {
+          settings: { currency: 'CHF', currencyOverride: true },
+        }).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect(reasonOf(error)).toBe(ErrorReasons.CURRENCY_NOT_ALLOWED);
+        expect(organizationRepository.save).not.toHaveBeenCalled();
+        expect(auditLogRepository.save).not.toHaveBeenCalled();
+      }
+    });
+
+    it('rejects codes outside the registry', async () => {
+      const { service, organizationRepository } = adminService();
+      await expect(
+        update(service, { settings: { currency: 'USD' } }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(organizationRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('after money movement: 409 CURRENCY_LOCKED without confirmMoneyMoved', async () => {
+      const { service, organizationRepository } = adminService({
+        moved: true,
+      });
+      const error: unknown = await update(service, {
+        settings: { currency: 'CHF' },
+      }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(reasonOf(error)).toBe(ErrorReasons.CURRENCY_LOCKED);
+      expect(organizationRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('a change is saved with a server-set override flag and logged like PATCH …/currency', async () => {
+      const { service, organizationRepository, auditLogRepository } =
+        adminService({ moved: true });
+      await update(service, {
+        settings: { currency: 'CHF', timezone: 'Europe/Vaduz' },
+        confirmMoneyMoved: true,
+      });
+      const saved = organizationRepository.save.mock
+        .calls[0][0] as Organization;
+      expect(saved.settings).toEqual(
+        expect.objectContaining({
+          currency: 'CHF',
+          currencyOverride: true,
+          timezone: 'Europe/Vaduz',
+        }),
+      );
+      expect(
+        (saved as unknown as Record<string, unknown>).confirmMoneyMoved,
+      ).toBeUndefined();
+      expect(auditLogRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: AdminAction.ORGANIZATION_CURRENCY_OVERRIDE,
+          details: expect.objectContaining({
+            before: { currency: 'EUR' },
+            after: { currency: 'CHF' },
+            currencyOverride: { before: false, after: true },
+            moneyMoved: true,
+            confirmMoneyMoved: true,
+          }),
+        }),
+      );
+    });
+
+    it('ignores a client-sent currencyOverride and keeps currency and flag when settings omit them', async () => {
+      const { service, organizationRepository, auditLogRepository, query } =
+        adminService({
+          country: 'AT',
+          settings: {
+            currency: 'CHF',
+            currencyOverride: true,
+            vatExempt: true,
+          },
+          moved: true,
+        });
+      await update(service, { settings: { vatExempt: false } });
+      const saved = organizationRepository.save.mock
+        .calls[0][0] as Organization;
+      expect(saved.settings).toEqual({
+        vatExempt: false,
+        currency: 'CHF',
+        currencyOverride: true,
+      });
+      expect(query).not.toHaveBeenCalled();
+      // Nur der allgemeine Eintrag, kein Waehrungs-Eintrag.
+      expect(auditLogRepository.save).toHaveBeenCalledTimes(1);
+      expect(auditLogRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ action: AdminAction.EDIT_ORGANIZATION }),
+      );
+
+      const other = adminService({
+        country: 'CH',
+        settings: { currency: 'CHF' },
+      });
+      await update(other.service, {
+        settings: { currency: 'CHF', currencyOverride: true },
+      });
+      const kept = other.organizationRepository.save.mock
+        .calls[0][0] as Organization;
+      expect(kept.settings).toEqual({ currency: 'CHF' });
+    });
+  });
+
   it('rejects codes outside the registry', async () => {
     const { service, organizationRepository } = adminService();
     await expect(

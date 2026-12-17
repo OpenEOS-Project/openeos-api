@@ -73,7 +73,7 @@ import { assertLegalInfoComplete } from '../organizations/legal/legal-settings.u
 import { TseSigningService } from '../tse/tse-signing.service';
 import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
-import { currencyOf, formatMoney } from '../../common/currency';
+import { currencyOf, formatMoney, orgCurrency } from '../../common/currency';
 import type { TseReceiptView } from '../tse/tse-view';
 import { withdrawalUrl } from './shop-withdrawal.service';
 import {
@@ -442,7 +442,7 @@ export class EventsShopCheckoutController {
       }
       sumup = { apiKey, merchantCode };
     }
-    const currency = orgSettings?.currency || 'EUR';
+    const currency = orgCurrency(organization).code;
 
     const productIds = body.items.map((i) => i.productId);
     const products = await this.productRepository.find({

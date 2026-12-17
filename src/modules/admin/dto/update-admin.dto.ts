@@ -85,6 +85,15 @@ export class UpdateOrganizationAdminDto {
   settings?: Record<string, unknown>;
 
   @ApiPropertyOptional({
+    example: true,
+    description:
+      'Nur bei einem Wechsel von `settings.currency` nach Geldbewegung: Pflicht (`true`), sonst 409 CURRENCY_LOCKED. Es gelten dieselben Regeln wie bei PATCH …/currency (deutsche Organisationen bleiben bei EUR, Eintrag im Admin-Protokoll). `settings.currencyOverride` setzt nur der Server.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirmMoneyMoved?: boolean;
+
+  @ApiPropertyOptional({
     example: 'invoice',
     enum: ['prepaid', 'invoice'],
     description: 'Abrechnungsmodus für Event-Freischaltungen',
@@ -336,7 +345,7 @@ export class SetOrganizationCurrencyAdminDto {
   currency: string;
 
   @ApiProperty({
-    example: 'Verein sitzt in Deutschland, rechnet aber in CHF ab',
+    example: 'Verein in Österreich rechnet in CHF ab (Grenzregion)',
     description: 'Anlass (Admin-Protokoll)',
   })
   @Transform(({ value }: { value: unknown }) =>

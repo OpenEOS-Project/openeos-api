@@ -17124,6 +17124,10 @@ components:
             maxDevices: 5
             maxUsers: 10
           description: Zusätzliche Einstellungen
+        confirmMoneyMoved:
+          type: boolean
+          example: true
+          description: "Nur bei einem Wechsel von `settings.currency` nach Geldbewegung: Pflicht (`true`), sonst 409 CURRENCY_LOCKED. Es gelten dieselben Regeln wie bei PATCH …/currency (deutsche Organisationen bleiben bei EUR, Eintrag im Admin-Protokoll). `settings.currencyOverride` setzt nur der Server."
         billingMode:
           type: string
           example: invoice
@@ -17185,7 +17189,7 @@ components:
           description: Waehrungscode aus der Registry
         reason:
           type: string
-          example: Verein sitzt in Deutschland, rechnet aber in CHF ab
+          example: Verein in Österreich rechnet in CHF ab (Grenzregion)
           description: Anlass (Admin-Protokoll)
         confirmMoneyMoved:
           type: boolean
