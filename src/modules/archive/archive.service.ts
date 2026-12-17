@@ -584,6 +584,82 @@ export class ArchiveService implements OnApplicationBootstrap {
     return rows.length > 0;
   }
 
+  /**
+   * Overview for super admins (`GET /admin/tse/alerts` → `archive`):
+   * counts per status, oldest waiting upload, rows needing a human.
+   * No secrets, no network call.
+   */
+  async statusSummary(): Promise<{
+    enabled: boolean;
+    bucket: string | null;
+    objectLock: string | null;
+    counts: Record<string, number>;
+    oldestPendingAt: string | null;
+    lastUploadedAt: string | null;
+    problems: {
+      kind: string;
+      sourceId: string;
+      status: string;
+      attempts: number;
+      lastError: string | null;
+    }[];
+  }> {
+    const s = this.config.settings;
+    const empty = {
+      enabled: false,
+      bucket: null,
+      objectLock: null,
+      counts: {},
+      oldestPendingAt: null,
+      lastUploadedAt: null,
+      problems: [],
+    };
+    if (!s) return empty;
+    const counts = rowsOf<{ status: string; n: number }>(
+      await this.dataSource.query(
+        `SELECT status, count(*)::int AS n FROM archive_objects GROUP BY status`,
+      ),
+    );
+    const [times] = rowsOf<{ oldest: Date | null; last: Date | null }>(
+      await this.dataSource.query(
+        `SELECT min(created_at) FILTER (WHERE status = 'pending') AS oldest,
+                max(uploaded_at) AS last
+           FROM archive_objects`,
+      ),
+    );
+    const problems = rowsOf<{
+      kind: string;
+      source_id: string;
+      status: string;
+      attempts: number;
+      last_error: string | null;
+    }>(
+      await this.dataSource.query(
+        `SELECT kind, source_id, status, attempts, last_error FROM archive_objects
+          WHERE status = 'failed' OR (status = 'pending' AND attempts >= $1)
+          ORDER BY updated_at DESC LIMIT 20`,
+        [ALERT_AFTER_ATTEMPTS],
+      ),
+    );
+    return {
+      enabled: true,
+      bucket: s.bucket,
+      objectLock: s.objectLock,
+      counts: Object.fromEntries(counts.map((c) => [c.status, Number(c.n)])),
+      oldestPendingAt: times?.oldest
+        ? new Date(times.oldest).toISOString()
+        : null,
+      lastUploadedAt: times?.last ? new Date(times.last).toISOString() : null,
+      problems: problems.map((p) => ({
+        kind: p.kind,
+        sourceId: p.source_id,
+        status: p.status,
+        attempts: p.attempts,
+        lastError: p.last_error,
+      })),
+    };
+  }
+
   /** Local path exists? (helper for callers) */
   static async exists(path: string): Promise<boolean> {
     try {

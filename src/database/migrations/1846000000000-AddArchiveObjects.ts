@@ -6,8 +6,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * S3-compatible object storage. Additive only; the table stays empty while
  * the archive is not configured.
  */
-export class AddArchiveObjects1845000000000 implements MigrationInterface {
-  name = 'AddArchiveObjects1845000000000';
+export class AddArchiveObjects1846000000000 implements MigrationInterface {
+  name = 'AddArchiveObjects1846000000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`

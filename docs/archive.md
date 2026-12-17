@@ -142,7 +142,7 @@ the mode they were uploaded with.
 6. Set the variables in the API `.env` (see `.env.prod.example`) and
    restart. Watch the log for `Archive storage on: …` and
    `Archive run: … uploaded`. The first run backfills all existing files.
-7. **Monitoring:** `SELECT status, count(*) FROM archive_objects GROUP BY 1;`
+7. **Monitoring:** `GET /api/admin/tse/alerts` (super admin) returns `data.archive` with counts per status, the oldest waiting upload, the last upload and up to 20 rows needing attention. Or in SQL: `SELECT status, count(*) FROM archive_objects GROUP BY 1;`
    — `failed` rows need a human (`last_error`); `pending` rows with many
    `attempts` mean the store is unreachable or the key lacks rights.
 

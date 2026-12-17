@@ -383,4 +383,30 @@ describeWithDb('Archive storage against Postgres', () => {
     );
     fake.objectLockEnabled = true;
   });
+
+  it('summarises the archive for super admins', async () => {
+    const summary = await service().statusSummary();
+    expect(summary).toMatchObject({
+      enabled: true,
+      bucket: 'openeos-archive',
+      objectLock: 'compliance',
+    });
+    expect(summary.counts.uploaded).toBeGreaterThan(0);
+    expect(summary.counts.failed).toBe(1);
+    expect(summary.problems[0]).toMatchObject({
+      kind: 'tse_export',
+      status: 'failed',
+    });
+    expect(JSON.stringify(summary)).not.toContain('SK');
+    expect(
+      (
+        await service({
+          ARCHIVE_S3_ENDPOINT: '',
+          ARCHIVE_S3_BUCKET: '',
+          ARCHIVE_S3_ACCESS_KEY_ID: '',
+          ARCHIVE_S3_SECRET_ACCESS_KEY: '',
+        }).statusSummary()
+      ).enabled,
+    ).toBe(false);
+  });
 });
