@@ -189,7 +189,10 @@ export class TseController {
       'X-Checksum-SHA256': file.sha256,
       'Cache-Control': 'no-store',
     });
-    return new StreamableFile(this.exports.stream(file.path), {
+    if (file.data) {
+      return new StreamableFile(file.data, { length: file.data.length });
+    }
+    return new StreamableFile(this.exports.stream(file.path!), {
       length: file.sizeBytes,
     });
   }

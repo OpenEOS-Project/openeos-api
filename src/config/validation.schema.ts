@@ -267,6 +267,23 @@ export const validationSchema = Joi.object({
   TSE_SIGN_BUDGET_MS: Joi.number().integer().min(500).max(120000).empty(''),
   TSE_ADMIN_TIMEOUT_MS: Joi.number().integer().min(1000).max(300000).empty(''),
 
+  // Langzeitarchiv in S3-kompatiblem Objektspeicher (docs/archive.md).
+  // Aus, solange Endpoint, Bucket und Schluessel leer sind.
+  ARCHIVE_S3_ENDPOINT: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .allow(''),
+  ARCHIVE_S3_REGION: Joi.string().allow(''),
+  ARCHIVE_S3_BUCKET: Joi.string().allow(''),
+  ARCHIVE_S3_ACCESS_KEY_ID: Joi.string().allow(''),
+  ARCHIVE_S3_SECRET_ACCESS_KEY: Joi.string().allow(''),
+  ARCHIVE_S3_FORCE_PATH_STYLE: Joi.boolean().empty(''),
+  ARCHIVE_S3_PREFIX: Joi.string().allow(''),
+  ARCHIVE_RETENTION_YEARS: Joi.number().integer().min(1).max(30).empty(''),
+  ARCHIVE_OBJECT_LOCK: Joi.string()
+    .valid('compliance', 'governance', 'off')
+    .empty(''),
+  ARCHIVE_KEEP_LOCAL: Joi.boolean().empty(''),
+
   // Empfänger für Support-Nachrichten und Kontaktanfragen (optional)
   SUPPORT_NOTIFY_EMAIL: Joi.string().allow('').default(''),
 

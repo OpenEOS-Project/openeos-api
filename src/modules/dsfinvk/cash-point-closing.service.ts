@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
@@ -27,6 +28,7 @@ import { businessDayEnd } from '../tse/tse-dates';
 import { rowsOf } from '../tse/tse-sql.util';
 import { clientIdForOrganization } from '../tse/tse-process-data';
 import { TseConfig } from '../tse/tse.config';
+import { ArchiveService } from '../archive/archive.service';
 import { TseUnitService, type RequestMeta } from '../tse/tse-unit.service';
 import { buildClosing } from './dsfinvk-builder';
 import {
@@ -130,6 +132,7 @@ export class CashPointClosingService {
     private readonly units: TseUnitService,
     private readonly config: TseConfig,
     private readonly cronLock: CronLockService,
+    @Optional() private readonly archive?: ArchiveService,
   ) {}
 
   // ---------------------------------------------------------- Zeitplan
@@ -866,8 +869,17 @@ export class CashPointClosingService {
         if (sha256(data) === closing.exportSha256)
           return { data, filename, sha256: closing.exportSha256 };
         this.logger.error(
-          `DSFinV-K export ${closing.exportFilePath} checksum mismatch – regenerating`,
+          `DSFinV-K export ${closing.exportFilePath} checksum mismatch – trying the archive`,
         );
+      }
+      // Lokale Datei fehlt oder ist veraendert: Kopie im Langzeitarchiv.
+      const archived = await this.archive?.read('dsfinvk_closing', closing.id);
+      if (
+        archived &&
+        closing.exportSha256 &&
+        sha256(archived) === closing.exportSha256
+      ) {
+        return { data: archived, filename, sha256: closing.exportSha256 };
       }
     }
     const data = this.zipFor(organization, [closing]);
