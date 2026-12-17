@@ -342,9 +342,14 @@ export class EmailService {
       elsterBlock = stapeln(
         datenblock('Angaben für die Finanzamt-Meldung (ELSTER)', e),
         absatz(
-          elster.tse
-            ? 'Diese Angaben brauchst du für die Mitteilung nach § 146a Abs. 4 AO über „Mein ELSTER“. Du findest sie mit dem Verlauf aller TSEs auch in der App unter „Rechtliches“.'
-            : 'Die Cloud-TSE wird frühestens im Monat des Veranstaltungsbeginns eingerichtet. Ihre Seriennummer und das Zertifikat findest du dann in der App unter „Rechtliches“ → „Angaben für die Finanzamt-Meldung (ELSTER)“.',
+          elster.automatic
+            ? (elster.tse
+                ? ''
+                : 'Die Cloud-TSE wird frühestens im Monat des Veranstaltungsbeginns eingerichtet. ') +
+                'Die Mitteilung nach § 146a Abs. 4 AO übermittelt OpenEOS in deinem Auftrag an das Finanzamt. Stand und Nachweis findest du in der App unter „Rechtliches“ → „Kassenmeldung“.'
+            : elster.tse
+              ? 'Diese Angaben brauchst du für die Mitteilung nach § 146a Abs. 4 AO über „Mein ELSTER“. Du findest sie mit dem Verlauf aller TSEs auch in der App unter „Rechtliches“.'
+              : 'Die Cloud-TSE wird frühestens im Monat des Veranstaltungsbeginns eingerichtet. Ihre Seriennummer und das Zertifikat findest du dann in der App unter „Rechtliches“ → „Angaben für die Finanzamt-Meldung (ELSTER)“.',
         ),
       );
     }
@@ -2273,6 +2278,12 @@ export interface BookingElsterData {
     certificateExpiresAt: Date | null;
     activatedAt: Date | null;
   } | null;
+  /**
+   * OpenEOS uebermittelt die Mitteilung selbst (automatische Kassenmeldung
+   * eingerichtet und Auftrag erteilt). Sonst meldet der Verein selbst in
+   * „Mein ELSTER“.
+   */
+  automatic?: boolean;
 }
 
 /** 2026-11-04 → 4. November 2026 */

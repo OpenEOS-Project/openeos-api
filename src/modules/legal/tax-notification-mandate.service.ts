@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -11,6 +17,7 @@ import {
   type User,
 } from '../../database/entities';
 import { OrganizationsService } from '../organizations/organizations.service';
+import { isKassenmeldungAutomatic } from '../tax-office-notifications/kassenmeldung-availability';
 
 /**
  * Wortlaut des Auftrags zur Uebermittlung der Mitteilung nach § 146a
@@ -42,6 +49,12 @@ export interface TaxNotificationMandateView {
   version: string;
   text: string;
   history: TaxNotificationMandateEntry[];
+  /**
+   * Uebermittelt OpenEOS die Mitteilung auf diesem Server automatisch
+   * (Kassenmeldungs-Plugin eingerichtet)? Sonst meldet der Verein selbst
+   * in „Mein ELSTER“; ein erteilter Auftrag bleibt trotzdem gespeichert.
+   */
+  automatic: boolean;
 }
 
 export interface MandateClient {
@@ -77,7 +90,21 @@ export class TaxNotificationMandateService {
     @InjectRepository(Organization)
     private readonly organizations: Repository<Organization>,
     private readonly organizationsService: OrganizationsService,
+    /* Optional, damit Tests ohne Konfiguration auskommen (dann wie mit
+       Plugin: der Auftrag wird verlangt). */
+    @Optional()
+    private readonly config?: ConfigService,
   ) {}
+
+  /**
+   * Automatische Kassenmeldung eingerichtet? Nur dann verlangt der Kauf
+   * mit Cloud-TSE den Auftrag, und nur dann bieten Kauf und Einstellungen
+   * ihn an.
+   */
+  get automatic(): boolean {
+    if (!this.config) return true;
+    return isKassenmeldungAutomatic((key) => this.config!.get<string>(key));
+  }
 
   /** Aktueller Stand (ohne Rechtepruefung, fuer Kaufpruefung und ELSTER-Seite). */
   async statusOf(
@@ -103,6 +130,7 @@ export class TaxNotificationMandateService {
       version: TAX_NOTIFICATION_MANDATE_VERSION,
       text: TAX_NOTIFICATION_MANDATE_TEXT,
       history,
+      automatic: this.automatic,
     };
   }
 
