@@ -29,6 +29,7 @@ import { TseOutageService } from './tse-outage.service';
 import { TseReconcileService } from './tse-reconcile.service';
 import { TseSigningService } from './tse-signing.service';
 import { TseStatusService } from './tse-status.service';
+import { TseStorageMonitorService } from './tse-storage-monitor.service';
 import { TseUnitCache } from './tse-unit-cache.service';
 import { TseUnitService } from './tse-unit.service';
 
@@ -69,6 +70,7 @@ import { TseUnitService } from './tse-unit.service';
     TseStatusService,
     TseAutoActivationService,
     TseCreditMonitorService,
+    TseStorageMonitorService,
   ],
   exports: [
     TseSigningService,
