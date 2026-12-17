@@ -54,10 +54,6 @@ export const CHANGELOG: ChangelogEintrag[] = [
       en: 'Anyone using a till with a TSE has to notify the tax office – per establishment, with registration, changes and deregistration. LUXCODE by Lukas Lukic-Spitznagel, the operator of OpenEOS, now does this on your behalf through the official ELSTER interface, at no extra cost. On your first purchase with the Cloud-TSE you give the mandate with a tick, enter your tax number, federal state and, if the event takes place elsewhere, the venue, choose your club’s legal form and confirm the tax authority’s privacy notices once. If something is still missing later, we remind you on the dashboard and by email. OpenEOS then registers your till as soon as it goes live with the Cloud-TSE, sends corrections when something changes and deregisters it when you stop using it. The same page shows what is reported, the status of every notification with transfer ticket and tax office, and lets you download the transmission protocol as a PDF for your records. You can revoke the mandate at any time under Settings → Organization → Tax details; then you notify the tax office yourself in Mein ELSTER.',
     },
   },
-  // TISCH-QR: Platzhalter – der Agent fuer QR-Codes je Tisch baut das
-  // Feature gerade (feat/tisch-qr). Vor dem Release an den fertigen Stand
-  // anpassen (Menuepfad, Druck, Shop) oder entfernen, falls es nicht in 2.0
-  // kommt.
   {
     datum: '2026-12-18',
     art: 'neu',
@@ -70,8 +66,8 @@ export const CHANGELOG: ChangelogEintrag[] = [
       en: 'Every table gets its own QR code. Guests scan it and order straight to their table – without typing a table number.',
     },
     text: {
-      de: 'Unter „Tische“ druckst du für jeden Tisch einen eigenen QR-Code aus. Scannt ein Gast ihn mit dem Handy, öffnet sich die Karte deiner Veranstaltung schon mit seinem Tisch; die Bestellung landet wie gewohnt bei Küche und Theke, und die Tischnummer steht auf dem Bon. Bisher gab es einen QR-Code für die ganze Veranstaltung, und Gäste mussten ihre Tischnummer selbst eintragen.',
-      en: 'Under “Tables” you print a separate QR code for every table. When a guest scans it with their phone, your event’s menu opens with their table already set; the order goes to the kitchen and bar as usual, and the table number is on the ticket. Until now there was one QR code for the whole event, and guests had to enter their table number themselves.',
+      de: 'Unter „Tische“ → „QR-Codes“ erstellst du die Codes für einzelne oder alle Tische und druckst sie als Tischkarten (A4, vier pro Seite). Scannt ein Gast den Code, öffnet sich der Shop deiner Veranstaltung mit seinem Tisch – fest eingestellt und geprüft. Die Bestellung kommt als „QR-Bestellung“ an, die Tischnummer steht auf dem Bon. Unter „Drucker“ → „Bon-Workflows“ kannst du Bestellungen aus Shop und QR-Codes auf einen eigenen Drucker schicken, und pro Veranstaltung legst du mit „An den Tisch“ fest, ob der Shop an den Tisch liefert.',
+      en: 'Under “Tables” → “QR codes” you create codes for single or all tables and print them as table cards (A4, four per page). When a guest scans a code, your event’s shop opens with their table set and checked. The order arrives as a “QR order” and the table number is on the ticket. Under “Printers” → “Receipt workflows” you can send shop and QR orders to a printer of their own, and per event the “To the table” switch decides whether the shop delivers to tables.',
     },
   },
   {
