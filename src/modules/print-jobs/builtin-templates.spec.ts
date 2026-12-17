@@ -8,7 +8,9 @@ import {
   TSE_RECEIPT_TEMPLATES,
   WAITER_SETTLEMENT_TEMPLATE,
   HOSPITALITY_RECEIPT_TEMPLATE,
+  ISSUER_PRINT_BLOCK,
   agentTemplateMap,
+  withIssuerBlock,
   withTseBlock,
 } from './builtin-templates';
 
@@ -184,6 +186,43 @@ describe('builtin print templates and the Cloud-TSE block', () => {
       '{{ payment_label|default(payment_method) }}',
     );
     expect(map[RECEIPT_TEMPLATE]).toContain(TSE_PRINT_BLOCK);
+  });
+
+  it('prints name and address on every receipt (§ 6 KassenSichV)', () => {
+    for (const name of TSE_RECEIPT_TEMPLATES) {
+      const source = BUILTIN_PRINT_TEMPLATES[name];
+      expect(source).toContain('organization.legal_name');
+      expect(source).toContain('organization.address');
+      // Builtin templates already print the address: no second block.
+      expect(withIssuerBlock(source)).toBe(source);
+    }
+  });
+
+  it('adds name and address to custom receipts that lack the address', () => {
+    const map = agentTemplateMap([
+      {
+        type: RECEIPT_TEMPLATE,
+        template: {
+          generatedTemplate: '{{ organization.name }}\nGESAMT\n<<CUT>>',
+        },
+      },
+      {
+        type: REFUND_RECEIPT_TEMPLATE,
+        template: '{{ organization.address }}\nGESAMT\n<<CUT>>',
+      },
+    ]);
+    const receipt = map[RECEIPT_TEMPLATE];
+    const issuerAt = receipt.indexOf(ISSUER_PRINT_BLOCK);
+    expect(issuerAt).toBeGreaterThan(receipt.indexOf('GESAMT'));
+    expect(issuerAt).toBeLessThan(receipt.indexOf(TSE_PRINT_BLOCK));
+    expect(receipt.endsWith('<<CUT>>')).toBe(true);
+    // Prints nothing without an address (no empty lines).
+    expect(
+      ISSUER_PRINT_BLOCK.startsWith(
+        '{% if organization is defined and organization.address is defined and organization.address %}',
+      ),
+    ).toBe(true);
+    expect(map[REFUND_RECEIPT_TEMPLATE]).not.toContain(ISSUER_PRINT_BLOCK);
   });
 
   it('prints the tip and the § 19 notice (Steuerberater 2026-11-10, Fragen 3 und 9)', () => {

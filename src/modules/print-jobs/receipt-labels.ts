@@ -1,4 +1,5 @@
 import type { OrganizationSettings } from '../../database/entities/organization.entity';
+import { taxMasterData } from '../dsfinvk/dsfinvk-master';
 
 /**
  * Zahlart auf Bon und Gegenbeleg. Der Bon ist deutsch (wie die
@@ -53,15 +54,36 @@ export function formatOrganizationAddress(
   return text || undefined;
 }
 
-/** `organization`-Block im Druckauftrag (Kopf von Bon und Gegenbeleg). */
+/**
+ * `organization`-Block im Druckauftrag (Kopf von Bon und Gegenbeleg).
+ *
+ * Auf jeden Kassenbeleg gehoeren vollstaendiger Name und Anschrift des
+ * leistenden Unternehmers (§ 6 Satz 1 Nr. 1 KassenSichV). Die Anschrift
+ * kommt aus denselben Stammdaten wie DSFinV-K und Kassenmeldung
+ * (`taxMasterData`: Kontaktdaten der Organisation, sonst die aeltere
+ * `settings.address`). `legal_name` nur, wenn der offizielle Name
+ * (Steuerangaben) vom Anzeigenamen abweicht. Ohne Anschrift faellt die
+ * Zeile weg (keine leeren Zeilen).
+ */
 export function organizationPrintBlock(org: {
   name: string;
   settings?: Partial<OrganizationSettings> | null;
-}): { name: string; address?: string; phone?: string } {
+}): { name: string; legal_name?: string; address?: string; phone?: string } {
   const phone = org.settings?.contact?.phone?.trim();
+  const master = taxMasterData({
+    name: org.name,
+    settings: (org.settings ?? {}) as OrganizationSettings,
+  });
+  const legalName = master.legalName.trim();
   return {
     name: org.name,
-    address: formatOrganizationAddress(org.settings?.address),
+    legal_name:
+      legalName && legalName !== org.name.trim() ? legalName : undefined,
+    address: formatOrganizationAddress({
+      street: master.street,
+      zip: master.zip,
+      city: master.city,
+    }),
     phone: phone || undefined,
   };
 }
