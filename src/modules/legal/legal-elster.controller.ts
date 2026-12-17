@@ -35,7 +35,7 @@ export class LegalElsterController {
   @ApiOperation({
     summary: 'Data for the tax office notification (ELSTER, admins)',
     description:
-      'Angaben für die Mitteilung nach § 146a Abs. 4 AO: Software, Hersteller, Version, Seriennummer der Kasse (`OEOS-…`), Betriebsstätten (Anschrift der Organisation und abweichende Festorte der Veranstaltungen, je mit Veranstaltungen und TSEs), Steuernummer (auch im 13-stelligen ELSTER-Format mit Bundesland und Finanzamtsnummer), W-IdNr., Auftrag zur Übermittlung, fehlende Angaben (`missing`) und je Cloud-TSE Seriennummer, Zertifizierungs-ID, Zertifikat, Inbetriebnahme und Außerbetriebnahme.',
+      'Angaben für die Mitteilung nach § 146a Abs. 4 AO: Software, Hersteller, Version, Seriennummer der Kasse (`OEOS-…`), Betriebsstätten (Anschrift der Organisation und abweichende Festorte der Veranstaltungen, je mit Veranstaltungen und TSEs), Steuernummer (auch im 13-stelligen ELSTER-Format mit Bundesland und Finanzamtsnummer), W-IdNr., Auftrag zur Übermittlung (mit `automatic`: automatische Kassenmeldung eingerichtet), fehlende Angaben (`missing`) und je Cloud-TSE Seriennummer, Zertifizierungs-ID, Zertifikat, Inbetriebnahme und Außerbetriebnahme.',
   })
   @ApiParam({ name: 'id', description: 'ID der Organisation', format: 'uuid' })
   async get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {

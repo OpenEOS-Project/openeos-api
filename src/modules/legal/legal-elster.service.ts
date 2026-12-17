@@ -93,6 +93,8 @@ export interface ElsterData {
   mandate: {
     status: TaxNotificationMandateStatus;
     current: TaxNotificationMandateEntry | null;
+    /** Automatische Kassenmeldung eingerichtet (sonst selbst melden). */
+    automatic: boolean;
   };
   /**
    * Was fuer die Mitteilung noch fehlt: `legalName`, `street`, `zip`,
@@ -257,7 +259,11 @@ export class LegalElsterService {
       vatId: master.vatId || null,
       wIdNr: wIdNr || null,
       establishments,
-      mandate: { status: mandate.status, current: mandate.current },
+      mandate: {
+        status: mandate.status,
+        current: mandate.current,
+        automatic: mandate.automatic,
+      },
       missing,
       tseRequired:
         units.length > 0 ||
