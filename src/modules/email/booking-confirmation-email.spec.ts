@@ -37,7 +37,7 @@ function send(
 
 const facts = {
   softwareName: 'OpenEOS',
-  manufacturer: 'LUXCODE',
+  manufacturer: 'LUXCODE by Lukas Lukic-Spitznagel',
   softwareVersion: '2.0.0',
   registerSerial: 'OEOS-1',
 };
