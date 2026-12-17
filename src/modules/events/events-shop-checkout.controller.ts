@@ -448,7 +448,7 @@ export class EventsShopCheckoutController {
       }
       sumup = { apiKey, merchantCode };
     }
-    const currency = orgSettings?.currency || 'EUR';
+    const currency = orgCurrency(organization).code;
 
     const productIds = body.items.map((i) => i.productId);
     const products = await this.productRepository.find({

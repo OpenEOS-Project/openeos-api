@@ -876,7 +876,7 @@ export class OnlineOrdersService {
       const currency = orgCurrency(
         await this.organizationRepository.findOne({
           where: { id: organizationId },
-          select: ['id', 'settings'],
+          select: ['id', 'settings', 'country'],
         }),
       );
       const mismatch =

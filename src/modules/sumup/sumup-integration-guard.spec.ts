@@ -31,6 +31,8 @@ function organization(
 ): Organization {
   return {
     id: ORG_ID,
+    // orgCurrency: deutsche Organisationen rechnen immer in EUR.
+    country: currency === 'CHF' ? 'CH' : undefined,
     settings: {
       currency,
       sumup: { apiKey: 'sup_sk_test_1234', merchantCode: 'MC123' },

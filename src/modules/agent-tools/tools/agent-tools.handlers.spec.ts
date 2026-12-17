@@ -1156,6 +1156,7 @@ describe('catalog', () => {
     // CHF: der Betrag liegt schon in der Vorschau auf 0.05.
     organizations.findOne.mockResolvedValueOnce({
       ...org,
+      country: 'CH',
       settings: { ...org.settings, currency: 'CHF' },
     });
     await expect(

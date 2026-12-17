@@ -884,7 +884,7 @@ export class ProductsService {
     return orgCurrency(
       await this.organizationRepository.findOne({
         where: { id: organizationId },
-        select: { id: true, settings: true },
+        select: { id: true, settings: true, country: true },
       }),
     );
   }

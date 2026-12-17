@@ -139,10 +139,11 @@ function setup(
     assertUsable: jest.fn(() =>
       Promise.resolve({
         id: ORG,
-        country: 'DE',
+        // orgCurrency: CHF nur ausserhalb Deutschlands.
+        country: options.currency === 'CHF' ? 'CH' : 'DE',
         settings: {
           vatExempt: options.vatExempt ?? false,
-          address: { country: 'DE' },
+          address: { country: options.currency === 'CHF' ? 'CH' : 'DE' },
           ...(options.currency ? { currency: options.currency } : {}),
         },
       }),

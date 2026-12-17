@@ -136,7 +136,14 @@ code instead of hardcoded EUR, so EUR dashboards are unchanged.
   stay on EUR — TSE and DSFinV-K know no other currency (400
   `CURRENCY_NOT_ALLOWED`). After money movement the super-admin must
   confirm the change explicitly (`confirmMoneyMoved: true`, else 409
-  `CURRENCY_LOCKED`); the confirmation is in the audit log.
+  `CURRENCY_LOCKED`); the confirmation is in the audit log. The generic
+  `PATCH /admin/organizations/:id` applies the same rules to
+  `settings.currency` (incl. `confirmMoneyMoved` and the audit entry);
+  `currencyOverride` is only ever set by the server. As defence in depth,
+  `orgCurrency()` returns EUR for German organizations (and orgs without a
+  country) whatever `settings.currency` says, so a leftover value (e.g.
+  from `AlignOrganizationCurrency` after money movement) can never bring
+  CHF or Rappen rounding into TSE or DSFinV-K data.
 - **Currency lock** (my call): `settings.currency` cannot be changed once
   the org has any non-test money movement (payment, token sale, Pfand
   return, cashbook entry); test payments don't count. When support changes

@@ -182,7 +182,10 @@ export class DiscountVouchersService {
   ): Promise<void> {
     const organization = await this.discountVoucherRepository.manager.findOne(
       Organization,
-      { where: { id: organizationId }, select: { id: true, settings: true } },
+      {
+        where: { id: organizationId },
+        select: { id: true, settings: true, country: true },
+      },
     );
     assertOnStep(amount, orgCurrency(organization), 'amount');
   }

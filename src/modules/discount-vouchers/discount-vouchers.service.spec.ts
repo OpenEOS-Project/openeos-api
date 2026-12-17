@@ -37,7 +37,11 @@ describe('DiscountVouchersService: CHF amounts in 0.05 steps', () => {
         findOne: jest.fn((entity: unknown) =>
           Promise.resolve(
             entity === Organization
-              ? { id: 'org-1', settings: { currency } }
+              ? {
+                  id: 'org-1',
+                  country: currency === 'CHF' ? 'CH' : null,
+                  settings: { currency },
+                }
               : null,
           ),
         ),

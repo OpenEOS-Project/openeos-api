@@ -157,7 +157,11 @@ describe('EventsShopPublicController.getShop — currency', () => {
       endDate: new Date('2026-10-24T20:00:00Z'),
       settings: { shop: { enabled: true } },
     };
-    const organization = { name: 'Verein', settings: { currency: 'CHF' } };
+    const organization = {
+      name: 'Verein',
+      country: 'CH',
+      settings: { currency: 'CHF' },
+    };
     const controller = new EventsShopPublicController(
       { findOne: () => Promise.resolve(event) } as never,
       { findOne: () => Promise.resolve(organization) } as never,
