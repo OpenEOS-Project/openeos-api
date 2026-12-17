@@ -254,10 +254,18 @@ export class PrintersService {
       };
       for (const key of ORDER_FLOW_PRINTER_KEYS) {
         const section = orderFlow[key] as
-          | { printerId?: string | null }
+          | { printerId?: string | null; guestPrinterId?: string | null }
           | undefined;
         if (section?.printerId && ids.has(section.printerId)) {
           orderFlow[key] = { ...section, printerId: null };
+          changed = true;
+        }
+        // Gastdrucker (Shop/QR) am Kuechenbon.
+        const current = orderFlow[key] as
+          | { guestPrinterId?: string | null }
+          | undefined;
+        if (current?.guestPrinterId && ids.has(current.guestPrinterId)) {
+          orderFlow[key] = { ...current, guestPrinterId: null };
           changed = true;
         }
       }

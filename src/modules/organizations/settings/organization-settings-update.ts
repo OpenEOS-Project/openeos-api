@@ -204,8 +204,14 @@ export function orderFlowReferences(orderFlow: unknown): {
   if (orderFlow && typeof orderFlow === 'object') {
     for (const part of Object.values(orderFlow as Record<string, unknown>)) {
       if (!part || typeof part !== 'object') continue;
-      const { printerId, templateId } = part as Record<string, unknown>;
+      const { printerId, guestPrinterId, templateId } = part as Record<
+        string,
+        unknown
+      >;
       if (typeof printerId === 'string' && printerId) printerIds.add(printerId);
+      if (typeof guestPrinterId === 'string' && guestPrinterId) {
+        printerIds.add(guestPrinterId);
+      }
       if (typeof templateId === 'string' && templateId) {
         templateIds.add(templateId);
       }
