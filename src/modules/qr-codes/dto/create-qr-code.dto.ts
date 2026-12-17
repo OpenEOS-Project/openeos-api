@@ -26,8 +26,18 @@ export class CreateQrCodeDto {
   eventId?: string;
 
   @ApiPropertyOptional({
+    example: '550e8400-e29b-41d4-a716-446655440000',
+    description:
+      'Tisch aus Verwaltung → Tische (für Tisch-QR-Codes). Gesetzt, gilt seine Bezeichnung als Tischnummer.',
+  })
+  @IsOptional()
+  @IsUUID()
+  tableId?: string;
+
+  @ApiPropertyOptional({
     example: 'T5',
-    description: 'Tischnummer (für Tisch-QR-Codes)',
+    description:
+      'Tischnummer (für Tisch-QR-Codes ohne `tableId`; passt sie zu einem Tisch, wird er verknüpft)',
   })
   @IsOptional()
   @IsString()
