@@ -42,16 +42,16 @@ export const CHANGELOG: ChangelogEintrag[] = [
     datum: '2026-12-18',
     art: 'neu',
     titel: {
-      de: 'Kassenmeldung ans Finanzamt: OpenEOS meldet für dich',
-      en: 'Notifying the tax office: OpenEOS does it for you',
+      de: 'Kassenmeldung ans Finanzamt: wir melden für dich',
+      en: 'Notifying the tax office: we do it for you',
     },
     kurz: {
-      de: 'Mit Cloud-TSE übermittelt OpenEOS die Mitteilung über deine Kasse (§ 146a Abs. 4 AO) in deinem Auftrag über ELSTER ans Finanzamt – mit Transferticket als Nachweis.',
-      en: 'With the Cloud-TSE, OpenEOS submits the notification about your till (§ 146a (4) AO) to the tax office via ELSTER on your behalf – with a transfer ticket as proof.',
+      de: 'Mit Cloud-TSE übermittelt LUXCODE by Lukas Lukic-Spitznagel (Betreiber von OpenEOS) die Mitteilung über deine Kasse (§ 146a Abs. 4 AO) in deinem Auftrag über ELSTER ans Finanzamt – mit Transferticket als Nachweis.',
+      en: 'With the Cloud-TSE, LUXCODE by Lukas Lukic-Spitznagel (operator of OpenEOS) submits the notification about your till (§ 146a (4) AO) to the tax office via ELSTER on your behalf – with a transfer ticket as proof.',
     },
     text: {
-      de: 'Wer eine Kasse mit TSE einsetzt, muss das dem Finanzamt mitteilen – je Betriebsstätte, mit Anmeldung, Änderungen und Abmeldung. Das übernimmt OpenEOS jetzt für dich über die offizielle ELSTER-Schnittstelle, ohne Zusatzkosten. Beim ersten Kauf mit Cloud-TSE erteilst du dafür mit einem Häkchen den Auftrag und trägst Steuernummer, Bundesland und, falls das Fest woanders stattfindet, den Festort ein. Unter Rechtliches → Kassenmeldung wählst du noch die Rechtsform deines Vereins und bestätigst einmal die Datenschutz-Hinweise der Steuerverwaltung. Danach meldet OpenEOS deine Kasse, sobald sie mit der Cloud-TSE in Betrieb geht, schickt Korrekturen, wenn sich etwas ändert, und meldet sie ab, wenn du sie nicht mehr nutzt. Auf derselben Seite siehst du, was gemeldet wird, den Stand jeder Mitteilung mit Transferticket und Finanzamt und lädst das Übertragungsprotokoll als PDF für deine Unterlagen herunter. Den Auftrag kannst du unter Einstellungen → Organisation → Steuerangaben jederzeit widerrufen; dann meldest du selbst in Mein ELSTER.',
-      en: 'Anyone using a till with a TSE has to notify the tax office – per establishment, with registration, changes and deregistration. OpenEOS now does this for you through the official ELSTER interface, at no extra cost. On your first purchase with the Cloud-TSE you give the mandate with a tick and enter your tax number, federal state and, if the event takes place elsewhere, the venue. Under Legal → Kassenmeldung you choose your club’s legal form and confirm the tax authority’s privacy notices once. OpenEOS then registers your till as soon as it goes live with the Cloud-TSE, sends corrections when something changes and deregisters it when you stop using it. The same page shows what is reported, the status of every notification with transfer ticket and tax office, and lets you download the transmission protocol as a PDF for your records. You can revoke the mandate at any time under Settings → Organization → Tax details; then you notify the tax office yourself in Mein ELSTER.',
+      de: 'Wer eine Kasse mit TSE einsetzt, muss das dem Finanzamt mitteilen – je Betriebsstätte, mit Anmeldung, Änderungen und Abmeldung. Das übernimmt jetzt LUXCODE by Lukas Lukic-Spitznagel, der Betreiber von OpenEOS, in deinem Auftrag über die offizielle ELSTER-Schnittstelle, ohne Zusatzkosten. Beim ersten Kauf mit Cloud-TSE erteilst du dafür mit einem Häkchen den Auftrag, trägst Steuernummer, Bundesland und, falls das Fest woanders stattfindet, den Festort ein, wählst die Rechtsform deines Vereins und bestätigst einmal die Datenschutz-Hinweise der Steuerverwaltung. Fehlt später doch etwas, erinnern wir dich im Dashboard und per Mail. Danach meldet OpenEOS deine Kasse, sobald sie mit der Cloud-TSE in Betrieb geht, schickt Korrekturen, wenn sich etwas ändert, und meldet sie ab, wenn du sie nicht mehr nutzt. Auf derselben Seite siehst du, was gemeldet wird, den Stand jeder Mitteilung mit Transferticket und Finanzamt und lädst das Übertragungsprotokoll als PDF für deine Unterlagen herunter. Den Auftrag kannst du unter Einstellungen → Organisation → Steuerangaben jederzeit widerrufen; dann meldest du selbst in Mein ELSTER.',
+      en: 'Anyone using a till with a TSE has to notify the tax office – per establishment, with registration, changes and deregistration. LUXCODE by Lukas Lukic-Spitznagel, the operator of OpenEOS, now does this on your behalf through the official ELSTER interface, at no extra cost. On your first purchase with the Cloud-TSE you give the mandate with a tick, enter your tax number, federal state and, if the event takes place elsewhere, the venue, choose your club’s legal form and confirm the tax authority’s privacy notices once. If something is still missing later, we remind you on the dashboard and by email. OpenEOS then registers your till as soon as it goes live with the Cloud-TSE, sends corrections when something changes and deregisters it when you stop using it. The same page shows what is reported, the status of every notification with transfer ticket and tax office, and lets you download the transmission protocol as a PDF for your records. You can revoke the mandate at any time under Settings → Organization → Tax details; then you notify the tax office yourself in Mein ELSTER.',
     },
   },
   // TISCH-QR: Platzhalter – der Agent fuer QR-Codes je Tisch baut das
@@ -200,6 +200,22 @@ export const CHANGELOG: ChangelogEintrag[] = [
     text: {
       de: 'Wer die Menge einer Position mit Aufpreis nachträglich geändert hat, bekam den Aufpreis nur einmal statt je Stück berechnet – aus 3 × Bier 0,5 l wurden 13,50 € statt 16,50 €. Das ist behoben. Abgewählte Zutaten standen im DSFinV-K-Export wie eine Zutat („Zutaten: Zitrone“); jetzt steht dort „ohne Zitrone“, wie auf dem Küchenbon. Die Meldungen zu Steuernummer und SumUp-Testmodus sind klarer, und das Namensfeld einer Optionsgruppe hat neben der Typ-Auswahl wieder genug Platz.',
       en: 'If you changed the quantity of an item with a surcharge afterwards, the surcharge was charged once instead of per unit – 3 × beer 0.5 l came to 13.50 € instead of 16.50 €. This is fixed. Removed ingredients appeared in the DSFinV-K export like an added ingredient (“Zutaten: Zitrone”); now it says “ohne Zitrone” (without lemon), as on the kitchen ticket. The messages about the tax number and SumUp test mode are clearer, and the name field of an option group has enough room next to the type select again.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'verbessert',
+    titel: {
+      de: 'Cloud-TSE: verständliche Meldungen, nur wenn du sie gewählt hast',
+      en: 'Cloud-TSE: clear messages, only when you chose it',
+    },
+    kurz: {
+      de: 'Klappt das Anlegen der TSE gerade nicht, siehst du eine verständliche Meldung, und wir kümmern uns darum. Eine TSE gibt es nur noch für Veranstaltungen, die du mit Cloud-TSE gekauft hast.',
+      en: 'If the TSE can’t be set up right now, you see a clear message and we take care of it. A TSE is only set up for events you bought with the Cloud-TSE.',
+    },
+    text: {
+      de: 'Kann die TSE gerade nicht angelegt werden, siehst du statt eines technischen Fehlers eine verständliche Meldung – wir werden automatisch informiert und kümmern uns darum. Eine TSE legen wir nur noch für Veranstaltungen an, die du mit Cloud-TSE gekauft hast; ein Kauf „ohne Cloud-TSE“ legt keine an und hält auch keine über das Monatsende aktiv. Stornierst du eine Veranstaltung kostenlos, für die die Cloud-TSE automatisch eingeschaltet wurde, schalten wir sie wieder aus, solange keine andere Veranstaltung mit Cloud-TSE ansteht. Die Hinweise auf der TSE-Seite sagen jetzt genau, wann die TSE kommt: 12 Stunden vor Verkaufsbeginn.',
+      en: 'If the TSE can’t be set up right now, you see a clear message instead of a technical error – we are notified automatically and take care of it. A TSE is only set up for events you bought with the Cloud-TSE; a purchase “without Cloud-TSE” creates none and doesn’t keep one active past month end. If you cancel an event for free that switched the Cloud-TSE on automatically, we switch it off again as long as no other event with Cloud-TSE is coming up. The hints on the TSE page now say exactly when the TSE arrives: 12 hours before sales start.',
     },
   },
   {
