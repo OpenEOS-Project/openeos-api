@@ -20,6 +20,7 @@ import { TseAdminController } from './tse-admin.controller';
 import { TseAutoActivationService } from './tse-auto-activation.service';
 import { TseConfig } from './tse.config';
 import { TseController } from './tse.controller';
+import { TseCreditMonitorService } from './tse-credit-monitor.service';
 import { TseCryptoService } from './tse-crypto.service';
 import { TseExportService } from './tse-export.service';
 import { TseMonthlyCycleService } from './tse-monthly-cycle.service';
@@ -67,6 +68,7 @@ import { TseUnitService } from './tse-unit.service';
     TseMonthlyCycleService,
     TseStatusService,
     TseAutoActivationService,
+    TseCreditMonitorService,
   ],
   exports: [
     TseSigningService,

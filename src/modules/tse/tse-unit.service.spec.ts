@@ -100,6 +100,8 @@ function setup(fixture: Fixture = {}) {
     operatingMode: fixture.mode ?? 'cashless',
   };
   let seq = 0;
+  /** Zeilen fuer die Entprell-Abfrage der Betreiber-Warnung. */
+  const earlierFailures: Array<{ id: string }> = [];
   const current = () => [...units.values()][0] ?? null;
   const merge = (id: string, patch: Partial<TseUnit>) => {
     units.set(id, { ...units.get(id)!, ...patch });
@@ -140,6 +142,9 @@ function setup(fixture: Fixture = {}) {
         return Promise.resolve(
           unit?.state === 'creating' ? [[{ id: unit.id }], 1] : [[], 0],
         );
+      }
+      if (text.includes('last_error_code = $2')) {
+        return Promise.resolve(earlierFailures.splice(0));
       }
       return Promise.resolve([[], 0]);
     }),
@@ -230,6 +235,7 @@ function setup(fixture: Fixture = {}) {
   };
   const notify = {
     notifyAdmins: jest.fn(() => Promise.resolve()),
+    notifyPlatformAdmins: jest.fn(() => Promise.resolve(true)),
     statusChanged: jest.fn(),
     settingsChanged: jest.fn(),
   };
@@ -283,6 +289,10 @@ function setup(fixture: Fixture = {}) {
     organization,
     advance,
     manager,
+    earlierFailures,
+    eventRepository,
+    dataSource,
+    unitRepository,
   };
 }
 
@@ -826,5 +836,104 @@ describe('TseUnitService — Deaktivieren', () => {
         ],
       ]),
     );
+  });
+});
+
+describe('TseUnitService — Staging-Befunde 2026-12-17', () => {
+  const creditExhausted = () =>
+    new TseProviderRequestError({
+      operation: 'createTse',
+      status: 400,
+      errorCode: 'E_CREDIT_TOKEN_TSE_LIMIT_REACHED',
+      message:
+        'Please ask your vendor to replenish the credit token [request abc]',
+      requestId: 'abc',
+    });
+
+  it('a final failure also alerts the platform operator, not only the club', async () => {
+    const f = setup({ events: [paidEvent(new Date())] });
+    f.client.createTse.mockRejectedValueOnce(creditExhausted());
+    await f.service.requestCreation(ORG, admin, {}, {});
+    await flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect([...f.units.values()][0]).toMatchObject({
+      state: 'failed',
+      lastErrorCode: 'E_CREDIT_TOKEN_TSE_LIMIT_REACHED',
+    });
+    expect(f.notify.notifyAdmins).toHaveBeenCalledWith(
+      ORG,
+      'creation_failed',
+      expect.any(Array),
+    );
+    expect(f.notify.notifyPlatformAdmins).toHaveBeenCalledTimes(1);
+    expect(f.notify.notifyPlatformAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: expect.stringContaining('Guthaben') as unknown as string,
+      }),
+    );
+    // Guthabenfehler: plattformweit entprellt (keine Organisation im Filter).
+    const dedupe = f.unitRepository.query.mock.calls.find(([text]) =>
+      text.includes('last_error_code = $2'),
+    );
+    expect(dedupe?.[1]).toEqual([
+      expect.any(String),
+      'E_CREDIT_TOKEN_TSE_LIMIT_REACHED',
+      null,
+    ]);
+  });
+
+  it('does not alert the operator again for the same failure within 24 h', async () => {
+    const f = setup({ events: [paidEvent(new Date())] });
+    f.earlierFailures.push({ id: 'unit-earlier' });
+    f.client.createTse.mockRejectedValueOnce(creditExhausted());
+    await f.service.requestCreation(ORG, admin, {}, {});
+    await flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect([...f.units.values()][0].state).toBe('failed');
+    expect(f.notify.notifyAdmins).toHaveBeenCalled();
+    expect(f.notify.notifyPlatformAdmins).not.toHaveBeenCalled();
+  });
+
+  it('other final failures are de-duplicated per organization', async () => {
+    const f = setup({ events: [paidEvent(new Date())] });
+    f.client.creationStatus.mockReset().mockResolvedValue({
+      value: {
+        status: 'failure',
+        serialNumber: null,
+        accessToken: null,
+        errorCode: 'E_X',
+        errorMessage: 'boom',
+      },
+      requestId: 'r',
+      durationMs: 1,
+    });
+    await f.service.requestCreation(ORG, admin, {}, {});
+    await flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    const dedupe = f.unitRepository.query.mock.calls.find(([text]) =>
+      text.includes('last_error_code = $2'),
+    );
+    expect(dedupe?.[1]).toEqual([expect.any(String), 'E_X', ORG]);
+    expect(f.notify.notifyPlatformAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: 'Cloud-TSE: Anlage endgültig gescheitert',
+      }),
+    );
+  });
+
+  it('eligibility only counts events bought with Cloud-TSE', async () => {
+    const f = setup({ events: [paidEvent(new Date())] });
+    await f.service.eligibility(f.organization as never);
+    const qb = f.eventRepository.createQueryBuilder.mock.results[0].value as {
+      andWhere: jest.Mock;
+    };
+    expect(qb.andWhere).toHaveBeenCalledWith('event.tseIncluded = true');
+  });
+
+  it('automatic creation skips events bought without Cloud-TSE', async () => {
+    const f = setup();
+    await f.service.autoCreate(new Date());
+    const [text] = f.dataSource.query.mock.calls[0] as unknown as [string];
+    expect(text).toContain('e.tse_included IS TRUE');
   });
 });

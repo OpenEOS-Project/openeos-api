@@ -79,6 +79,12 @@ export interface TseSettings {
    * (1 = nur Folgemonat wie vor 2026-11-30, 0 = nie).
    */
   keepWindowMonths: number;
+  /**
+   * `TSE_LOW_CREDIT_THRESHOLD` (Standard 5, ganze Zahl >= 0): Warnung an
+   * den Betreiber, wenn beim Anbieter nur noch so viele TSE-Anlagen
+   * moeglich sind (TseCreditMonitorService). 0 = erst bei leerem Guthaben.
+   */
+  lowCreditThreshold?: number;
   /** Anbieter-Plugin (docs/plugins.md). */
   plugin: {
     url: string;
@@ -139,6 +145,18 @@ export function parseKeepWindowMonths(raw: string | undefined): number {
     ? parsed
     : DEFAULT_KEEP_WINDOW_MONTHS;
 }
+
+/** `TSE_LOW_CREDIT_THRESHOLD` lesen: ganze Zahl >= 0, sonst Standard 5. */
+export function parseLowCreditThreshold(raw: string | undefined): number {
+  const text = (raw ?? '').trim();
+  if (!text) return DEFAULT_LOW_CREDIT_THRESHOLD;
+  const parsed = Number(text);
+  return Number.isInteger(parsed) && parsed >= 0
+    ? parsed
+    : DEFAULT_LOW_CREDIT_THRESHOLD;
+}
+
+export const DEFAULT_LOW_CREDIT_THRESHOLD = 5;
 
 export function tseSettingsFromEnv(
   env: Record<string, string | undefined>,
@@ -209,6 +227,7 @@ export function tseSettingsFromEnv(
     provider,
     lifecycle,
     keepWindowMonths: parseKeepWindowMonths(env.TSE_KEEP_WINDOW_MONTHS),
+    lowCreditThreshold: parseLowCreditThreshold(env.TSE_LOW_CREDIT_THRESHOLD),
     plugin: { url: pluginUrl, secret: pluginSecret },
     problems,
     exportDir,
@@ -243,6 +262,7 @@ export class TseConfig {
       'NODE_ENV',
       'TSE_LIFECYCLE',
       'TSE_KEEP_WINDOW_MONTHS',
+      'TSE_LOW_CREDIT_THRESHOLD',
       // Nur fuer den Hinweis beim Start: gehoeren jetzt ins Plugin.
       'SWISSBIT_BASE_URL',
       'SWISSBIT_VENDOR_CLIENT',
@@ -295,5 +315,10 @@ export class TseConfig {
   /** `TSE_KEEP_WINDOW_MONTHS` (Standard 3). */
   get keepWindowMonths(): number {
     return this.settings.keepWindowMonths ?? DEFAULT_KEEP_WINDOW_MONTHS;
+  }
+
+  /** `TSE_LOW_CREDIT_THRESHOLD` (Standard 5). */
+  get lowCreditThreshold(): number {
+    return this.settings.lowCreditThreshold ?? DEFAULT_LOW_CREDIT_THRESHOLD;
   }
 }

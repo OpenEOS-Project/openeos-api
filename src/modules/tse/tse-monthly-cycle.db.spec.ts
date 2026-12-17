@@ -197,12 +197,14 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
     end: Date | null,
     billingStatus = 'paid',
     name = 'Fest',
+    // Freigeschaltet heisst hier: mit Cloud-TSE gekauft (`tse_included`).
+    tseIncluded: boolean | null = billingStatus === 'none' ? null : true,
   ): Promise<string> {
     const id = randomUUID();
     await ds.query(
-      `INSERT INTO events (id, organization_id, name, start_date, end_date, billing_status)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [id, organizationId, name, start, end, billingStatus],
+      `INSERT INTO events (id, organization_id, name, start_date, end_date, billing_status, tse_included)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [id, organizationId, name, start, end, billingStatus, tseIncluded],
     );
     return id;
   }
