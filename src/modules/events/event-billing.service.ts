@@ -157,6 +157,12 @@ export interface PurchaseMasterDataStatus {
     version: string;
     text: string;
   };
+  /**
+   * Automatische Kassenmeldung auf diesem Server (Plugin eingerichtet).
+   * `automatic: false`: der Auftrag wird weder verlangt noch angeboten,
+   * der Verein meldet selbst in „Mein ELSTER“.
+   */
+  kassenmeldung: { automatic: boolean };
 }
 
 /** Preisvorschau samt der Grenze, bis zu der sich kostenlos testen laesst. */
@@ -283,6 +289,22 @@ export class EventBillingService {
     return this.mandates?.statusOf(organizationId);
   }
 
+  /** Automatische Kassenmeldung eingerichtet (ohne Dienst: nein)? */
+  private get kassenmeldungAutomatic(): boolean {
+    return this.mandates?.automatic ?? false;
+  }
+
+  /**
+   * Der Auftrag fuer die Pflichtpruefung: nur mit automatischer
+   * Kassenmeldung — sonst `undefined` (nicht geprueft). Ein erteilter
+   * Auftrag bleibt gespeichert und wird weiter angezeigt.
+   */
+  private requiredMandate(
+    mandate: MandateStatus | undefined,
+  ): MandateStatus | undefined {
+    return this.kassenmeldungAutomatic ? mandate : undefined;
+  }
+
   /**
    * Ist der letzte Geschaeftstag (Tageswechsel, Standard 6 Uhr) vorbei?
    * Unabhaengig vom Status — vor dem Kauf gelten noch keine Datumsphasen.
@@ -398,13 +420,14 @@ export class EventBillingService {
     organization: Organization,
     mandate?: MandateStatus,
   ): PurchaseMasterDataStatus {
+    const required = this.requiredMandate(mandate);
     const missing = missingPurchaseMasterData(organization, {
       withTse: this.tseChoice(organization, false).included === true,
-      mandate,
+      mandate: required,
     });
     const missingWithTse = missingPurchaseMasterData(organization, {
       withTse: this.tseChoice(organization, true).included === true,
-      mandate,
+      mandate: required,
     });
     return {
       values: purchaseMasterDataOf(organization),
@@ -416,6 +439,7 @@ export class EventBillingService {
         version: TAX_NOTIFICATION_MANDATE_VERSION,
         text: TAX_NOTIFICATION_MANDATE_TEXT,
       },
+      kassenmeldung: { automatic: this.kassenmeldungAutomatic },
     };
   }
 
@@ -430,7 +454,7 @@ export class EventBillingService {
   ): void {
     const missing = missingPurchaseMasterData(organization, {
       withTse,
-      mandate,
+      mandate: this.requiredMandate(mandate),
     });
     if (missing.length === 0) return;
     const german = (organization.country ?? 'DE').toUpperCase() === 'DE';
@@ -1430,7 +1454,7 @@ export class EventBillingService {
     const mandate = await this.mandateStatus(organization.id);
     const missing = missingPurchaseMasterData(organization, {
       withTse,
-      mandate,
+      mandate: this.requiredMandate(mandate),
     });
     if (missing.length === 0) return;
     if (!options.overrideMasterData) {
