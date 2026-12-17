@@ -33,7 +33,7 @@ import {
 import { businessDayRange } from '../dsfinvk/dsfinvk-master';
 import { TseExportService } from './tse-export.service';
 import { TseSigningService } from './tse-signing.service';
-import { TseStatusService, unitView } from './tse-status.service';
+import { TseStatusService, unitViewFor } from './tse-status.service';
 import { TseUnitService } from './tse-unit.service';
 
 function meta(request: Request) {
@@ -87,7 +87,7 @@ export class TseController {
     @Req() request: Request,
   ) {
     const unit = await this.units.requestCreation(id, user, dto, meta(request));
-    return { data: unitView(unit) };
+    return { data: unitViewFor(unit, user) };
   }
 
   @Post('deactivate')
@@ -111,7 +111,7 @@ export class TseController {
     );
     // Den automatischen Abschlussexport gleich abholen (sonst im naechsten Lauf).
     void this.exports.collectById(unit.id, 'deactivation');
-    return { data: unitView(unit) };
+    return { data: unitViewFor(unit, user) };
   }
 
   @Get('exports')
