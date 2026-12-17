@@ -20,6 +20,7 @@ import { CronLockService } from '../../common/redis/cron-lock.service';
 import { DeploymentService } from '../../common/services/deployment.service';
 import {
   isInsideDir,
+  PRIVATE_TAX_OFFICE_NOTIFICATION_DIR,
   privateStorageFromConfig,
   unguessableSuffix,
 } from '../../common/storage/private-storage';
@@ -39,6 +40,7 @@ import {
 } from '../../database/entities';
 import { EVENT_UNLOCKED_BILLING_STATUSES } from '../../database/entities/event.entity';
 import { TseUnit } from '../../database/entities/tse-unit.entity';
+import { ArchiveService } from '../archive/archive.service';
 import { taxMasterData } from '../dsfinvk/dsfinvk-master';
 import { EmailService } from '../email/email.service';
 import { taxStateOf } from '../events/purchase-master-data';
@@ -69,7 +71,6 @@ import {
 } from './tax-office-notification.policy';
 
 export const KASSENMELDUNG_PROVIDER = Symbol('KASSENMELDUNG_PROVIDER');
-export const PRIVATE_TAX_OFFICE_NOTIFICATION_DIR = 'tax-office-notifications';
 const PROVIDER_KIND = 'kassenmeldung';
 const OPEN_STATUSES: TaxOfficeNotificationStatus[] = [
   'pending',
@@ -214,6 +215,7 @@ export class TaxOfficeNotificationsService {
     @Optional()
     @Inject(KASSENMELDUNG_PROVIDER)
     private readonly provider: KassenmeldungProvider | null,
+    @Optional() private readonly archive?: ArchiveService,
   ) {}
 
   get enabled(): boolean {
@@ -1119,7 +1121,15 @@ export class TaxOfficeNotificationsService {
     const root = this.receiptRoot();
     const file = path.resolve(root, row.receiptPath);
     if (!isInsideDir(file, root)) throw this.notificationNotFound();
-    const data = await fs.readFile(file);
+    let data: Buffer;
+    try {
+      data = await fs.readFile(file);
+    } catch (error) {
+      // Lokale Kopie weg: aus dem Langzeitarchiv (docs/archive.md).
+      const archived = await this.archive?.read('tax_office_receipt', row.id);
+      if (!archived) throw error;
+      data = archived;
+    }
     const stamp = (row.submittedAt ?? row.createdAt).toISOString().slice(0, 10);
     return {
       data,

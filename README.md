@@ -423,6 +423,7 @@ Die vollständige, kommentierte Liste steht in `.env.example` (Entwicklung) und 
 | `TRUST_PROXY` | Vertrauenswürdige Reverse-Proxys für X-Forwarded-For (Hop-Anzahl, IPs/CIDRs oder `false`) | loopback, linklocal, uniquelocal |
 | `UPLOAD_DIR` | Upload-Verzeichnis — muss dem Container-Nutzer (uid 1001) gehören, siehe „Uploads“ | ./uploads |
 | `PRIVATE_STORAGE_DIR` | Private Ablage (Speisekarten-Importe, TSE-Exporte, DSFinV-K-Archiv), nie ausgeliefert, nicht im Upload-Verzeichnis; im Container eigenes Volume, uid 1001 — siehe „Private Ablage“ | Nachbar von `UPLOAD_DIR` (`./private`) |
+| `ARCHIVE_S3_ENDPOINT` / `_REGION` / `_BUCKET` / `_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` / `_FORCE_PATH_STYLE` / `_PREFIX`, `ARCHIVE_RETENTION_YEARS`, `ARCHIVE_OBJECT_LOCK`, `ARCHIVE_KEEP_LOCAL` | Langzeitarchiv in S3-kompatiblem Objektspeicher, siehe „Langzeitarchiv“ und [docs/archive.md](docs/archive.md) | aus |
 | `REDIS_PASSWORD` | Redis-Passwort (optional) | – |
 | `PIN_PEPPER` | Pepper der Kassen-PINs (Mitglieder und Bedienungen); leer: abgeleitet aus `TWO_FACTOR_ENCRYPTION_KEY`. Vor der ersten PIN setzen, ein Wechsel macht alle PINs ungültig | – |
 | `WAITERS_PER_ORGANIZATION_LIMIT` | Höchstzahl Bedienungen je Organisation; 0 = unbegrenzt | 200 |
@@ -1162,6 +1163,23 @@ Namensteil.
 - **Ausgeliefert** wird unter `/uploads/` nur `/<uuid>/<kategorie>/<datei>`
   (Bilder der Organisationen und Benutzer); alles andere beantwortet die API
   nach Dekodieren und Normalisieren des Pfads mit 404.
+
+## Langzeitarchiv (optional)
+
+TSE-Exporte, DSFinV-K-Exporte der Kassenabschlüsse und die Protokolle der
+Kassenmeldung kann die API zusätzlich in einen S3-kompatiblen
+Objektspeicher (IONOS, AWS, Hetzner, MinIO, …) legen: mit SHA-256-Prüfung,
+Object Lock (WORM, `compliance` oder `governance`) bis zum Ende der
+Aufbewahrungsfrist und einer Zeile je Datei in `archive_objects`
+(Organisation, Veranstaltung, Zeitraum, Art, Prüfsumme, Schlüssel,
+`uploaded_at`, `retain_until`). Ein Lauf alle 10 Minuten holt auch alle
+vorhandenen Dateien nach (Backfill) und wiederholt Fehlschläge mit
+wachsendem Abstand. Downloads lesen zuerst die lokale Datei, sonst die
+Kopie im Archiv. Lokale Dateien bleiben, außer `ARCHIVE_KEEP_LOCAL=false`.
+
+Aus, solange `ARCHIVE_S3_*` leer ist. Einrichtung (Bucket **mit Object Lock
+anlegen** — nachträglich nicht möglich), Variablen und Betrieb:
+[docs/archive.md](docs/archive.md).
 
 ## Datenbank-Änderungen: abwärtskompatibel (expand/contract)
 

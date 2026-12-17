@@ -1,9 +1,10 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Optional, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { SuperAdminGuard } from '../../common/guards/super-admin.guard';
+import { ArchiveService } from '../archive/archive.service';
 import { TseUnit } from '../../database/entities/tse-unit.entity';
 import { QueryTseUsageDto } from './dto/tse.dto';
 import { errorCodeOf } from './provider/tse-provider.errors';
@@ -30,6 +31,7 @@ export class TseAdminController {
     private readonly config: TseConfig,
     private readonly monthly: TseMonthlyCycleService,
     private readonly status: TseStatusService,
+    @Optional() private readonly archive?: ArchiveService,
   ) {}
 
   @Get('units')
@@ -93,6 +95,8 @@ export class TseAdminController {
         lifecycle: this.config.lifecycle,
         checkedAt: new Date().toISOString(),
         issues,
+        // Langzeitarchiv (docs/archive.md): Zaehler und Problemfaelle.
+        archive: (await this.archive?.statusSummary()) ?? null,
       },
     };
   }
