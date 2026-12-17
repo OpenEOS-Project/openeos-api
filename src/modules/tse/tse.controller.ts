@@ -95,7 +95,7 @@ export class TseController {
   @ApiOperation({
     summary: 'Deactivate the Cloud-TSE permanently (admins, confirm required)',
     description:
-      'Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.',
+      'Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED); läuft gerade eine Veranstaltung mit Cloud-TSE, zusätzlich `confirmRunningEvent: true` (sonst 409 TSE_DEACTIVATION_EVENT_RUNNING, `params.events` und `params.eventNames`). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.',
   })
   async deactivate(
     @Param('id', ParseUUIDPipe) id: string,

@@ -342,6 +342,23 @@ describeWithDb('Cloud-TSE all inclusive (database)', () => {
     expect(eligibility.reason).toBe('TSE_REQUIRES_PAID_EVENT');
   });
 
+  it('a one-day event (end = start day) still counts during its day', async () => {
+    const id = await org('DE', 'full', false);
+    // Staging 2026-12-18: start and end both 18.12. 00:00 Berlin (date only).
+    const day = new Date('2026-12-17T23:00:00Z');
+    const eventId = await event(id, day);
+    await ds.query(`UPDATE events SET end_date = start_date WHERE id = $1`, [
+      eventId,
+    ]);
+    const at = (iso: string) =>
+      units
+        .qualifyingEvents(id, new Date(iso), { tseIncluded: true })
+        .then((events) => events.map((e) => e.id));
+    expect(await at('2026-12-17T23:10:00Z')).toEqual([eventId]); // 00:10 local
+    expect(await at('2026-12-18T22:30:00Z')).toEqual([eventId]); // 23:30 local
+    expect(await at('2026-12-18T23:10:00Z')).toEqual([]); // next day
+  });
+
   it('free cancellation: the auto-enabled integration goes off again, a later purchase without TSE creates none', async () => {
     const id = await org('DE', 'full', false);
     const eventId = await event(id, new Date(Date.now() + 30 * 86400_000));

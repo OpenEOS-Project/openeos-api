@@ -37,6 +37,14 @@ export class DeactivateTseDto {
   confirm?: boolean;
 
   @ApiPropertyOptional({
+    description:
+      'Zweite Bestätigung, wenn gerade eine Veranstaltung mit Cloud-TSE läuft (Bargeld ist danach sofort gesperrt). Ohne sie 409 TSE_DEACTIVATION_EVENT_RUNNING mit `params.events` und `params.eventNames`.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirmRunningEvent?: boolean;
+
+  @ApiPropertyOptional({
     description: 'Grund (Protokoll, Verfahrensdokumentation)',
   })
   @IsOptional()

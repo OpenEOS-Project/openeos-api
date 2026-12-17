@@ -296,7 +296,12 @@ export class TseUnitService {
 
   // ------------------------------------------------------ Bedingungen
 
-  /** Bezahlte Veranstaltungen, die heute oder spaeter enden (frueheste zuerst). */
+  /**
+   * Bezahlte Veranstaltungen, die heute oder spaeter enden (frueheste
+   * zuerst). Das Ende ist ein Kalendertag (`endDate` = Mitternacht des
+   * letzten Tages): die Veranstaltung laeuft bis zum Ende dieses Tages,
+   * nicht nur bis zu seinem Beginn.
+   */
   async qualifyingEvents(
     organizationId: string,
     now = new Date(),
@@ -322,7 +327,7 @@ export class TseUnitService {
       // Dauerbetrieb ohne Ende laeuft immer.
       .andWhere(
         `((event.isPermanent = true AND event.endDate IS NULL)
-          OR COALESCE(event.endDate, event.startDate + interval '1 day') > :now)`,
+          OR COALESCE(event.endDate, event.startDate) + interval '1 day' > :now)`,
         { now },
       )
       .orderBy('event.startDate', 'ASC');
@@ -1088,8 +1093,13 @@ export class TseUnitService {
   async deactivateByUser(
     organizationId: string,
     user: User,
-    body: { confirm?: boolean; reason?: string | null },
+    body: {
+      confirm?: boolean;
+      confirmRunningEvent?: boolean;
+      reason?: string | null;
+    },
     meta: RequestMeta,
+    now = new Date(),
   ): Promise<TseUnit> {
     await this.assertAdmin(organizationId, user);
     if (body.confirm !== true) {
@@ -1105,6 +1115,24 @@ export class TseUnitService {
         code: ErrorCodes.TSE_NOT_ACTIVE,
         message: 'Die Cloud-TSE ist nicht aktiv',
       });
+    }
+    // Laeuft gerade eine Veranstaltung mit Cloud-TSE, sperrt das sofort das
+    // Bargeld an allen Kassen: nicht verboten, aber ausdruecklich bestaetigt.
+    if (body.confirmRunningEvent !== true) {
+      const running = (
+        await this.qualifyingEvents(organizationId, now, { tseIncluded: true })
+      ).filter((e) => e.startDate.getTime() <= now.getTime());
+      if (running.length > 0) {
+        throw new ConflictException({
+          code: ErrorCodes.TSE_DEACTIVATION_EVENT_RUNNING,
+          message:
+            'Gerade läuft eine Veranstaltung mit Cloud-TSE – bestätige ausdrücklich, dass deine Kassen ab sofort kein Bargeld mehr annehmen',
+          params: {
+            events: running.map((e) => ({ id: e.id, name: e.name })),
+            eventNames: running.map((e) => `„${e.name}“`).join(', '),
+          },
+        });
+      }
     }
     return this.deactivate(unit, {
       reason: (body.reason ?? '').trim() || 'manual',

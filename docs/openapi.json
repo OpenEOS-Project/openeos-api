@@ -1197,7 +1197,7 @@
     },
     "/api/organizations/{id}/tse/deactivate": {
       "post": {
-        "description": "Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.",
+        "description": "Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED); läuft gerade eine Veranstaltung mit Cloud-TSE, zusätzlich `confirmRunningEvent: true` (sonst 409 TSE_DEACTIVATION_EVENT_RUNNING, `params.events` und `params.eventNames`). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.",
         "operationId": "tse_deactivate",
         "parameters": [
           {
@@ -23914,6 +23914,10 @@
           "confirm": {
             "type": "boolean",
             "description": "Muss `true` sein: das Deaktivieren ist endgültig."
+          },
+          "confirmRunningEvent": {
+            "type": "boolean",
+            "description": "Zweite Bestätigung, wenn gerade eine Veranstaltung mit Cloud-TSE läuft (Bargeld ist danach sofort gesperrt). Ohne sie 409 TSE_DEACTIVATION_EVENT_RUNNING mit `params.events` und `params.eventNames`."
           },
           "reason": {
             "type": "string",
