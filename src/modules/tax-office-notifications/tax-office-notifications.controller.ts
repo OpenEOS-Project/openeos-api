@@ -24,13 +24,17 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { User } from '../../database/entities';
 import { clientOf } from '../legal/legal.controller';
 import { AcknowledgeNoticesDto, LegalFormDto } from './dto';
+import { KassenmeldungReminderService } from './kassenmeldung-reminder.service';
 import { TaxOfficeNotificationsService } from './tax-office-notifications.service';
 
 @ApiTags('Tax office notifications')
 @ApiBearerAuth('JWT-auth')
 @Controller('organizations/:id/tax-office-notifications')
 export class TaxOfficeNotificationsController {
-  constructor(private readonly service: TaxOfficeNotificationsService) {}
+  constructor(
+    private readonly service: TaxOfficeNotificationsService,
+    private readonly reminders: KassenmeldungReminderService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -52,6 +56,20 @@ export class TaxOfficeNotificationsController {
         locale === 'en' ? 'en' : 'de',
       ),
     };
+  }
+
+  @Get('attention')
+  @ApiOperation({
+    summary: 'Notifications waiting for data from the organization (admins)',
+    description:
+      'Für den Hinweis im Dashboard: Wie viele Mitteilungen warten auf Angaben des Vereins (`waiting`), was fehlt (`missing`: `legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `legalForm`, `notices` = Datenschutzhinweise der Steuerverwaltung), früheste Frist (`dueAt`) und die Seite zum Nachtragen (`path`). Ohne automatische Kassenmeldung immer `waiting: 0`. Gesperrt mangels Auftrag zählt nicht – dann meldet der Verein selbst.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  async attention(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: User,
+  ) {
+    return { data: await this.reminders.attention(id, user) };
   }
 
   @Post('notices/acknowledge')

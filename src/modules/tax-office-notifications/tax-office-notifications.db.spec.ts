@@ -13,6 +13,7 @@ import {
   TaxNotificationMandate,
   TaxOfficeNotification,
   TseUnit,
+  UserOrganization,
   type User,
 } from '../../database/entities';
 import {
@@ -20,6 +21,7 @@ import {
   TaxNotificationMandateService,
 } from '../legal/tax-notification-mandate.service';
 import { KassenmeldungPluginError } from './kassenmeldung-plugin.client';
+import { KassenmeldungReminderService } from './kassenmeldung-reminder.service';
 import { TaxOfficeNotificationsService } from './tax-office-notifications.service';
 import { FakeKassenmeldungProvider } from './testing/fake-kassenmeldung.provider';
 
@@ -110,6 +112,7 @@ describeWithDb('Kassenmeldung outbox (database)', () => {
     if (!ds?.isInitialized) return;
     if (orgIds.length) {
       for (const table of [
+        'user_organizations',
         'tax_office_notifications',
         'provider_notice_acknowledgements',
         'tax_notification_mandates',
@@ -299,6 +302,106 @@ describeWithDb('Kassenmeldung outbox (database)', () => {
     expect((await rows(o))[0].status).toBe('submitted');
   });
 
+  it('reminds the admins once when blocked for data, then at most every three days', async () => {
+    const o = await org({ legalForm: undefined });
+    const admin = await user();
+    const member = await user();
+    await ds.query(
+      `INSERT INTO user_organizations (user_id, organization_id, role) VALUES ($1, $2, 'admin'), ($3, $2, 'member')`,
+      [admin.id, o, member.id],
+    );
+    await tse(o, '2026-11-06T08:00:00Z');
+    await event(o, '2026-11-07T10:00:00Z', '2026-11-08T22:00:00Z');
+    await mandates.record(o, admin, {
+      grant: true,
+      version: TAX_NOTIFICATION_MANDATE_VERSION,
+      context: 'settings',
+    });
+    await service.runOnce();
+    expect((await rows(o))[0].blockedReason).toBe('data_incomplete');
+
+    const sent: { to: string; missing: string[] }[] = [];
+    const reminders = new KassenmeldungReminderService(
+      ds.getRepository(TaxOfficeNotification),
+      ds.getRepository(Organization),
+      ds.getRepository(UserOrganization),
+      service,
+      { checkRole } as never,
+      {
+        sendKassenmeldungReminderEmail: (m: {
+          to: string;
+          missing: string[];
+        }) => {
+          sent.push(m);
+          return Promise.resolve(true);
+        },
+      } as never,
+      {} as never,
+    );
+
+    const attention = await reminders.attention(o, admin);
+    expect(attention).toMatchObject({
+      waiting: 1,
+      path: '/legal/kassenmeldung',
+    });
+    expect(attention.missing).toEqual(['legalForm', 'notices']);
+
+    const t0 = new Date('2026-12-18T10:00:00Z');
+    await reminders.remindAll(t0);
+    const mine = () =>
+      sent.filter((m) => m.to === admin.email || m.to === member.email);
+    expect(mine()).toEqual([
+      expect.objectContaining({
+        to: admin.email,
+        missing: [
+          'Rechtsform',
+          'Bestätigung der Datenschutzhinweise der Steuerverwaltung (ELSTER)',
+        ],
+      }),
+    ]);
+    expect((await rows(o))[0].remindedAt?.toISOString()).toBe(t0.toISOString());
+
+    // Eine Stunde und zwei Tage spaeter: keine weitere Mail.
+    await reminders.remindAll(new Date(t0.getTime() + 60 * 60_000));
+    await reminders.remindAll(new Date(t0.getTime() + 2 * 24 * 60 * 60_000));
+    expect(mine()).toHaveLength(1);
+    // Nach drei Tagen: die naechste Erinnerung.
+    await reminders.remindAll(new Date(t0.getTime() + 3 * 24 * 60 * 60_000));
+    expect(mine()).toHaveLength(2);
+
+    // Nachgetragen: kein Hinweis mehr, auch bevor der naechste Lauf freigibt.
+    await service.setLegalForm(o, admin, 'registered_association');
+    await service.acknowledgeNotices(
+      o,
+      admin,
+      [{ id: 'privacy', version: '1' }],
+      {},
+    );
+    expect((await reminders.attention(o, admin)).waiting).toBe(0);
+    await reminders.remindAll(new Date(t0.getTime() + 7 * 24 * 60 * 60_000));
+    expect(mine()).toHaveLength(2);
+  });
+
+  it('does not remind about a missing or revoked mandate (the club reports itself)', async () => {
+    const o = await org();
+    const u = await user();
+    await tse(o, '2026-11-06T08:00:00Z');
+    await event(o, '2026-11-07T10:00:00Z', '2026-11-08T22:00:00Z');
+    await service.runOnce();
+    expect((await rows(o))[0].blockedReason).toBe('mandate_missing');
+    const reminders = new KassenmeldungReminderService(
+      ds.getRepository(TaxOfficeNotification),
+      ds.getRepository(Organization),
+      ds.getRepository(UserOrganization),
+      service,
+      { checkRole } as never,
+      { sendKassenmeldungReminderEmail: jest.fn() } as never,
+      {} as never,
+    );
+    expect((await reminders.attention(o, u)).waiting).toBe(0);
+    expect((await rows(o))[0].remindedAt).toBeNull();
+  });
+
   it('retries on network errors and marks rejections as failed with an alert', async () => {
     const o = await org();
     const u = await user();
@@ -327,8 +430,9 @@ describeWithDb('Kassenmeldung outbox (database)', () => {
     await service.runOnce();
     expect(provider.submissions).toHaveLength(0);
 
+    // alerted_at: the fixed dates above are overdue by now (overdue alert).
     await ds.query(
-      `UPDATE tax_office_notifications SET next_attempt_at = now() WHERE id = $1`,
+      `UPDATE tax_office_notifications SET next_attempt_at = now(), alerted_at = NULL WHERE id = $1`,
       [row.id],
     );
     provider.failNext.push(

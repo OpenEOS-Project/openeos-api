@@ -1746,7 +1746,7 @@
     },
     "/api/organizations/{id}/legal/tax-notification-mandate": {
       "get": {
-        "description": "Stand des Auftrags an OpenEOS, die Mitteilung über elektronische Aufzeichnungssysteme zu übermitteln: `status` (`none` | `granted` | `revoked`), aktueller Text mit Fassung (`version`, `text`), Verlauf (wer, wann, Fassung, Kontext) und `automatic` – ob die automatische Kassenmeldung auf diesem Server eingerichtet ist (sonst meldet der Verein selbst in „Mein ELSTER“).",
+        "description": "Stand des Auftrags an LUXCODE by Lukas Lukic-Spitznagel (Betreiber von OpenEOS), die Mitteilung über elektronische Aufzeichnungssysteme zu übermitteln: `status` (`none` | `granted` | `revoked`), aktueller Text mit Fassung (`version`, `text`), Verlauf (wer, wann, Fassung, Kontext) und `automatic` – ob die automatische Kassenmeldung auf diesem Server eingerichtet ist (sonst meldet der Verein selbst in „Mein ELSTER“).",
         "operationId": "legalElster_mandate",
         "parameters": [
           {
@@ -19620,6 +19620,37 @@
           }
         ],
         "summary": "Kassenmeldung overview (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/attention": {
+      "get": {
+        "description": "Für den Hinweis im Dashboard: Wie viele Mitteilungen warten auf Angaben des Vereins (`waiting`), was fehlt (`missing`: `legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `legalForm`, `notices` = Datenschutzhinweise der Steuerverwaltung), früheste Frist (`dueAt`) und die Seite zum Nachtragen (`path`). Ohne automatische Kassenmeldung immer `waiting: 0`. Gesperrt mangels Auftrag zählt nicht – dann meldet der Verein selbst.",
+        "operationId": "taxOfficeNotifications_attention",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Notifications waiting for data from the organization (admins)",
         "tags": [
           "Tax office notifications"
         ]

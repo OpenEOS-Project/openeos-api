@@ -346,7 +346,7 @@ export class EmailService {
             ? (elster.tse
                 ? ''
                 : 'Die Cloud-TSE wird frühestens im Monat des Veranstaltungsbeginns eingerichtet. ') +
-                'Die Mitteilung nach § 146a Abs. 4 AO übermittelt OpenEOS in deinem Auftrag an das Finanzamt. Stand und Nachweis findest du in der App unter „Rechtliches“ → „Kassenmeldung“.'
+                'Die Mitteilung nach § 146a Abs. 4 AO übermittelt LUXCODE by Lukas Lukic-Spitznagel (Betreiber von OpenEOS) in deinem Auftrag an das Finanzamt. Stand und Nachweis findest du in der App unter „Rechtliches“ → „Kassenmeldung“.'
             : elster.tse
               ? 'Diese Angaben brauchst du für die Mitteilung nach § 146a Abs. 4 AO über „Mein ELSTER“. Du findest sie mit dem Verlauf aller TSEs auch in der App unter „Rechtliches“.'
               : 'Die Cloud-TSE wird frühestens im Monat des Veranstaltungsbeginns eingerichtet. Ihre Seriennummer und das Zertifikat findest du dann in der App unter „Rechtliches“ → „Angaben für die Finanzamt-Meldung (ELSTER)“.',
@@ -1391,6 +1391,52 @@ export class EmailService {
       ),
     });
     return this.sendEmail({ to: options.to, subject: options.subject, html });
+  }
+
+  /**
+   * Erinnerung an die Admins einer Organisation: Eine Kassenmeldung wartet
+   * auf fehlende Angaben (KassenmeldungReminderService, hoechstens alle
+   * paar Tage). Fuehrt direkt zur Seite „Kassenmeldung“.
+   */
+  async sendKassenmeldungReminderEmail(options: {
+    to: string;
+    organizationName: string;
+    missing: string[];
+    dueAt: Date | null;
+  }): Promise<boolean> {
+    const subject = 'Kassenmeldung: Es fehlen noch Angaben';
+    const intro = `Die Mitteilung über die Kasse${options.organizationName ? ` von ${options.organizationName}` : ''} an das Finanzamt (§ 146a Abs. 4 AO) wartet auf dich: Es fehlen noch Angaben, deshalb können wir sie noch nicht übermitteln.`;
+    const rows: [string, string][] = [
+      ['Organisation', options.organizationName || '–'],
+      ['Es fehlt', options.missing.join(', ')],
+    ];
+    if (options.dueAt) {
+      rows.push([
+        'Frist',
+        new Intl.DateTimeFormat('de-DE', {
+          dateStyle: 'medium',
+          timeZone: 'Europe/Berlin',
+        }).format(options.dueAt),
+      ]);
+    }
+    const html = rahmen({
+      kontext: 'Kassenmeldung',
+      titel: `OpenEOS — ${subject}`,
+      preheader: intro,
+      empfaenger: options.to,
+      appUrl: this.appUrl,
+      inhalt: stapeln(
+        ueberschrift(subject),
+        absatz(intro),
+        datenblock('Details', rows),
+        hinweis(
+          'Was du tun solltest',
+          'Ergänze die fehlenden Angaben auf der Seite „Kassenmeldung“. Danach übermitteln wir die Mitteilung automatisch. Bis dahin erinnern wir dich alle paar Tage.',
+        ),
+        knopf(`${this.appUrl}/legal/kassenmeldung`, 'Kassenmeldung öffnen'),
+      ),
+    });
+    return this.sendEmail({ to: options.to, subject, html });
   }
 
   /** Hinweis an den Betreiber: eine Storno-Erstattung ist gescheitert. */
