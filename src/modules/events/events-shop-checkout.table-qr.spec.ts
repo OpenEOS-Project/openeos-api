@@ -379,13 +379,24 @@ describe('EventsShopCheckoutController – table QR ordering', () => {
 
     const known = setup({
       eventSettings: { tables: { mode: 'predefined' } },
-      manager: qrManager(null, null, [{ id: TABLE_ID }]),
+      manager: qrManager(
+        null,
+        {
+          id: TABLE_ID,
+          organizationId: ORG_ID,
+          label: 'A07',
+          isActive: true,
+          deletedAt: null,
+        },
+        [{ id: TABLE_ID }],
+      ),
     });
     await known.controller.createTestCheckout(EVENT_ID, {
       ...body,
       fulfillmentType: 'table_service' as never,
       tableNumber: 'a07',
     });
-    expect(known.checkouts[0]).toMatchObject({ tableNumber: 'a07' });
+    // Stored with the spelling of the table.
+    expect(known.checkouts[0]).toMatchObject({ tableNumber: 'A07' });
   });
 });

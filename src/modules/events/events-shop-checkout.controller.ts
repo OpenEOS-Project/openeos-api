@@ -67,6 +67,7 @@ import { orderTaxTotal } from '../print-jobs/receipt-tax.util';
 import { serviceFeeOf, serviceFeeTaxRateFor } from '../refunds/refund-calc';
 import { saveOrderWithNumbers } from '../orders/order-numbering';
 import { findTableIdByLabel } from '../tables/table-lookup';
+import { DiningTable } from '../../database/entities/dining-table.entity';
 import {
   findTableCode,
   tableCodeFitsEvent,
@@ -571,6 +572,21 @@ export class EventsShopCheckoutController {
         event.organizationId,
         tableNumber,
       );
+      // Schreibweise des angelegten Tisches („a03“ → „A03“) fuer Bon und Liste.
+      const label = tableId
+        ? await this.orderRepository.manager
+            .getRepository(DiningTable)
+            .findOne({ where: { id: tableId }, select: ['id', 'label'] })
+            .then((t) => t?.label ?? null)
+            .catch(() => null)
+        : null;
+      if (label) {
+        return {
+          fulfillmentType: ShopCheckoutFulfillment.TABLE_SERVICE,
+          tableNumber: label,
+          qrCodeId: null,
+        };
+      }
       if (!tableId) {
         throw new BadRequestException({
           code: 'TABLE_NOT_FOUND',
