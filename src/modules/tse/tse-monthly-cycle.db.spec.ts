@@ -364,6 +364,20 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
     expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe('deactivated');
   });
 
+  it('an event bought without Cloud-TSE running past month end does not postpone', async () => {
+    const o = await org();
+    await event(
+      o,
+      berlinTime(2026, 11, 30, 18),
+      berlinTime(2026, 12, 1, 2),
+      'paid',
+      'Ohne TSE',
+      false,
+    );
+    const u = await activeUnit(o, planned);
+    expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe('deactivated');
+  });
+
   it('unpaid and test events never keep a TSE alive', async () => {
     const o = await org();
     await event(
@@ -735,6 +749,34 @@ describeWithDb('Cloud-TSE monthly lifecycle (database)', () => {
         'paid',
       );
       await setBilling(cancelled, 'none'); // storniert/erstattet → 'none'
+      const u = await activeUnit(o, planned);
+      expect((await runAt(berlinTime(2026, 11, 30, 18)))[u]).toBe('prepared');
+      expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe(
+        'deactivated',
+      );
+      expect((await actions(o)).map((a) => a.action)).not.toContain(
+        'tse_kept_for_next_month',
+      );
+    });
+
+    it('next month only events bought without Cloud-TSE: no keep, deactivates normally', async () => {
+      const o = await org();
+      await event(
+        o,
+        berlinTime(2026, 12, 5, 15),
+        berlinTime(2026, 12, 5, 23),
+        'paid',
+        'Ohne TSE',
+        false,
+      );
+      await event(
+        o,
+        berlinTime(2026, 12, 12, 15),
+        berlinTime(2026, 12, 12, 23),
+        'invoice',
+        'Bestand',
+        null,
+      );
       const u = await activeUnit(o, planned);
       expect((await runAt(berlinTime(2026, 11, 30, 18)))[u]).toBe('prepared');
       expect((await runAt(berlinTime(2026, 11, 30, 20)))[u]).toBe(

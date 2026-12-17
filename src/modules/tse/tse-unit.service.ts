@@ -1249,8 +1249,9 @@ export class TseUnitService {
   }
 
   /**
-   * Bezahlte Veranstaltungen der Organisation, die nach `from` enden (fuer
-   * den Monatslauf und die Gesundheitspruefung). Eigene Installation: jede
+   * Bezahlte Veranstaltungen der Organisation mit Cloud-TSE
+   * (`tse_included`), die nach `from` enden (fuer den Monatslauf —
+   * Verschieben/Behalten zum Monatsende — und die Gesundheitspruefung). Eigene Installation: jede
    * Veranstaltung zaehlt.
    */
   async paidEventsAround(
@@ -1278,6 +1279,8 @@ export class TseUnitService {
       qb.andWhere('event.billingStatus IN (:...statuses)', {
         statuses: [...EVENT_UNLOCKED_BILLING_STATUSES],
       });
+      // Wie bei Anlage und Berechtigung: nur mit Cloud-TSE gekauft.
+      qb.andWhere('event.tseIncluded = true');
     }
     const events = await qb.getMany();
     return events.map((e) => ({
