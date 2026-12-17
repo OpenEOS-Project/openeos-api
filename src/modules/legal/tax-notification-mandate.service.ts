@@ -23,10 +23,16 @@ import { isKassenmeldungAutomatic } from '../tax-office-notifications/kassenmeld
  * Wortlaut des Auftrags zur Uebermittlung der Mitteilung nach § 146a
  * Abs. 4 AO (Entscheidung 2026-11-30). Aendert sich der Text, neue
  * Fassung (Datum) — erteilte Auftraege behalten ihre Fassung.
+ *
+ * Fassung 2026-12-18: Beauftragt ist LUXCODE by Lukas Lukic-Spitznagel
+ * (Betreiber von OpenEOS), vorher „OpenEOS“. Inhaltlich derselbe Auftrag: Erteilte Auftraege
+ * frueherer Fassungen bleiben wirksam (`statusOf` prueft die Fassung
+ * nicht), niemand muss neu bestaetigen; neue Erteilungen speichern die
+ * neue Fassung.
  */
-export const TAX_NOTIFICATION_MANDATE_VERSION = '2026-11-30';
+export const TAX_NOTIFICATION_MANDATE_VERSION = '2026-12-18';
 export const TAX_NOTIFICATION_MANDATE_TEXT =
-  'OpenEOS übermittelt die Mitteilung über elektronische Aufzeichnungssysteme (§ 146a Abs. 4 AO) in unserem Auftrag an das Finanzamt. Die Verantwortung für die Angaben bleibt beim Verein.';
+  'LUXCODE by Lukas Lukic-Spitznagel (Betreiber von OpenEOS) übermittelt die Mitteilung über elektronische Aufzeichnungssysteme (§ 146a Abs. 4 AO) in unserem Auftrag an das Finanzamt. Die Verantwortung für die Angaben bleibt beim Verein.';
 
 /** `none` = nie erteilt, `granted` = erteilt, `revoked` = widerrufen. */
 export type TaxNotificationMandateStatus = 'none' | 'granted' | 'revoked';

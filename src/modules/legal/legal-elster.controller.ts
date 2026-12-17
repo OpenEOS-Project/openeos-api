@@ -47,7 +47,7 @@ export class LegalElsterController {
     summary:
       'Mandate to submit the tax office notification (§ 146a Abs. 4 AO, admins)',
     description:
-      'Stand des Auftrags an OpenEOS, die Mitteilung über elektronische Aufzeichnungssysteme zu übermitteln: `status` (`none` | `granted` | `revoked`), aktueller Text mit Fassung (`version`, `text`), Verlauf (wer, wann, Fassung, Kontext) und `automatic` – ob die automatische Kassenmeldung auf diesem Server eingerichtet ist (sonst meldet der Verein selbst in „Mein ELSTER“).',
+      'Stand des Auftrags an LUXCODE by Lukas Lukic-Spitznagel (Betreiber von OpenEOS), die Mitteilung über elektronische Aufzeichnungssysteme zu übermitteln: `status` (`none` | `granted` | `revoked`), aktueller Text mit Fassung (`version`, `text`), Verlauf (wer, wann, Fassung, Kontext) und `automatic` – ob die automatische Kassenmeldung auf diesem Server eingerichtet ist (sonst meldet der Verein selbst in „Mein ELSTER“).',
   })
   @ApiParam({ name: 'id', description: 'ID der Organisation', format: 'uuid' })
   async mandate(

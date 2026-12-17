@@ -65,11 +65,15 @@ describe('booking confirmation: tax office notification text', () => {
 
   it('automatic with mandate: OpenEOS submits it, status under Rechtliches → Kassenmeldung', async () => {
     const html = await send({ ...facts, tse, automatic: true });
-    expect(html).toContain('übermittelt OpenEOS in deinem Auftrag');
+    expect(html).toContain(
+      'übermittelt LUXCODE by Lukas Lukic-Spitznagel (Betreiber von OpenEOS) in deinem Auftrag',
+    );
     expect(html).toContain('„Rechtliches“ → „Kassenmeldung“');
     expect(html).not.toContain('über „Mein ELSTER“');
     const later = await send({ ...facts, tse: null, automatic: true });
     expect(later).toContain('frühestens im Monat des Veranstaltungsbeginns');
-    expect(later).toContain('übermittelt OpenEOS in deinem Auftrag');
+    expect(later).toContain(
+      'übermittelt LUXCODE by Lukas Lukic-Spitznagel (Betreiber von OpenEOS) in deinem Auftrag',
+    );
   });
 });
