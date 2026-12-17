@@ -781,7 +781,7 @@ describe('TseUnitService — Deaktivieren', () => {
     await f.service.deactivateByUser(
       ORG,
       admin,
-      { confirm: true, reason: 'Verein aufgelöst' },
+      { confirm: true, confirmRunningEvent: true, reason: 'Verein aufgelöst' },
       {},
     );
     expect(f.client.disable).toHaveBeenCalledWith({
@@ -795,6 +795,39 @@ describe('TseUnitService — Deaktivieren', () => {
     expect(f.sql.some((q) => q.includes('SET tse_active = false'))).toBe(true);
     expect(f.sql.some((q) => q.includes("'{integrations,tse}'"))).toBe(true);
     expect(f.audit.map((a) => a.action)).toContain(AdminAction.TSE_DEACTIVATED);
+  });
+
+  it('asks for a second confirmation while an event with Cloud-TSE runs', async () => {
+    const f = setup({ events: [paidEvent(new Date(Date.now() - 3600_000))] });
+    await f.service.requestCreation(ORG, admin, {}, {});
+    await flush();
+    await expect(
+      f.service.deactivateByUser(ORG, admin, { confirm: true }, {}),
+    ).rejects.toMatchObject({
+      response: {
+        code: 'TSE_DEACTIVATION_EVENT_RUNNING',
+        params: { events: [{ id: 'event-1' }] },
+      },
+    });
+    expect(f.client.disable).not.toHaveBeenCalled();
+    await f.service.deactivateByUser(
+      ORG,
+      admin,
+      { confirm: true, confirmRunningEvent: true },
+      {},
+    );
+    expect(f.client.disable).toHaveBeenCalled();
+  });
+
+  it('needs no second confirmation when the event has not started yet', async () => {
+    const fixture = { events: [paidEvent(new Date(Date.now() - 3600_000))] };
+    const f = setup(fixture);
+    await f.service.requestCreation(ORG, admin, {}, {});
+    await flush();
+    // Next event in five days, nothing runs now.
+    fixture.events = [paidEvent(new Date(Date.now() + 5 * 86_400_000))];
+    await f.service.deactivateByUser(ORG, admin, { confirm: true }, {});
+    expect(f.client.disable).toHaveBeenCalled();
   });
 
   it('after a cancelled unlock: system actor, audit details, own notice, integration stays on', async () => {

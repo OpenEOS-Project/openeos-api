@@ -195,11 +195,12 @@ describeWithDb('Kassenmeldung outbox (database)', () => {
     organizationId: string,
     activated: string,
     deactivated: string | null = null,
+    certificationId = 'BSI-K-TR-0490-2021',
   ) {
     await ds.query(
       `INSERT INTO tse_units (id, organization_id, provider, state, serial_number, product_type, client_id, trigger,
          certification_id, activated_at, deactivated_at)
-       VALUES ($1, $2, 'swissbit', $3, $4, 'S', 'OEOS-TEST', 'auto', 'BSI-K-TR-0490-2021', $5, $6)`,
+       VALUES ($1, $2, 'swissbit', $3, $4, 'S', 'OEOS-TEST', 'auto', $7, $5, $6)`,
       [
         randomUUID(),
         organizationId,
@@ -207,6 +208,7 @@ describeWithDb('Kassenmeldung outbox (database)', () => {
         randomUUID().replace(/-/g, '').repeat(2),
         new Date(activated),
         deactivated ? new Date(deactivated) : null,
+        certificationId,
       ],
     );
   }
@@ -462,6 +464,157 @@ describeWithDb('Kassenmeldung outbox (database)', () => {
     // Manual retry succeeds.
     const view = await service.retry(o, row.id, u);
     expect(view.status).toBe('submitted');
+  });
+
+  it('does not resend a failed notification just because the software version changed', async () => {
+    const o = await org();
+    const u = await user();
+    await tse(o, '2026-11-06T08:00:00Z');
+    await event(o, '2026-11-07T10:00:00Z', '2026-11-08T22:00:00Z');
+    await grantAll(o, u);
+    const before = process.env.APP_VERSION;
+    try {
+      process.env.APP_VERSION = '2.0.1';
+      provider.failNext.push(
+        new KassenmeldungPluginError(
+          'E_VALIDATION_FAILED',
+          'request',
+          'invalid',
+          false,
+          400,
+        ),
+      );
+      await service.runOnce();
+      let [row] = await rows(o);
+      expect(row).toMatchObject({ status: 'failed', attempts: 1 });
+
+      // Deploy: new version → payload follows, but no new attempt.
+      process.env.APP_VERSION = '2.0.2';
+      await service.runOnce();
+      [row] = await rows(o);
+      expect(row).toMatchObject({
+        status: 'failed',
+        attempts: 1,
+        lastErrorCode: 'E_VALIDATION_FAILED',
+      });
+      expect(
+        (row.payload as { systems: { softwareVersion: string }[] }).systems[0]
+          .softwareVersion,
+      ).toBe('2.0.2');
+      expect(provider.submissions).toHaveLength(0);
+
+      // Real data change (address) → retried.
+      await ds.query(
+        `UPDATE organizations SET settings = jsonb_set(settings, '{contact,address}', '"Hauptstraße 14"') WHERE id = $1`,
+        [o],
+      );
+      await service.runOnce();
+      // New address = new establishment: the failed one is superseded.
+      const all = await rows(o);
+      expect(all.map((r) => r.status)).toEqual(['superseded', 'submitted']);
+      expect(provider.submissions).toHaveLength(1);
+    } finally {
+      process.env.APP_VERSION = before;
+      if (before === undefined) delete process.env.APP_VERSION;
+    }
+  });
+
+  it('keeps the backoff of a pending notification across a new software version', async () => {
+    const o = await org();
+    const u = await user();
+    await tse(o, '2026-11-06T08:00:00Z');
+    await event(o, '2026-11-07T10:00:00Z', '2026-11-08T22:00:00Z');
+    await grantAll(o, u);
+    const before = process.env.APP_VERSION;
+    try {
+      process.env.APP_VERSION = '2.0.1';
+      provider.failNext.push(
+        new KassenmeldungPluginError(
+          'E_UPSTREAM_UNAVAILABLE',
+          'unavailable',
+          'down',
+          true,
+          503,
+        ),
+      );
+      await service.runOnce();
+      const [first] = await rows(o);
+      expect(first).toMatchObject({ status: 'pending', attempts: 1 });
+      process.env.APP_VERSION = '2.0.2';
+      await service.runOnce();
+      const [row] = await rows(o);
+      expect(row).toMatchObject({ status: 'pending', attempts: 1 });
+      expect(row.nextAttemptAt).toEqual(first.nextAttemptAt);
+      expect(provider.submissions).toHaveLength(0);
+    } finally {
+      process.env.APP_VERSION = before;
+      if (before === undefined) delete process.env.APP_VERSION;
+    }
+  });
+
+  it('blocks a TSE without BSI certification id and alerts the operator once', async () => {
+    const o = await org();
+    const u = await user();
+    await tse(o, '2026-11-06T08:00:00Z', null, '--- NOT CERTIFIED DEV TSE ---');
+    await event(o, '2026-11-07T10:00:00Z', '2026-11-08T22:00:00Z');
+    alerts.length = 0;
+    await grantAll(o, u);
+    await service.runOnce();
+    let [row] = await rows(o);
+    expect(row).toMatchObject({
+      status: 'blocked',
+      blockedReason: 'tse_certification_invalid',
+      attempts: 0,
+    });
+    expect(row.alertedAt).not.toBeNull();
+    expect(provider.submissions).toHaveLength(0);
+    expect(alerts.map((a) => a.subject)).toEqual([
+      'Kassenmeldung gesperrt: TSE ohne gültige Zertifizierungs-ID',
+    ]);
+
+    // Next runs: still blocked, no further mail.
+    await service.runOnce();
+    await service.runOnce();
+    expect(alerts).toHaveLength(1);
+    // A manual retry does not send it either (no invented id).
+    const view = await service.retry(o, row.id, u);
+    expect(view).toMatchObject({
+      status: 'blocked',
+      blockedReason: 'tse_certification_invalid',
+    });
+    expect(provider.submissions).toHaveLength(0);
+
+    // The TSE reports a valid id → goes out automatically.
+    await ds.query(
+      `UPDATE tse_units SET certification_id = 'BSI-K-TR-0612-2024' WHERE organization_id = $1`,
+      [o],
+    );
+    await service.runOnce();
+    [row] = await rows(o);
+    expect(row.status).toBe('submitted');
+    expect(
+      (row.payload as { systems: { tse: { certificationId: string } }[] })
+        .systems[0].tse.certificationId,
+    ).toBe('BSI-K-TR-0612-2024');
+  });
+
+  it('names the transfer protocol with the German date', async () => {
+    const o = await org();
+    const u = await user();
+    await tse(o, '2026-11-06T08:00:00Z');
+    await event(o, '2026-11-07T10:00:00Z', '2026-11-08T22:00:00Z');
+    await grantAll(o, u);
+    await service.runOnce();
+    const [row] = await rows(o);
+    // 18.12. 00:10 Uhr in Berlin = 17.12. 23:10 UTC
+    await ds.query(
+      `UPDATE tax_office_notifications SET submitted_at = '2026-12-17T23:10:00Z' WHERE id = $1`,
+      [row.id],
+    );
+    const { filename } = await service.receipt(o, row.id, u);
+    expect(filename).toBe(
+      `kassenmeldung-2026-12-18-${row.providerReference}.pdf`,
+    );
   });
 
   it('sends a deregistration when the TSE integration is switched off', async () => {

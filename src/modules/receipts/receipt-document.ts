@@ -25,7 +25,14 @@ export interface ReceiptDocument {
   /** Datum auf dem Bon (Anlage der Bestellung, wie gedruckt), ISO 8601. */
   createdAt: string | null;
   isTest: boolean;
-  organization: { name: string; address: string | null; phone: string | null };
+  organization: {
+    name: string;
+    /** Offizieller Name, wenn er vom Anzeigenamen abweicht. */
+    legalName?: string | null;
+    /** Anschrift (§ 6 KassenSichV); null, wenn keine hinterlegt ist. */
+    address: string | null;
+    phone: string | null;
+  };
   tableNumber: string | null;
   /** Nur, wenn die Bon-Vorlage „Bedienung“ druckt. */
   waiterName: string | null;
@@ -83,6 +90,7 @@ export function receiptDocumentFromPayload(
 ): ReceiptDocument {
   const org = (payload.organization ?? {}) as {
     name?: string;
+    legal_name?: string;
     address?: string;
     phone?: string;
   };
@@ -102,6 +110,7 @@ export function receiptDocumentFromPayload(
     isTest: payload.is_test === true,
     organization: {
       name: str(org.name) ?? 'OpenEOS',
+      legalName: str(org.legal_name),
       address: str(org.address),
       phone: str(org.phone),
     },
