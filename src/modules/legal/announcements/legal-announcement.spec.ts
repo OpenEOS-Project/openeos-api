@@ -1,7 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 
 import {
-  DEFAULT_LEGAL_VERSIONS,
   LEGAL_INITIAL_VERSION,
   legalConfigFromEnv,
 } from '../../../config/legal.config';
@@ -25,7 +24,21 @@ import {
  * Ankuendigung (Frist, Reihenfolge, Ausgangsfassung) und die Mail.
  */
 
-const BASE = { ...DEFAULT_LEGAL_VERSIONS, imprint: '2026-11-12' };
+// Ausgangsfassung als feste Basis, unabhaengig von den eingebauten Fassungen.
+const BASE = {
+  agb: LEGAL_INITIAL_VERSION,
+  avv: LEGAL_INITIAL_VERSION,
+  privacy: LEGAL_INITIAL_VERSION,
+  anlage1: LEGAL_INITIAL_VERSION,
+  imprint: '2026-11-12',
+};
+const BASELINE_ENV = {
+  LEGAL_AGB_VERSION: LEGAL_INITIAL_VERSION,
+  LEGAL_AVV_VERSION: LEGAL_INITIAL_VERSION,
+  LEGAL_PRIVACY_VERSION: LEGAL_INITIAL_VERSION,
+  LEGAL_IMPRINT_VERSION: LEGAL_INITIAL_VERSION,
+  LEGAL_ANLAGE1_VERSION: LEGAL_INITIAL_VERSION,
+};
 
 describe('dates', () => {
   it('uses the calendar day in Berlin', () => {
@@ -407,7 +420,10 @@ describe('LegalService with announcements', () => {
       { createQueryBuilder: () => qb, insert: jest.fn() } as never,
       dataSource as never,
       new ConfigService({
-        legal: legalConfigFromEnv({ APP_URL: 'https://app.openeos.de' }, false),
+        legal: legalConfigFromEnv(
+          { APP_URL: 'https://app.openeos.de', ...BASELINE_ENV },
+          false,
+        ),
       }),
       {} as never,
     );
@@ -441,7 +457,7 @@ describe('LegalService with announcements', () => {
   it('does nothing while the announced version is not yet in force', async () => {
     const legal = service(accepted, [announcement('2999-01-01')]);
     await legal.refreshAnnouncements();
-    expect(legal.config.versions.agb).toBe(DEFAULT_LEGAL_VERSIONS.agb);
+    expect(legal.config.versions.agb).toBe(LEGAL_INITIAL_VERSION);
     const status = await legal.status('u1');
     expect(status.required).toBe(false);
     expect(status.change).toBeNull();
@@ -533,9 +549,9 @@ describe('LegalService with announcements', () => {
       { context: 'purchase' },
     );
     expect(inserted(legal)).toEqual([
-      `agb@${DEFAULT_LEGAL_VERSIONS.agb}`,
-      `avv@${DEFAULT_LEGAL_VERSIONS.avv}`,
-      `anlage1@${DEFAULT_LEGAL_VERSIONS.anlage1}`,
+      `agb@${LEGAL_INITIAL_VERSION}`,
+      `avv@${LEGAL_INITIAL_VERSION}`,
+      `anlage1@${LEGAL_INITIAL_VERSION}`,
     ]);
   });
 
@@ -584,6 +600,6 @@ describe('LegalService with announcements', () => {
       legal as unknown as { dataSource: { query: jest.Mock } }
     ).dataSource.query = jest.fn().mockRejectedValue(new Error('down'));
     await legal.refreshAnnouncements();
-    expect(legal.config.versions.agb).toBe(DEFAULT_LEGAL_VERSIONS.agb);
+    expect(legal.config.versions.agb).toBe(LEGAL_INITIAL_VERSION);
   });
 });
