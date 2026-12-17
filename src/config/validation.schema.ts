@@ -258,6 +258,10 @@ export const validationSchema = Joi.object({
   // (Standard 3 = Breakeven 10 € Aktivierung vs. 3,90 €/Monat; 1 = nur
   // Folgemonat, 0 = nie).
   TSE_KEEP_WINDOW_MONTHS: Joi.number().integer().min(0).max(12).empty(''),
+  // Speicher der TSE: Hinweis ab N % (Standard 60), vorgezogener Export ab
+  // N % (Standard 75); 0 = aus (tse-storage-monitor.service.ts).
+  TSE_STORAGE_WARN_PERCENT: Joi.number().integer().min(0).max(99).empty(''),
+  TSE_STORAGE_EXPORT_PERCENT: Joi.number().integer().min(0).max(99).empty(''),
   TSE_ENCRYPTION_KEY: Joi.string().allow(''),
   TSE_EXPORT_DIR: Joi.string().allow(''),
   // Private Ablage (Speisekarten-Importe, TSE-Exporte, DSFinV-K-Archiv);

@@ -19,7 +19,8 @@ export type TseNoticeKind =
   | 'deactivated'
   | 'monthly_deactivated'
   | 'cancellation_deactivated'
-  | 'export_failed';
+  | 'export_failed'
+  | 'storage_high';
 
 /**
  * Benachrichtigt die Admins einer Organisation (E-Mail) und Kassen
@@ -209,5 +210,14 @@ const NOTICE_TEXT: Record<
     intro: (org) =>
       `Der Export der Cloud-TSE${org ? ` von ${org}` : ''} konnte nicht abgeholt werden. OpenEOS versucht es automatisch erneut.`,
     todo: null,
+  },
+  storage_high: {
+    subject: 'Speicher der Cloud-TSE wird knapp',
+    intro: (org) =>
+      `Der Speicher der Cloud-TSE${org ? ` von ${org}` : ''} ist stark belegt – bei sehr vielen Buchungen an einem Tag kann das passieren. OpenEOS exportiert die Daten automatisch vorzeitig und gibt den Speicher damit wieder frei.`,
+    todo: {
+      title: 'Was du tun kannst',
+      text: 'Nichts – du kannst normal weiter kassieren. Während des Exports kann das Signieren kurz länger dauern. Der Export liegt danach wie gewohnt unter Cloud-TSE → Exporte.',
+    },
   },
 };
