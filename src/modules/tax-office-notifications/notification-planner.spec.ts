@@ -2,7 +2,9 @@ import {
   addMonths,
   canonicalJson,
   decide,
+  invalidCertificationIds,
   planNotifications,
+  resendHashOf,
   type PlannerInput,
   type PlannerUnit,
 } from './notification-planner';
@@ -288,5 +290,42 @@ describe('helpers', () => {
     expect(canonicalJson({ b: 1, a: [{ d: 2, c: null }] })).toBe(
       '{"a":[{"c":null,"d":2}],"b":1}',
     );
+  });
+});
+
+describe('certification id and resend hash', () => {
+  it.each(['BSI-K-TR-0612-2024', 'BSI-K-TR-0911-2026'])(
+    'accepts %s',
+    (certificationId) => {
+      const [plan] = planNotifications(
+        input({ units: [unit({ certificationId })] }),
+      );
+      expect(invalidCertificationIds(plan.payload)).toEqual([]);
+    },
+  );
+
+  it.each(['--- NOT CERTIFIED DEV TSE ---', '', null, 'BSI-K-TR-612-2024'])(
+    'rejects %p',
+    (certificationId) => {
+      const [plan] = planNotifications(
+        input({ units: [unit({ certificationId })] }),
+      );
+      expect(invalidCertificationIds(plan.payload)).toEqual([
+        { serialNumber: TSE_A, certificationId },
+      ]);
+    },
+  );
+
+  it('ignores the software version, not the TSE or the address', () => {
+    const [a] = planNotifications(input());
+    const [b] = planNotifications(
+      input({ software: { ...input().software, version: '2.0.0' } }),
+    );
+    expect(a.payloadHash).not.toBe(b.payloadHash);
+    expect(resendHashOf(a.payload)).toBe(resendHashOf(b.payload));
+    const [c] = planNotifications(
+      input({ units: [unit({ serialNumber: TSE_B })] }),
+    );
+    expect(resendHashOf(c.payload)).not.toBe(resendHashOf(a.payload));
   });
 });
