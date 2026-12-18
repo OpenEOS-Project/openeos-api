@@ -5748,7 +5748,7 @@ paths:
         "200":
           description: ""
       summary: Resolve a table QR code to its shop event and table
-      tags: *a57
+      tags: *a58
   /api/public/shop/{eventId}/categories:
     get:
       operationId: eventsShopPublic_getCategories
@@ -11766,9 +11766,9 @@ paths:
       responses:
         "200":
           description: ""
-      security: *a112
+      security: *a113
       summary: Notifications waiting for data from the organization (admins)
-      tags: *a113
+      tags: *a114
   /api/organizations/{id}/tax-office-notifications/notices/acknowledge:
     post:
       description: Bestätigt die Kenntnisnahme der Hinweise (z. B. Datenschutz-Informationen der Steuerverwaltung) in der angezeigten Fassung. Gespeichert werden Benutzer, Zeitpunkt, IP-Adresse, Browser, Fassung und Prüfsumme. 400 `TAX_OFFICE_NOTICE_OUTDATED`, wenn sich der Text geändert hat.
