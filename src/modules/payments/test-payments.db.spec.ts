@@ -130,6 +130,46 @@ describeWithDb('Test payments against Postgres', () => {
     expect(expectedCents).toBe(700);
   });
 
+  it('cashbook: the cash rounding of an order counts once, on the day of its last cash payment', async () => {
+    const orgId = randomUUID();
+    orgIds.push(orgId);
+    await q(
+      `INSERT INTO organizations (id, name, slug, support_pin, country, operating_mode, settings)
+       VALUES ($1, 'Schweizer Verein', $2, '123456', 'CH', 'full', '{"currency":"CHF"}')`,
+      [orgId, `ch-verein-${orgId}`],
+    );
+    const dayOne = '2026-06-11';
+    const dayTwo = '2026-06-12';
+    const first = new Date(businessDayRange(dayOne).from.getTime() + 3600_000);
+    const second = new Date(businessDayRange(dayTwo).from.getTime() + 3600_000);
+    // 8,66 Ware, zwei bare Teile (4,35 + 4,35): Rundung +0,04.
+    const [order] = await q<{ id: string }>(
+      `INSERT INTO orders (organization_id, order_number, daily_number,
+         is_test, subtotal, rounding_amount, total, paid_amount, payment_status, created_at)
+       VALUES ($1, '20260611-0001', 1, false, 8.66, 0.04, 8.70, 8.70, 'paid', $2)
+       RETURNING id`,
+      [orgId, first],
+    );
+    for (const at of [first, second]) {
+      await q(
+        `INSERT INTO payments (order_id, amount, payment_method, payment_provider,
+           status, created_at)
+         VALUES ($1, 4.35, 'cash', 'CASH', 'captured', $2)`,
+        [order.id, at],
+      );
+    }
+    const cashbook = new CashbookService(
+      ds,
+      undefined as never,
+      undefined as never,
+      undefined as never,
+    );
+    const one = await cashbook.summary(orgId, dayOne, '*' as never);
+    const two = await cashbook.summary(orgId, dayTwo, '*' as never);
+    expect(one.view.roundingTotal).toBe(0);
+    expect(two.view.roundingTotal).toBe(0.04);
+  });
+
   it('deletes test payments and their refunds with the test orders on activation', async () => {
     const { orgId, eventId, testOrder, testCardOrder } = await seed(new Date());
     const purge = await new TestOrderCleanupService({} as GatewayService).purge(
