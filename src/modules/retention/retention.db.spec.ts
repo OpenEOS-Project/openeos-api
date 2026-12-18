@@ -29,6 +29,7 @@ import { AssistantImportsJob } from './jobs/assistant-imports.job';
 import { AuditLogsJob } from './jobs/audit-logs.job';
 import { AuthRecordsJob } from './jobs/auth-records.job';
 import { ContactRequestsJob } from './jobs/contact-requests.job';
+import { NewsletterJob } from './jobs/newsletter.job';
 import { ShopWithdrawalsJob } from './jobs/shop-withdrawals.job';
 import { ContentReportsJob } from './jobs/content-reports.job';
 import { FiscalArchiveJob } from './jobs/fiscal-archive.job';
@@ -146,6 +147,7 @@ describeWithDb('Retention jobs against Postgres', () => {
       new AuditLogsJob(),
       new SupportMessagesJob(),
       new ContactRequestsJob(),
+      new NewsletterJob(),
       new ShopWithdrawalsJob(),
       new ContentReportsJob(),
       new AssistantImportsJob({
@@ -769,6 +771,137 @@ describeWithDb('Retention jobs against Postgres', () => {
         )
       ).map((r) => r.id);
       expect(left.sort()).toEqual([recentHandled, unhandled].sort());
+    });
+
+    it('newsletter: drops unconfirmed signups after 7 days and withdrawn proof after 36 months', async () => {
+      const subscriber = async (
+        email: string,
+        status: string,
+        requestedAt: Date,
+        confirmedAt: Date | null,
+      ) =>
+        (
+          await one(
+            `INSERT INTO newsletter_subscribers (email, status, requested_at, confirmed_at, created_at)
+             VALUES ($1, $2, $3, $4, $3) RETURNING id`,
+            [email, status, requestedAt, confirmedAt],
+          )
+        ).id;
+      const consent = (
+        owner: { user?: string; subscriber?: string },
+        topic: string,
+        fields: {
+          requestedAt?: Date | null;
+          optedInAt?: Date | null;
+          optedOutAt?: Date | null;
+        },
+      ) =>
+        sql(
+          `INSERT INTO newsletter_topic_consents
+             (user_id, subscriber_id, topic, requested_at, opted_in_at, opted_out_at)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [
+            owner.user ?? null,
+            owner.subscriber ?? null,
+            topic,
+            fields.requestedAt ?? null,
+            fields.optedInAt ?? null,
+            fields.optedOutAt ?? null,
+          ],
+        );
+
+      const stalePending = await subscriber(
+        `nl-stale-${randomUUID()}@example.test`,
+        'pending',
+        ago(8),
+        null,
+      );
+      await consent({ subscriber: stalePending }, 'tips', {
+        requestedAt: ago(8),
+      });
+      const freshPending = await subscriber(
+        `nl-fresh-${randomUUID()}@example.test`,
+        'pending',
+        ago(2),
+        null,
+      );
+      await consent({ subscriber: freshPending }, 'tips', {
+        requestedAt: ago(2),
+      });
+      // Bestaetigt, mit einer alten unbestaetigten Erweiterung.
+      const confirmed = await subscriber(
+        `nl-confirmed-${randomUUID()}@example.test`,
+        'confirmed',
+        ago(30),
+        ago(400),
+      );
+      await consent({ subscriber: confirmed }, 'releases', {
+        requestedAt: ago(401),
+        optedInAt: ago(400),
+      });
+      await consent({ subscriber: confirmed }, 'seasonal', {
+        requestedAt: ago(30),
+      });
+      // Seit ueber drei Jahren abgemeldet: Nachweis und Anmeldung weg.
+      const gone = await subscriber(
+        `nl-gone-${randomUUID()}@example.test`,
+        'unsubscribed',
+        ago(1500),
+        ago(1500),
+      );
+      await consent({ subscriber: gone }, 'tips', {
+        optedInAt: ago(1500),
+        optedOutAt: ago(1200),
+      });
+      // Konto: alter Widerruf weg (Hinweis bleibt beantwortet), junger bleibt.
+      const account = await user();
+      await consent({ user: account }, 'releases', {
+        optedInAt: ago(1500),
+        optedOutAt: ago(1200),
+      });
+      await consent({ user: account }, 'tips', {
+        optedInAt: ago(500),
+        optedOutAt: ago(100),
+      });
+      await consent({ user: account }, 'seasonal', { optedInAt: ago(1500) });
+
+      await run('newsletter');
+
+      const subscribers = (
+        await sql(
+          `SELECT id FROM newsletter_subscribers WHERE id = ANY($1::uuid[])`,
+          [[stalePending, freshPending, confirmed, gone]],
+        )
+      ).map((r) => r.id);
+      expect(subscribers.sort()).toEqual([freshPending, confirmed].sort());
+      expect(
+        (
+          await sql(
+            `SELECT topic FROM newsletter_topic_consents WHERE subscriber_id = $1`,
+            [confirmed],
+          )
+        ).map((r) => r.topic),
+      ).toEqual(['releases']);
+      expect(
+        (
+          await sql(
+            `SELECT topic FROM newsletter_topic_consents WHERE user_id = $1 ORDER BY topic`,
+            [account],
+          )
+        ).map((r) => r.topic),
+      ).toEqual(['seasonal', 'tips']);
+      expect(
+        (
+          await one(
+            `SELECT newsletter_prompt_dismissed_at FROM users WHERE id = $1`,
+            [account],
+          )
+        ).newsletter_prompt_dismissed_at,
+      ).not.toBeNull();
+      await sql(
+        `DELETE FROM newsletter_subscribers WHERE id = ANY($1::uuid[])`,
+        [[freshPending, confirmed]],
+      );
     });
 
     it('deletes content reports 12 months after they were closed', async () => {
@@ -1430,9 +1563,15 @@ describeWithDb('Retention jobs against Postgres', () => {
       await member(userId, sharedOrg);
       await member(otherAdmin, sharedOrg);
       await withPassword(userId, 'richtig123');
-      await sql(`UPDATE users SET newsletter_opt_in_at = now() WHERE id = $1`, [
-        userId,
-      ]);
+      await sql(
+        `UPDATE users SET newsletter_opt_in_at = now(), newsletter_prompt_dismissed_at = now() WHERE id = $1`,
+        [userId],
+      );
+      await sql(
+        `INSERT INTO newsletter_topic_consents (user_id, topic, opted_in_at, opt_in_source)
+         VALUES ($1, 'tips', now(), 'settings')`,
+        [userId],
+      );
       const email = (
         await one(`SELECT email FROM users WHERE id = $1`, [userId])
       ).email;
@@ -1459,7 +1598,7 @@ describeWithDb('Retention jobs against Postgres', () => {
       expect(result.executedByUserId).toBe(userId);
       expect(result.counts.accountsAnonymised).toBe(1);
       const row = await one(
-        `SELECT email, first_name, last_name, password_hash, is_active, newsletter_opt_in_at, deleted_at FROM users WHERE id = $1`,
+        `SELECT email, first_name, last_name, password_hash, is_active, newsletter_opt_in_at, newsletter_prompt_dismissed_at, deleted_at FROM users WHERE id = $1`,
         [userId],
       );
       expect(row.email).toBe(`deleted-${userId}@deleted.invalid`);
@@ -1467,6 +1606,13 @@ describeWithDb('Retention jobs against Postgres', () => {
       expect(row.password_hash).toBeNull();
       expect(row.is_active).toBe(false);
       expect(row.newsletter_opt_in_at).toBeNull();
+      expect(row.newsletter_prompt_dismissed_at).toBeNull();
+      expect(
+        await sql(
+          `SELECT 1 FROM newsletter_topic_consents WHERE user_id = $1`,
+          [userId],
+        ),
+      ).toHaveLength(0);
       expect(row.deleted_at).not.toBeNull();
       expect(
         await sql(`SELECT 1 FROM user_organizations WHERE user_id = $1`, [

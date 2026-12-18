@@ -123,9 +123,13 @@ export function zitat(text: string): string {
  * Gehört unter jeden Knopf: Manche Clients öffnen Links nicht, und in
  * einer Weiterleitung geht der Knopf gern verloren.
  */
-export function ersatzlink(url: string): string {
+export function ersatzlink(url: string, sprache: 'de' | 'en' = 'de'): string {
   const sichtbar = url.replace(/^https?:\/\//, '');
-  return `<p style="margin:0;font-family:${SANS};font-size:13px;line-height:1.6;color:${FARBE.mute}">Button funktioniert nicht? Diese Adresse im Browser öffnen:<br />
+  const text =
+    sprache === 'en'
+      ? 'Button not working? Open this address in your browser:'
+      : 'Button funktioniert nicht? Diese Adresse im Browser öffnen:';
+  return `<p style="margin:0;font-family:${SANS};font-size:13px;line-height:1.6;color:${FARBE.mute}">${text}<br />
 <a href="${url}" style="font-family:${MONO};font-size:12px;color:${FARBE.gruen};text-decoration:underline;word-break:break-all">${escapeHtml(sichtbar)}</a></p>`;
 }
 
@@ -221,6 +225,13 @@ export interface RahmenOptionen {
   appUrl: string;
   /** Ziel des Links „Benachrichtigungen“ im Fuß (Standard: Einstellungen). */
   benachrichtigungenUrl?: string;
+  /** Sprache von Rahmen und Fuß (Standard Deutsch). */
+  sprache?: 'de' | 'en';
+  /**
+   * Fuß ohne Link „Benachrichtigungen“ (Mails an Adressen ohne Konto, etwa
+   * die Newsletter-Bestaetigung von der Website).
+   */
+  ohneKontoLink?: boolean;
 }
 
 /**
@@ -231,12 +242,17 @@ export interface RahmenOptionen {
  * bei einer Rechnung unangenehm auffällt.
  */
 export function rahmen(o: RahmenOptionen): string {
+  const en = o.sprache === 'en';
   const empfaengerZeile = o.empfaenger
-    ? `<p style="margin:16px 0 0;font-family:${MONO};font-size:10px;letter-spacing:1.4px;text-transform:uppercase;color:${FARBE.leise}">Diese Mail ging an ${escapeHtml(o.empfaenger)}</p>`
+    ? `<p style="margin:16px 0 0;font-family:${MONO};font-size:10px;letter-spacing:1.4px;text-transform:uppercase;color:${FARBE.leise}">${en ? 'This email was sent to' : 'Diese Mail ging an'} ${escapeHtml(o.empfaenger)}</p>`
     : '';
+  const kontoLink = o.ohneKontoLink
+    ? ''
+    : ` &nbsp;&middot;&nbsp;
+    <a href="${o.benachrichtigungenUrl ?? `${o.appUrl}/settings`}" style="color:${FARBE.mute};text-decoration:underline">${en ? 'Notifications' : 'Benachrichtigungen'}</a>`;
 
   return `<!doctype html>
-<html lang="de">
+<html lang="${en ? 'en' : 'de'}">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -271,8 +287,7 @@ a{color:${FARBE.gruen}}
   <p style="margin:0 0 8px;font-family:${MONO};font-size:11px;line-height:1.7;letter-spacing:0.6px;color:${FARBE.mute}">OPENEOS &middot; LUXCODE BY LUKAS LUKIC-SPITZNAGEL</p>
   <p style="margin:0;font-family:${SANS};font-size:12px;line-height:1.6;color:${FARBE.mute}">
     <a href="https://openeos.de" style="color:${FARBE.gruen};text-decoration:underline">openeos.de</a> &nbsp;&middot;&nbsp;
-    <a href="https://docs.openeos.de" style="color:${FARBE.gruen};text-decoration:underline">Handbuch</a> &nbsp;&middot;&nbsp;
-    <a href="${o.benachrichtigungenUrl ?? `${o.appUrl}/settings`}" style="color:${FARBE.mute};text-decoration:underline">Benachrichtigungen</a>
+    <a href="https://docs.openeos.de" style="color:${FARBE.gruen};text-decoration:underline">${en ? 'Manual' : 'Handbuch'}</a>${kontoLink}
   </p>
 </td></tr>
 

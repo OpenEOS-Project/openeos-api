@@ -7,9 +7,10 @@ describe('ChangelogController', () => {
   it('returns the newest release first, with its version', () => {
     const { data } = controller.list();
 
-    expect(data.latest).toBe('2026-12-18');
-    expect(data.latestVersion).toBe('2.0');
-    expect(data.entries[0].version).toBe('2.0');
+    // Platzhalter des naechsten Release (siehe changelog.data.ts).
+    expect(data.latest).toBe('2027-01-01');
+    expect(data.latestVersion).toBe('2.1');
+    expect(data.entries[0].version).toBe('2.1');
 
     const release17 = data.entries.filter((e) => e.version === '1.7');
     expect(release17.length).toBeGreaterThan(0);
@@ -17,10 +18,10 @@ describe('ChangelogController', () => {
   });
 
   it('only returns newer entries for since', () => {
-    const { data } = controller.list('2026-11-19');
+    const { data } = controller.list('2026-12-18');
 
     expect(data.entries.length).toBeGreaterThan(0);
-    expect(data.entries.every((e) => e.version === '2.0')).toBe(true);
+    expect(data.entries.every((e) => e.version === '2.1')).toBe(true);
   });
 
   it('keeps the data consistent', () => {

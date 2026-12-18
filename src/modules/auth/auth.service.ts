@@ -23,7 +23,9 @@ import {
   RefreshToken,
   Invitation,
   LoginMagicLink,
+  NewsletterTopicConsent,
 } from '../../database/entities';
+import { normalizeTopics } from '../newsletter/newsletter-topics';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import { EmailService } from '../email/email.service';
@@ -177,6 +179,7 @@ export class AuthService {
       organizationName,
       country,
       newsletterOptIn,
+      newsletterTopics,
       acceptTerms,
       confirmBusiness,
     } = registerDto;
@@ -251,10 +254,28 @@ export class AuthService {
         emailVerificationExpiresAt: new Date(
           Date.now() + EMAIL_VERIFICATION_EXPIRY_HOURS * 60 * 60 * 1000,
         ),
-        // Zeitpunkt der Einwilligung als Nachweis; ohne Haken keine.
-        newsletterOptInAt: newsletterOptIn === true ? new Date() : null,
       });
       await queryRunner.manager.save(user);
+
+      /* Newsletter je Thema, Zeitpunkt und Herkunft als Nachweis; ohne
+         Haken keine Zeile. Das alte Feld `newsletterOptIn` meinte
+         „Neuigkeiten zu OpenEOS“ und zaehlt nur fuer `releases`. */
+      const topics = normalizeTopics([
+        ...(newsletterTopics ?? []),
+        ...(newsletterOptIn === true ? ['releases'] : []),
+      ]);
+      if (topics.length > 0) {
+        const consentAt = new Date();
+        await queryRunner.manager.insert(
+          NewsletterTopicConsent,
+          topics.map((topic) => ({
+            userId: user.id,
+            topic,
+            optedInAt: consentAt,
+            optInSource: 'registration' as const,
+          })),
+        );
+      }
 
       // Create organization if name provided
       if (organizationName) {

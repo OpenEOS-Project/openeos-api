@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { legalConfigFromEnv } from '../../config/legal.config';
 import { LegalAcceptance } from '../../database/entities/legal-acceptance.entity';
+import { NewsletterTopicConsent } from '../../database/entities/newsletter-topic-consent.entity';
 
 jest.mock('uuid', () => ({
   v4: () => jest.requireActual<typeof import('crypto')>('crypto').randomUUID(),
@@ -82,30 +83,44 @@ const base = {
 };
 
 describe('AuthService.register — newsletter consent', () => {
-  it('records the time of consent when the box was ticked', async () => {
-    const { service, saved } = setup();
+  const consentRows = (inserted: { target: unknown; rows: unknown }[]) =>
+    inserted
+      .filter((i) => i.target === NewsletterTopicConsent)
+      .flatMap((i) => i.rows as Record<string, unknown>[]);
+
+  it('records one consent per ticked topic with time and source', async () => {
+    const { service, inserted } = setup();
     const before = Date.now();
 
-    const { user } = await service.register({
+    await service.register({
       ...base,
-      newsletterOptIn: true,
+      newsletterTopics: ['seasonal', 'releases', 'seasonal'],
     });
 
-    expect(user.newsletterOptInAt).toBeInstanceOf(Date);
-    expect(user.newsletterOptInAt!.getTime()).toBeGreaterThanOrEqual(before);
-    expect(saved[0]).toBe(user);
+    const rows = consentRows(inserted);
+    expect(rows.map((r) => r.topic)).toEqual(['releases', 'seasonal']);
+    for (const row of rows) {
+      expect(row.optInSource).toBe('registration');
+      expect((row.optedInAt as Date).getTime()).toBeGreaterThanOrEqual(before);
+    }
   });
 
-  it('records no consent without the box', async () => {
-    const { service } = setup();
-    const { user } = await service.register({ ...base });
-    expect(user.newsletterOptInAt).toBeNull();
+  it('maps the old single checkbox to releases only', async () => {
+    const { service, inserted } = setup();
+    await service.register({ ...base, newsletterOptIn: true });
+    expect(consentRows(inserted).map((r) => r.topic)).toEqual(['releases']);
+  });
 
-    const { user: explicitNo } = await service.register({
+  it('records no consent without a ticked box and no longer writes the old column', async () => {
+    const { service, inserted } = setup();
+    const { user } = await service.register({ ...base });
+    await service.register({
       ...base,
       newsletterOptIn: false,
+      newsletterTopics: [],
     });
-    expect(explicitNo.newsletterOptInAt).toBeNull();
+    expect(consentRows(inserted)).toEqual([]);
+    expect(user.newsletterOptInAt).toBeUndefined();
   });
 });
 

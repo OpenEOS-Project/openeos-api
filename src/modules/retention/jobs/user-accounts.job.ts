@@ -237,6 +237,7 @@ export class UserAccountsJob implements RetentionJob {
       'login_magic_links',
       'api_tokens',
       'user_organizations',
+      'newsletter_topic_consents',
     ]) {
       await affected(manager, `DELETE FROM ${table} WHERE user_id = $1`, [
         userId,
@@ -264,6 +265,7 @@ export class UserAccountsJob implements RetentionJob {
           pending_email_expires_at = NULL,
           newsletter_opt_in_at = NULL,
           newsletter_opt_out_at = NULL,
+          newsletter_prompt_dismissed_at = NULL,
           preferences = DEFAULT,
           deleted_at = $2
         WHERE id = $1`,

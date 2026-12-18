@@ -8697,89 +8697,6 @@
         ]
       }
     },
-    "/api/users/me/newsletter": {
-      "get": {
-        "operationId": "newsletter_get",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "JWT-auth": []
-          }
-        ],
-        "summary": "Newsletter consent of the current user",
-        "tags": [
-          "Users"
-        ]
-      },
-      "put": {
-        "operationId": "newsletter_set",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateNewsletterDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "JWT-auth": []
-          }
-        ],
-        "summary": "Give or withdraw the newsletter consent (both timestamps are kept as proof)",
-        "tags": [
-          "Users"
-        ]
-      }
-    },
-    "/api/public/newsletter/unsubscribe": {
-      "post": {
-        "operationId": "newsletterPublic_unsubscribe",
-        "parameters": [
-          {
-            "name": "token",
-            "required": false,
-            "in": "query",
-            "description": "Token aus dem Abmeldelink (RFC 8058 One-Click)",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewsletterUnsubscribeDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Withdraw the newsletter consent via signed link",
-        "tags": [
-          "Public"
-        ]
-      }
-    },
     "/api/organizations/{organizationId}/uploads/image": {
       "post": {
         "operationId": "uploads_uploadImage",
@@ -19032,6 +18949,197 @@
         ]
       }
     },
+    "/api/users/me/newsletter": {
+      "get": {
+        "operationId": "newsletter_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Newsletter consent of the current user per topic, plus whether the one-time prompt is due",
+        "tags": [
+          "Users"
+        ]
+      },
+      "put": {
+        "operationId": "newsletter_set",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNewsletterDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Give or withdraw the newsletter consent per topic (timestamps and source are kept as proof)",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/api/users/me/newsletter/prompt/dismiss": {
+      "post": {
+        "operationId": "newsletter_dismissPrompt",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Dismiss the one-time newsletter prompt (it never shows again)",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/api/public/newsletter/subscription": {
+      "get": {
+        "operationId": "newsletterPublic_subscription",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Topics behind an unsubscribe link",
+        "tags": [
+          "Public"
+        ]
+      }
+    },
+    "/api/public/newsletter/unsubscribe": {
+      "post": {
+        "operationId": "newsletterPublic_unsubscribe",
+        "parameters": [
+          {
+            "name": "topic",
+            "required": false,
+            "in": "query",
+            "description": "Nur dieses Thema (One-Click aus einer Themen-Mail)",
+            "schema": {
+              "enum": [
+                "releases",
+                "tips",
+                "seasonal"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "token",
+            "required": false,
+            "in": "query",
+            "description": "Token aus dem Abmeldelink (RFC 8058 One-Click)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewsletterUnsubscribeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Withdraw the newsletter consent via signed link (single topics or all)",
+        "tags": [
+          "Public"
+        ]
+      }
+    },
+    "/api/public/newsletter/subscribe": {
+      "post": {
+        "operationId": "newsletterPublic_subscribe",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewsletterSubscribeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Newsletter signup from the website (double opt-in; same answer for every address)",
+        "tags": [
+          "Public"
+        ]
+      }
+    },
+    "/api/public/newsletter/confirm": {
+      "post": {
+        "operationId": "newsletterPublic_confirm",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewsletterConfirmDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Confirm a website newsletter signup",
+        "tags": [
+          "Public"
+        ]
+      }
+    },
     "/api/public/content-reports": {
       "post": {
         "description": "Meldung eines rechtswidrigen Inhalts in einem Vereins-Shop oder auf einer Helferseite (Melde- und Abhilfeverfahren nach Art. 16 DSA). Nicht authentifiziert; Honeypot, Mindest-Ausfüllzeit, höchstens 5 Meldungen je Stunde und IP-Adresse. Der Meldende erhält eine Eingangsbestätigung per E-Mail.",
@@ -20334,6 +20442,7 @@
                 "audit_logs",
                 "support_messages",
                 "contact_requests",
+                "newsletter",
                 "shop_withdrawals",
                 "content_reports",
                 "assistant_imports",
@@ -23230,7 +23339,23 @@
           "newsletterOptIn": {
             "type": "boolean",
             "example": false,
-            "description": "Einwilligung in gelegentliche Produkt-Neuigkeiten per E-Mail. Gespeichert wird der Zeitpunkt der Einwilligung als Nachweis."
+            "deprecated": true,
+            "description": "Veraltet (aeltere Oberflaechen): Einwilligung in „Neuigkeiten zu OpenEOS“. Wird als Thema `releases` gespeichert. Neu: `newsletterTopics`."
+          },
+          "newsletterTopics": {
+            "type": "array",
+            "example": [
+              "releases"
+            ],
+            "description": "Freiwillige Einwilligung je Newsletter-Thema. Gespeichert werden Zeitpunkt und Herkunft (registration); wirksam erst mit bestaetigter E-Mail-Adresse.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "releases",
+                "tips",
+                "seasonal"
+              ]
+            }
           },
           "acceptTerms": {
             "type": "boolean",
@@ -26562,30 +26687,6 @@
           }
         }
       },
-      "UpdateNewsletterDto": {
-        "type": "object",
-        "properties": {
-          "subscribed": {
-            "type": "boolean",
-            "description": "true = Einwilligung erteilen, false = widerrufen"
-          }
-        },
-        "required": [
-          "subscribed"
-        ]
-      },
-      "NewsletterUnsubscribeDto": {
-        "type": "object",
-        "properties": {
-          "token": {
-            "type": "string",
-            "description": "Token aus dem Abmeldelink (alternativ als Query-Parameter `token`)"
-          },
-          "List-Unsubscribe": {
-            "type": "string"
-          }
-        }
-      },
       "CreateEventDto": {
         "type": "object",
         "properties": {
@@ -28977,6 +29078,135 @@
           "startedAt"
         ]
       },
+      "NewsletterTopicSelectionDto": {
+        "type": "object",
+        "properties": {
+          "releases": {
+            "type": "boolean",
+            "description": "Neue Funktionen & Releases"
+          },
+          "tips": {
+            "type": "boolean",
+            "description": "Tipps & Ratgeber"
+          },
+          "seasonal": {
+            "type": "boolean",
+            "description": "Saison-Erinnerungen"
+          }
+        }
+      },
+      "UpdateNewsletterDto": {
+        "type": "object",
+        "properties": {
+          "topics": {
+            "description": "Einwilligung je Thema geben (true) oder widerrufen (false). Beide Zeitpunkte bleiben als Nachweis.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NewsletterTopicSelectionDto"
+              }
+            ]
+          },
+          "subscribed": {
+            "type": "boolean",
+            "description": "Veraltet: true/false fuer alle Themen auf einmal. Gilt nur, wenn `topics` fehlt."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "settings",
+              "prompt"
+            ],
+            "default": "settings",
+            "description": "Woher die Aenderung kommt (Nachweis). `prompt` beantwortet zugleich den einmaligen Hinweis."
+          }
+        }
+      },
+      "NewsletterUnsubscribeDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Token aus dem Abmeldelink (alternativ als Query-Parameter `token`)"
+          },
+          "topics": {
+            "type": "array",
+            "description": "Nur diese Themen abbestellen; fehlt das Feld: alle.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "releases",
+                "tips",
+                "seasonal"
+              ]
+            }
+          },
+          "List-Unsubscribe": {
+            "type": "string"
+          }
+        }
+      },
+      "NewsletterSubscribeDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "vorstand@musterverein.de",
+            "maxLength": 255
+          },
+          "topics": {
+            "type": "array",
+            "description": "Mindestens ein Thema",
+            "items": {
+              "type": "string",
+              "enum": [
+                "releases",
+                "tips",
+                "seasonal"
+              ]
+            }
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "de",
+              "en"
+            ],
+            "default": "de"
+          },
+          "consent": {
+            "type": "boolean",
+            "example": true,
+            "description": "Einwilligungstext gelesen und angenommen"
+          },
+          "website": {
+            "type": "string",
+            "description": "Honeypot-Feld — muss leer bleiben"
+          },
+          "startedAt": {
+            "type": "number",
+            "example": 1735689600000,
+            "description": "Zeitpunkt (epoch ms), zu dem das Formular geladen wurde"
+          }
+        },
+        "required": [
+          "email",
+          "topics",
+          "consent",
+          "startedAt"
+        ]
+      },
+      "NewsletterConfirmDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Token aus der Bestätigungsmail"
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
       "CreateContentReportDto": {
         "type": "object",
         "properties": {
@@ -29379,6 +29609,7 @@
                 "audit_logs",
                 "support_messages",
                 "contact_requests",
+                "newsletter",
                 "shop_withdrawals",
                 "content_reports",
                 "assistant_imports",
