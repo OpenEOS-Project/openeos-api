@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { Organization, User } from '../../../database/entities';
@@ -18,6 +19,7 @@ import {
   ErrorReasons,
 } from '../../../common/constants/error-codes';
 import { normalizeCountry } from '../../../common/constants/countries';
+import { DeploymentService } from '../../../common/services/deployment.service';
 import { GatewayService } from '../../gateway/gateway.service';
 import { OrganizationsService } from '../organizations.service';
 import {
@@ -52,6 +54,10 @@ function invalidCountry(): BadRequestException {
  * - Neue Organisationen bringen das Land beim Anlegen mit.
  * - Bestandsorganisationen ohne Land setzen es genau einmal selbst.
  * - Danach aendert es nur der Support, mit Grund (Admin-Protokoll).
+ * - Eigene Installation (`DEPLOYMENT_MODE=selfhosted`): dort gibt es keinen
+ *   OpenEOS-Support — der Betreiber (Super-Admin der Installation) aendert
+ *   es ueber denselben Endpunkt wie die Organisation, ebenfalls mit Grund,
+ *   Verlauf und Admin-Protokoll.
  */
 @Injectable()
 export class CountryService {
@@ -61,7 +67,14 @@ export class CountryService {
     private readonly dataSource: DataSource,
     private readonly organizationsService: OrganizationsService,
     private readonly gatewayService: GatewayService,
+    // Optional fuer von Hand gebaute Tests (dann: gehostet).
+    @Optional() private readonly deployment?: DeploymentService,
   ) {}
+
+  /** Eigene Installation und Betreiber: darf ein gesetztes Land aendern. */
+  private canChangeAsOperator(user: User): boolean {
+    return this.deployment?.isSelfHosted === true && user.isSuperAdmin === true;
+  }
 
   private async lockCountry(
     manager: EntityManager,
@@ -104,12 +117,17 @@ export class CountryService {
   /**
    * Land einmalig setzen (Admins der Organisation). Steht schon eins, 403
    * COUNTRY_ALREADY_SET — aendern kann es dann nur der Support.
+   *
+   * Eigene Installation: der Betreiber (Super-Admin) aendert ein gesetztes
+   * Land hier mit Grund (sonst 400 COUNTRY_CHANGE_REASON_REQUIRED); andere
+   * Admins bekommen 403 COUNTRY_CHANGE_OPERATOR_ONLY.
    */
   async setCountryOnce(
     organizationId: string,
     country: string,
     user: User,
     client: ClientInfo = {},
+    reason?: string | null,
   ): Promise<{ country: string }> {
     const code = normalizeCountry(country);
     if (!code) throw invalidCountry();
@@ -124,6 +142,36 @@ export class CountryService {
     );
     await this.dataSource.transaction(async (manager) => {
       const current = await this.lockCountry(manager, organization.id);
+      if (current && this.canChangeAsOperator(user)) {
+        const trimmed = reason?.trim() ?? '';
+        if (trimmed.length < 5) {
+          throw new BadRequestException({
+            code: ErrorCodes.VALIDATION_ERROR,
+            reason: ErrorReasons.COUNTRY_CHANGE_REASON_REQUIRED,
+            message:
+              'Bitte gib einen Grund für die Änderung an (mindestens 5 Zeichen).',
+          });
+        }
+        await this.changeCountry(manager, {
+          organizationId: organization.id,
+          current,
+          code,
+          reason: trimmed,
+          user,
+          client,
+          bySupport: false,
+        });
+        return;
+      }
+      if (current && this.deployment?.isSelfHosted) {
+        throw new ForbiddenException({
+          code: ErrorCodes.FORBIDDEN,
+          reason: ErrorReasons.COUNTRY_CHANGE_OPERATOR_ONLY,
+          message:
+            'Das Land deiner Organisation ist schon festgelegt. Ändern kann es nur der Betreiber dieser Installation.',
+          params: { country: current },
+        });
+      }
       if (current) {
         throw new ForbiddenException({
           code: ErrorCodes.FORBIDDEN,
@@ -162,37 +210,14 @@ export class CountryService {
     const trimmed = reason.trim();
     await this.dataSource.transaction(async (manager) => {
       const current = await this.lockCountry(manager, organizationId);
-      if (current === code) {
-        throw new BadRequestException({
-          code: ErrorCodes.VALIDATION_ERROR,
-          reason: ErrorReasons.COUNTRY_UNCHANGED,
-          message: 'Die Organisation hat dieses Land schon.',
-          params: { country: code },
-        });
-      }
-      await writeCountry(manager, organizationId, code);
-      await recordCountryChange(manager, {
+      await this.changeCountry(manager, {
         organizationId,
-        fromValue: current,
-        toValue: code,
+        current,
+        code,
         reason: trimmed,
-        bySupport: true,
         user: admin,
         client,
-      });
-      await manager.insert(AdminAuditLog, {
-        adminUserId: admin.id,
-        organizationId,
-        action: AdminAction.SET_ORGANIZATION_COUNTRY,
-        resourceType: 'organization',
-        resourceId: organizationId,
-        details: {
-          before: { country: current ?? undefined },
-          after: { country: code },
-        },
-        reason: trimmed,
-        ipAddress: (client.ipAddress || '0.0.0.0').slice(0, 45),
-        userAgent: client.userAgent?.slice(0, 500) ?? null,
+        bySupport: true,
       });
     });
     this.logger.log(
@@ -200,6 +225,57 @@ export class CountryService {
     );
     this.gatewayService.notifyOrganizationSettingsUpdated(organizationId);
     return { country: code };
+  }
+
+  /**
+   * Gesetztes Land aendern: Spalte, Verlauf (mit Grund) und Admin-Protokoll
+   * in der Transaktion des Aufrufers. Gleiches Land → 400 COUNTRY_UNCHANGED.
+   */
+  private async changeCountry(
+    manager: EntityManager,
+    change: {
+      organizationId: string;
+      current: string | null;
+      code: string;
+      reason: string;
+      user: User;
+      client: ClientInfo;
+      bySupport: boolean;
+    },
+  ): Promise<void> {
+    const { organizationId, current, code, reason, user, client } = change;
+    if (current === code) {
+      throw new BadRequestException({
+        code: ErrorCodes.VALIDATION_ERROR,
+        reason: ErrorReasons.COUNTRY_UNCHANGED,
+        message: 'Die Organisation hat dieses Land schon.',
+        params: { country: code },
+      });
+    }
+    await writeCountry(manager, organizationId, code);
+    await recordCountryChange(manager, {
+      organizationId,
+      fromValue: current,
+      toValue: code,
+      reason,
+      bySupport: change.bySupport,
+      user,
+      client,
+    });
+    await manager.insert(AdminAuditLog, {
+      adminUserId: user.id,
+      organizationId,
+      action: AdminAction.SET_ORGANIZATION_COUNTRY,
+      resourceType: 'organization',
+      resourceId: organizationId,
+      details: {
+        before: { country: current ?? undefined },
+        after: { country: code },
+      },
+      reason,
+      ipAddress: (client.ipAddress || '0.0.0.0').slice(0, 45),
+      userAgent: client.userAgent?.slice(0, 500) ?? null,
+    });
   }
 }
 

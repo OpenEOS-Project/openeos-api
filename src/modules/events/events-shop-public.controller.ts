@@ -24,6 +24,7 @@ import { Product } from '../../database/entities/product.entity';
 import { DeploymentService } from '../../common/services/deployment.service';
 import { toPublicLegalInfo } from '../organizations/legal/legal-settings.util';
 import { QrCode } from '../../database/entities/qr-code.entity';
+import { isSumupOnlineConfigured } from '../integrations/integration-catalog';
 import {
   eventForTableCode,
   findTableCode,
@@ -146,6 +147,12 @@ export class EventsShopPublicController {
           // Ort“ statt der Karte.
           operatingMode: getOperatingMode(organization),
           onlineOrderingAvailable: !isOrdersOnly(organization),
+          // Bezahlt wird im Shop nur mit SumUp Online (im Testmodus mit
+          // der Testzahlung). Ohne eingerichtetes SumUp zeigt der Shop die
+          // Karte, nimmt aber keine Bestellungen an.
+          onlinePaymentAvailable:
+            !isOrdersOnly(organization) &&
+            isSumupOnlineConfigured(organization?.settings),
           // „An den Tisch“ im Shop (Veranstaltung → Shop, Standard an).
           tableService: tableServiceEnabled(event),
         },

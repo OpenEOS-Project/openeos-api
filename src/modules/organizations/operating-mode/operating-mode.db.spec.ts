@@ -422,4 +422,55 @@ describeWithDb('Operating modes against Postgres', () => {
     expect(history.map((h) => h.toValue)).toEqual(['CH', 'AT']);
     expect((await modes.stateOf(id)).country).toBe('CH');
   });
+
+  it('self-hosted: the operator changes a set country with a reason, other admins cannot', async () => {
+    const selfHosted = new CountryService(
+      ds,
+      // findOne/checkRole: the scratch users are no members — not under test.
+      {
+        findOne: (orgId: string) => Promise.resolve({ id: orgId }),
+        checkRole: () => Promise.resolve(),
+      } as never,
+      gateway as never,
+      { isSelfHosted: true } as never,
+    );
+    const id = await org(null);
+    await selfHosted.setCountryOnce(id, 'DE', superAdmin);
+    await expect(
+      selfHosted.setCountryOnce(id, 'AT', admin, {}, 'Umzug nach Wien'),
+    ).rejects.toMatchObject({
+      response: { reason: 'COUNTRY_CHANGE_OPERATOR_ONLY' },
+    });
+    await expect(
+      selfHosted.setCountryOnce(id, 'AT', superAdmin),
+    ).rejects.toMatchObject({
+      response: { reason: 'COUNTRY_CHANGE_REASON_REQUIRED' },
+    });
+    await expect(
+      selfHosted.setCountryOnce(id, 'DE', superAdmin, {}, 'Kein Wechsel'),
+    ).rejects.toMatchObject({ response: { reason: 'COUNTRY_UNCHANGED' } });
+    await selfHosted.setCountryOnce(
+      id,
+      'AT',
+      superAdmin,
+      {},
+      'Umzug nach Wien',
+    );
+
+    const history = await selfHosted.history(id);
+    expect(history[0]).toMatchObject({
+      fromValue: 'DE',
+      toValue: 'AT',
+      reason: 'Umzug nach Wien',
+      bySupport: false,
+    });
+    const audit = await ds.query<{ admin_user_id: string; reason: string }[]>(
+      `SELECT admin_user_id, reason FROM admin_audit_logs
+        WHERE organization_id = $1 AND action = 'set_organization_country'`,
+      [id],
+    );
+    expect(audit).toEqual([
+      { admin_user_id: superAdmin.id, reason: 'Umzug nach Wien' },
+    ]);
+  });
 });

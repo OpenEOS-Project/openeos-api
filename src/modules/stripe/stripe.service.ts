@@ -42,9 +42,16 @@ export class StripeService {
 
     this.client = secretKey ? new Stripe(secretKey) : null;
     if (!this.client) {
-      this.logger.warn(
-        'STRIPE_SECRET_KEY ist nicht gesetzt — Online-Zahlung ist deaktiviert',
-      );
+      // Eigene Installation: keine Abrechnung, Stripe wird nicht gebraucht.
+      if (this.configService.get<string>('deployment.mode') === 'selfhosted') {
+        this.logger.log(
+          'STRIPE_SECRET_KEY ist nicht gesetzt — in einer eigenen Installation nicht nötig (keine Abrechnung)',
+        );
+      } else {
+        this.logger.warn(
+          'STRIPE_SECRET_KEY ist nicht gesetzt — Online-Zahlung ist deaktiviert',
+        );
+      }
     }
   }
 

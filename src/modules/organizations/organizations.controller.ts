@@ -226,7 +226,7 @@ export class OrganizationsController {
   @ApiOperation({
     summary: 'Set the country once (admins, only while none is set)',
     description:
-      'Für Bestandsorganisationen ohne Land: einmalig setzen. Steht schon ein Land, 403 COUNTRY_ALREADY_SET — ändern kann es dann nur der OpenEOS-Support.',
+      'Für Bestandsorganisationen ohne Land: einmalig setzen. Steht schon ein Land, 403 COUNTRY_ALREADY_SET — ändern kann es dann nur der OpenEOS-Support. Eigene Installation: der Betreiber (Super-Admin) ändert ein gesetztes Land hier mit `reason` (400 COUNTRY_CHANGE_REASON_REQUIRED ohne Grund), andere Admins bekommen 403 COUNTRY_CHANGE_OPERATOR_ONLY.',
   })
   async setCountry(
     @Param('id', ParseUUIDPipe) id: string,
@@ -234,10 +234,16 @@ export class OrganizationsController {
     @CurrentUser() user: User,
     @Req() request: Request,
   ) {
-    await this.countryService.setCountryOnce(id, dto.country, user, {
-      ipAddress: request.ip ?? null,
-      userAgent: request.headers['user-agent'] ?? null,
-    });
+    await this.countryService.setCountryOnce(
+      id,
+      dto.country,
+      user,
+      {
+        ipAddress: request.ip ?? null,
+        userAgent: request.headers['user-agent'] ?? null,
+      },
+      dto.reason,
+    );
     return { data: await this.operatingModeService.getForMember(id, user) };
   }
 

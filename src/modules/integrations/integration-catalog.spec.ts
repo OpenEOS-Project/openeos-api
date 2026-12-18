@@ -4,6 +4,7 @@ import {
   assertIntegrationEnabled,
   isIntegrationEnabled,
   isKnownIntegration,
+  isSumupOnlineConfigured,
 } from './integration-catalog';
 
 describe('integration catalog', () => {
@@ -63,5 +64,36 @@ describe('assertIntegrationEnabled', () => {
     expect(exception.getResponse()).toMatchObject({
       code: 'INTEGRATION_DISABLED',
     });
+  });
+});
+
+describe('isSumupOnlineConfigured', () => {
+  const sumup = { apiKey: 'sup_sk_x', merchantCode: 'MC1' };
+
+  it('is true when SumUp is enabled and has key and merchant code', () => {
+    expect(
+      isSumupOnlineConfigured({
+        integrations: { sumup: { enabled: true } },
+        sumup,
+      }),
+    ).toBe(true);
+  });
+
+  it.each([
+    ['no settings', null],
+    ['credentials but integration off', { sumup }],
+    [
+      'integration on without credentials',
+      { integrations: { sumup: { enabled: true } } },
+    ],
+    [
+      'integration on without merchant code',
+      {
+        integrations: { sumup: { enabled: true } },
+        sumup: { apiKey: 'sup_sk_x', merchantCode: '' },
+      },
+    ],
+  ])('is false with %s', (_label, settings) => {
+    expect(isSumupOnlineConfigured(settings)).toBe(false);
   });
 });

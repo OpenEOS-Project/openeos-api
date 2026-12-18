@@ -46,6 +46,14 @@ export interface ErrorResponse {
   };
 }
 
+/**
+ * 5xx-Codes, die den eingerichteten Stand des Servers melden und keinen
+ * Fehler im Betrieb (503 TSE_NOT_AVAILABLE: keine TSE eingerichtet).
+ */
+const EXPECTED_SERVER_ERROR_CODES: ReadonlySet<string> = new Set([
+  ErrorCodes.TSE_NOT_AVAILABLE,
+]);
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
@@ -111,7 +119,16 @@ export class HttpExceptionFilter implements ExceptionFilter {
     }
 
     // Log error
-    if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
+    if (
+      status >= HttpStatus.INTERNAL_SERVER_ERROR &&
+      EXPECTED_SERVER_ERROR_CODES.has(errorCode)
+    ) {
+      /* Kein Fehler im Betrieb, sondern der eingerichtete Stand (z. B. keine
+         TSE auf diesem Server): Warnung ohne Stack, nicht an Sentry. */
+      this.logger.warn(
+        `[${requestId}] ${request.method} ${requestLogPath(request.url)} - ${status} - ${message}`,
+      );
+    } else if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logger.error(
         `[${requestId}] ${request.method} ${requestLogPath(request.url)} - ${status} - ${message}`,
         exception instanceof Error ? exception.stack : undefined,

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   Optional,
@@ -9,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { ErrorCodes } from '../../common/constants/error-codes';
+import { DeploymentService } from '../../common/services/deployment.service';
 import {
   Organization,
   OrganizationRole,
@@ -100,6 +102,9 @@ export class TaxNotificationMandateService {
        Plugin: der Auftrag wird verlangt). */
     @Optional()
     private readonly config?: ConfigService,
+    // Optional fuer von Hand gebaute Tests (dann: gehostet).
+    @Optional()
+    private readonly deployment?: DeploymentService,
   ) {}
 
   /**
@@ -177,6 +182,16 @@ export class TaxNotificationMandateService {
         user,
         OrganizationRole.ADMIN,
       );
+    }
+    /* Der Auftrag geht an den Betreiber des gehosteten Angebots. Auf einer
+       eigenen Installation uebermittelt niemand fuer den Verein — er meldet
+       selbst in „Mein ELSTER“. Widerrufen (Altbestand) geht weiter. */
+    if (input.grant && this.deployment?.isSelfHosted) {
+      throw new ConflictException({
+        code: ErrorCodes.KASSENMELDUNG_NOT_AVAILABLE,
+        message:
+          'Die automatische Kassenmeldung gibt es nur in der gehosteten Version. Melde deine Kassen selbst in „Mein ELSTER“.',
+      });
     }
     if (input.grant && input.version !== TAX_NOTIFICATION_MANDATE_VERSION) {
       throw new BadRequestException({

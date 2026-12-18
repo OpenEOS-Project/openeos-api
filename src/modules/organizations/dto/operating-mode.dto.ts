@@ -1,6 +1,6 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsIn, IsString } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import { COUNTRY_CODES } from '../../../common/constants/countries';
 import {
   OPERATING_MODES,
@@ -23,6 +23,19 @@ export class SetOrganizationCountryDto {
   @IsString()
   @IsIn(COUNTRY_CODES, { message: COUNTRY_MESSAGE })
   country: string;
+
+  @ApiPropertyOptional({
+    example: 'Verein ist nach Österreich umgezogen',
+    description:
+      'Nur eigene Installation: Grund, wenn der Betreiber (Super-Admin) ein schon gesetztes Land ändert (mindestens 5 Zeichen; Verlauf und Admin-Protokoll).',
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
 }
 
 /** Betriebsart wechseln (Admins des Vereins). */

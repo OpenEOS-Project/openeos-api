@@ -247,6 +247,22 @@ export const CHANGELOG: ChangelogEintrag[] = [
     },
   },
   {
+    datum: '2026-12-18',
+    art: 'verbessert',
+    titel: {
+      de: 'Klarer Hinweis im Shop, wenn online nicht bezahlt werden kann',
+      en: 'Clear notice in the shop when online payment isn’t possible',
+    },
+    kurz: {
+      de: 'Ist SumUp nicht eingerichtet, zeigt der Shop jetzt gleich „Online-Bestellung ist gerade nicht möglich“ statt eines Fehlers an der Kasse – und das Dashboard warnt dich vorher.',
+      en: 'If SumUp isn’t set up, the shop now says right away that online ordering isn’t possible, instead of failing at checkout – and the dashboard warns you beforehand.',
+    },
+    text: {
+      de: 'Im Shop und über die Tisch-QR-Codes wird online mit SumUp bezahlt. Ist SumUp für deine Organisation nicht eingeschaltet oder nicht fertig eingerichtet, zeigen Shop und Tisch-QR-Codes jetzt die Speisekarte mit dem Hinweis „Online-Bestellung ist gerade nicht möglich – bitte bestell an der Theke oder beim Personal“, und der Weg zur Kasse ist gesperrt. Vorher kamen deine Gäste bis zur Kasse und sahen dort nur „Etwas ist schiefgelaufen“. Im Dashboard warnt dich die Shop-Einstellung der Veranstaltung und die Seite der Tisch-QR-Codes, solange SumUp fehlt. Im Testmodus geht die Testbestellung wie bisher auch ohne SumUp.',
+      en: 'In the shop and via the table QR codes, guests pay online with SumUp. If SumUp isn’t switched on or fully set up for your organization, the shop and the table QR codes now show the menu with the notice “Online ordering isn’t possible right now – please order at the counter or from the staff”, and checkout is blocked. Before, your guests got all the way to checkout and only saw “Something went wrong”. In the dashboard, the event’s shop settings and the table QR code page warn you while SumUp is missing. In test mode, test orders still work without SumUp.',
+    },
+  },
+  {
     datum: '2026-11-19',
     art: 'neu',
     titel: {
