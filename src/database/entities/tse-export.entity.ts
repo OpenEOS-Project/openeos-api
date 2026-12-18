@@ -26,7 +26,8 @@ export type TseExportTrigger =
  * oeffentlich) mit SHA-256. Erst nach erfolgreichem Download wird der
  * Export beim Anbieter geloescht (`remote_deleted_at`).
  *
- * `archived_at`/`archive_ref`: Ablage im Langzeitarchiv (ELeFANT, folgt).
+ * `archived_at`/`archive_ref`: Kopie im Langzeitarchiv (`s3://bucket/key`,
+ * docs/archive.md).
  */
 @Entity('tse_exports')
 @Index('IDX_tse_exports_org', ['organizationId', 'createdAt'])

@@ -36,6 +36,14 @@ export class QrCode extends BaseEntity {
   @Column({ name: 'table_number', type: 'varchar', length: 20, nullable: true })
   tableNumber: string | null;
 
+  /**
+   * Tisch hinter einem Tisch-QR-Code (Verwaltung → Tische). Gesetzt, gilt
+   * die aktuelle Bezeichnung des Tisches; `tableNumber` ist der Stand beim
+   * Anlegen (Rueckfall, wenn der Tisch geloescht wurde).
+   */
+  @Column({ name: 'table_id', type: 'uuid', nullable: true })
+  tableId: string | null;
+
   @Column({ type: 'varchar', length: 100, nullable: true })
   name: string | null;
 

@@ -93,11 +93,14 @@ export interface ElsterData {
   mandate: {
     status: TaxNotificationMandateStatus;
     current: TaxNotificationMandateEntry | null;
+    /** Automatische Kassenmeldung eingerichtet (sonst selbst melden). */
+    automatic: boolean;
   };
   /**
    * Was fuer die Mitteilung noch fehlt: `legalName`, `street`, `zip`,
    * `city`, `taxNumber`, `taxState`, `transmissionMandate` (nur wenn nie
-   * erteilt; nach Widerruf meldet der Verein selbst).
+   * erteilt und die automatische Kassenmeldung eingerichtet ist; nach
+   * Widerruf meldet der Verein selbst).
    */
   missing: string[];
 }
@@ -225,7 +228,10 @@ export class LegalElsterService {
     if (german) {
       if (!parsed || parsed.problem === 'format') missing.push('taxNumber');
       else if (parsed.problem) missing.push('taxState');
-      if (mandate.status === 'none') missing.push('transmissionMandate');
+      // Nur mit automatischer Kassenmeldung — sonst meldet der Verein selbst.
+      if (mandate.status === 'none' && mandate.automatic) {
+        missing.push('transmissionMandate');
+      }
     } else if (!master.taxNumber) {
       missing.push('taxNumber');
     }
@@ -253,7 +259,11 @@ export class LegalElsterService {
       vatId: master.vatId || null,
       wIdNr: wIdNr || null,
       establishments,
-      mandate: { status: mandate.status, current: mandate.current },
+      mandate: {
+        status: mandate.status,
+        current: mandate.current,
+        automatic: mandate.automatic,
+      },
       missing,
       tseRequired:
         units.length > 0 ||

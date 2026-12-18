@@ -306,6 +306,11 @@ export class OrderPrintService {
             templateId: kitchen?.templateId ?? null,
             mode: kitchen?.mode ?? 'per_order',
             orgFallbackPrinterId: kitchen?.printerId ?? null,
+            guestPrinterId: guestKitchenPrinterId(
+              kitchen,
+              orderDeviceId,
+              data.source,
+            ),
           },
           data,
           isTest,
@@ -358,6 +363,8 @@ export class OrderPrintService {
       templateId: string | null;
       mode: 'per_order' | 'per_item' | 'per_station';
       orgFallbackPrinterId: string | null;
+      /** Eigener Drucker fuer Shop-/QR-Bestellungen (siehe guestKitchenPrinterId). */
+      guestPrinterId?: string | null;
     },
     data: {
       order: Order | null;
@@ -374,12 +381,18 @@ export class OrderPrintService {
     const { mode, templateId } = kitchen;
     const orgPayload = await this.buildOrgPayload(organizationId);
 
+    const guestPrinterId = kitchen.guestPrinterId ?? null;
+
     if (mode === 'per_order') {
-      const { printerId } = await this.printRoutingService.resolveOrderPrinter({
-        organizationId,
-        orderDeviceId,
-        workflow: 'kitchen',
-      });
+      const printerId =
+        guestPrinterId ??
+        (
+          await this.printRoutingService.resolveOrderPrinter({
+            organizationId,
+            orderDeviceId,
+            workflow: 'kitchen',
+          })
+        ).printerId;
       if (!printerId) {
         this.logger.warn(
           `No printer resolved for kitchen per_order ticket of order ${data.orderId} (org ${organizationId})`,
@@ -416,14 +429,18 @@ export class OrderPrintService {
 
     if (mode === 'per_item') {
       for (const item of items) {
-        const { printerId } = await this.printRoutingService.resolveItemPrinter(
-          {
+        const { printerId, source } =
+          await this.printRoutingService.resolveItemPrinter({
             item,
             orderDeviceId,
             organizationId,
-          },
-        );
-        const resolvedPrinterId = printerId ?? kitchen.orgFallbackPrinterId;
+          });
+        // Standort-Drucker gehen vor; sonst der Gastdrucker statt des
+        // allgemeinen Kuechendruckers.
+        const resolvedPrinterId =
+          (source === 'org' || !printerId ? guestPrinterId : null) ??
+          printerId ??
+          kitchen.orgFallbackPrinterId;
         if (!resolvedPrinterId) {
           this.logger.warn(
             `No printer resolved for kitchen per_item (item ${item.id}, order ${data.orderId}, org ${organizationId})`,
@@ -476,14 +493,18 @@ export class OrderPrintService {
       const buckets = new Map<string, Bucket>();
 
       for (const item of items) {
-        const { printerId } = await this.printRoutingService.resolveItemPrinter(
-          {
+        const { printerId, source } =
+          await this.printRoutingService.resolveItemPrinter({
             item,
             orderDeviceId,
             organizationId,
-          },
-        );
-        const resolvedPrinterId = printerId ?? kitchen.orgFallbackPrinterId;
+          });
+        // Standort-Drucker gehen vor; sonst der Gastdrucker statt des
+        // allgemeinen Kuechendruckers.
+        const resolvedPrinterId =
+          (source === 'org' || !printerId ? guestPrinterId : null) ??
+          printerId ??
+          kitchen.orgFallbackPrinterId;
         if (!resolvedPrinterId) {
           this.logger.warn(
             `No printer resolved for kitchen per_station item ${item.id} (order ${data.orderId}, org ${organizationId}); skipping`,
@@ -1365,4 +1386,20 @@ export function tokenTransactionPrintData(
       : {}),
     reason: tx.reason ?? null,
   };
+}
+
+/**
+ * Drucker fuer den Kuechenbon einer Gastbestellung (Shop oder Tisch-QR-Code,
+ * ohne Kasse), wenn unter Bon-Workflows → Kuechenbon einer gewaehlt ist.
+ * Fuer Kassenbestellungen immer null — dort gilt die bisherige Kette.
+ */
+export function guestKitchenPrinterId(
+  kitchen: { guestPrinterId?: string | null } | undefined | null,
+  orderDeviceId: string | null,
+  source: string | null | undefined,
+): string | null {
+  if (orderDeviceId) return null;
+  if (source !== 'online' && source !== 'qr_order') return null;
+  const id = kitchen?.guestPrinterId;
+  return typeof id === 'string' && id ? id : null;
 }

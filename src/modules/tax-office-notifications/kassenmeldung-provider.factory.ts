@@ -5,6 +5,7 @@ import {
   KassenmeldungPluginClient,
   type KassenmeldungProvider,
 } from './kassenmeldung-plugin.client';
+import { kassenmeldungConfig } from './kassenmeldung-availability';
 import { KASSENMELDUNG_PROVIDER } from './tax-office-notifications.service';
 
 /**
@@ -15,12 +16,9 @@ import { KASSENMELDUNG_PROVIDER } from './tax-office-notifications.service';
 export function kassenmeldungProviderFromConfig(
   get: (key: string) => string | undefined,
 ): KassenmeldungProvider | null {
-  const url = get('KASSENMELDUNG_PLUGIN_URL')?.trim();
-  const secret = get('KASSENMELDUNG_PLUGIN_SECRET')?.trim();
-  const enabled =
-    (get('KASSENMELDUNG_ENABLED') ?? 'true').trim().toLowerCase() !== 'false';
-  if (!url || !secret || !enabled) return null;
-  return new KassenmeldungPluginClient(url, secret);
+  const config = kassenmeldungConfig(get);
+  if (!config) return null;
+  return new KassenmeldungPluginClient(config.url, config.secret);
 }
 
 export const KassenmeldungProviderFactory: FactoryProvider = {

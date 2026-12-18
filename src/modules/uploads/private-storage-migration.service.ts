@@ -212,9 +212,13 @@ export class PrivateStorageMigrationService implements OnApplicationBootstrap {
     exportDir: string,
   ): Promise<number> {
     const rows = (await runner.query(
-      `SELECT file_path AS value FROM tse_exports WHERE file_path IS NOT NULL
+      // Kopien im S3-Langzeitarchiv (archive_ref s3:…) duerfen lokal fehlen
+      // (ARCHIVE_KEEP_LOCAL=false, docs/archive.md).
+      `SELECT file_path AS value FROM tse_exports
+        WHERE file_path IS NOT NULL AND (archive_ref IS NULL OR archive_ref NOT LIKE 's3:%')
        UNION ALL
-       SELECT export_file_path FROM cash_point_closings WHERE export_file_path IS NOT NULL`,
+       SELECT export_file_path FROM cash_point_closings
+        WHERE export_file_path IS NOT NULL AND (archive_ref IS NULL OR archive_ref NOT LIKE 's3:%')`,
     )) as { value: string }[];
     let missing = 0;
     for (const row of rows) {

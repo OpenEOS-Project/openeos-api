@@ -34,6 +34,9 @@ export interface ReceiptDocument {
   currency: string;
   organization: {
     name: string;
+    /** Offizieller Name, wenn er vom Anzeigenamen abweicht. */
+    legalName?: string | null;
+    /** Anschrift (§ 6 KassenSichV); null, wenn keine hinterlegt ist. */
     address: string | null;
     phone: string | null;
   };
@@ -94,6 +97,7 @@ export function receiptDocumentFromPayload(
 ): ReceiptDocument {
   const org = (payload.organization ?? {}) as {
     name?: string;
+    legal_name?: string;
     address?: string;
     phone?: string;
   };
@@ -122,6 +126,7 @@ export function receiptDocumentFromPayload(
     currency: currency.code,
     organization: {
       name: str(org.name) ?? 'OpenEOS',
+      legalName: str(org.legal_name),
       address: str(org.address),
       phone: str(org.phone),
     },

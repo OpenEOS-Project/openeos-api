@@ -123,6 +123,9 @@ export const ErrorCodes = {
   TSE_NOT_ACTIVE: 'TSE_NOT_ACTIVE',
   // Deaktivieren ist endgueltig und braucht `confirm: true` — 400
   TSE_DEACTIVATION_CONFIRM_REQUIRED: 'TSE_DEACTIVATION_CONFIRM_REQUIRED',
+  // Waehrend einer laufenden Veranstaltung mit Cloud-TSE braucht das
+  // Deaktivieren eine zweite Bestaetigung (`confirmRunningEvent`) — 409
+  TSE_DEACTIVATION_EVENT_RUNNING: 'TSE_DEACTIVATION_EVENT_RUNNING',
   // Integration ausschalten geht nur ohne aktive TSE — 409
   TSE_ACTIVE_DEACTIVATE_FIRST: 'TSE_ACTIVE_DEACTIVATE_FIRST',
   // Der TSE-Anbieter hat nicht oder mit Fehler geantwortet — 502
@@ -300,6 +303,8 @@ export const ErrorMessages: Record<ErrorCode, string> = {
   [ErrorCodes.TSE_NOT_ACTIVE]: 'Die Cloud-TSE ist nicht aktiv',
   [ErrorCodes.TSE_DEACTIVATION_CONFIRM_REQUIRED]:
     'Das Deaktivieren der Cloud-TSE ist endgültig – bitte bestätige es ausdrücklich',
+  [ErrorCodes.TSE_DEACTIVATION_EVENT_RUNNING]:
+    'Gerade läuft eine Veranstaltung mit Cloud-TSE – bestätige ausdrücklich, dass deine Kassen ab sofort kein Bargeld mehr annehmen',
   [ErrorCodes.TSE_ACTIVE_DEACTIVATE_FIRST]:
     'Die Cloud-TSE ist noch aktiv. Deaktiviere sie zuerst ausdrücklich, dann kannst du die Integration ausschalten',
   [ErrorCodes.TSE_PROVIDER_ERROR]:

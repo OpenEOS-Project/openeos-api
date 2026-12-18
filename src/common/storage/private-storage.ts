@@ -20,6 +20,7 @@ import * as path from 'path';
 /** Unterverzeichnisse der privaten Ablage. */
 export const PRIVATE_MENU_IMPORT_DIR = 'menu-imports';
 export const PRIVATE_TSE_EXPORT_DIR = 'tse-exports';
+export const PRIVATE_TAX_OFFICE_NOTIFICATION_DIR = 'tax-office-notifications';
 
 /** Ausweichort innerhalb des Upload-Verzeichnisses (nie ausgeliefert). */
 export const UPLOAD_FALLBACK_DIR = '.private';

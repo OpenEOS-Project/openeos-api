@@ -29,6 +29,28 @@ describe('gate', () => {
     ).toBe('notices_unacknowledged');
   });
 
+  it('blocks a TSE without valid certification id after the club items', () => {
+    expect(
+      gate({
+        mandate: 'granted',
+        noticesAcknowledged: true,
+        missing: [],
+        certificationInvalid: true,
+      }),
+    ).toEqual({
+      status: 'blocked',
+      blockedReason: 'tse_certification_invalid',
+    });
+    expect(
+      gate({
+        mandate: 'granted',
+        noticesAcknowledged: true,
+        missing: ['legalForm'],
+        certificationInvalid: true,
+      }).blockedReason,
+    ).toBe('data_incomplete');
+  });
+
   it('lets a complete notification through', () => {
     expect(
       gate({ mandate: 'granted', noticesAcknowledged: true, missing: [] }),

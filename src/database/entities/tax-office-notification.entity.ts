@@ -187,6 +187,17 @@ export class TaxOfficeNotification extends BaseEntity {
   })
   alertedAt: Date | null;
 
+  /**
+   * Admins der Organisation an fehlende Angaben erinnert (gesperrt wegen
+   * Angaben/Hinweisen, KassenmeldungReminderService).
+   */
+  @Column({
+    name: 'reminded_at',
+    type: 'timestamp with time zone',
+    nullable: true,
+  })
+  remindedAt: Date | null;
+
   /** Wer die Mitteilung manuell angestossen hat (sonst automatisch). */
   @Column({ name: 'triggered_by_user_id', type: 'uuid', nullable: true })
   triggeredByUserId: string | null;
