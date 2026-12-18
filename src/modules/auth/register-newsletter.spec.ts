@@ -121,6 +121,8 @@ describe('AuthService.register — newsletter consent', () => {
     });
     expect(consentRows(inserted)).toEqual([]);
     expect(user.newsletterOptInAt).toBeUndefined();
+    // Die Frage wurde bei der Registrierung gestellt: kein Hinweis danach.
+    expect(user.newsletterPromptDismissedAt).toBeInstanceOf(Date);
   });
 });
 

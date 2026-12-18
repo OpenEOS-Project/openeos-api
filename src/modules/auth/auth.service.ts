@@ -254,6 +254,10 @@ export class AuthService {
         emailVerificationExpiresAt: new Date(
           Date.now() + EMAIL_VERIFICATION_EXPIRY_HOURS * 60 * 60 * 1000,
         ),
+        /* Die Registrierung fragt nach den Newsletter-Themen; wer nichts
+           anhakt, hat sich entschieden und bekommt den einmaligen Hinweis
+           nach der Anmeldung nicht noch einmal. */
+        newsletterPromptDismissedAt: new Date(),
       });
       await queryRunner.manager.save(user);
 
