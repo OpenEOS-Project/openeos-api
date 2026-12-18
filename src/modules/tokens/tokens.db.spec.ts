@@ -908,4 +908,130 @@ describeWithDb('Wertmarken against Postgres', () => {
     });
     expect(vat.multiPurposeTokens).toEqual({ sold: 20, boughtBack: 0 });
   });
+
+  // ------------------------------------------------- Transaktions-ID (409)
+
+  it('a SumUp transaction id is booked once per organization: batch, token sale, claim table', async () => {
+    const w = await world();
+    const t = await marke(w);
+    await q(
+      `UPDATE organizations SET settings = settings || '{"integrations":{"sumup":{"enabled":true}}}'::jsonb WHERE id = $1`,
+      [w.orgId],
+    );
+    const card = (orderIds: string[], providerTransactionId: string) =>
+      batch.payBatch(
+        w.orgId,
+        w.deviceId,
+        {
+          orderIds,
+          paymentMethod: 'sumup_terminal' as never,
+          providerTransactionId,
+        },
+        attribution(w),
+      );
+    const sellByCard = (providerTransactionId: string) =>
+      txs.sell(w.orgId, {
+        paymentMethod: 'sumup_terminal',
+        lines: [{ tokenTypeId: t.id, count: 1 }],
+        providerTransactionId,
+      });
+    const claims = (id: string) =>
+      q<{ provider: string }>(
+        `SELECT provider FROM payment_transactions
+         WHERE organization_id = $1 AND provider_transaction_id = $2`,
+        [w.orgId, id],
+      );
+    const alreadyBooked = {
+      status: 409,
+      response: { code: 'PAYMENT_TRANSACTION_ALREADY_BOOKED' },
+    };
+
+    // Eine Belastung fuer zwei Bestellungen: ID an beiden Zahlungen, ein
+    // Anspruch; die Wiederholung bucht und beansprucht nichts.
+    const o1 = await order(w, 1, 0);
+    const o2 = await order(w, 0, 1);
+    await card([o1, o2], 'tx-batch');
+    expect(
+      await q(
+        `SELECT count(*)::int AS n FROM payments WHERE provider_transaction_id = 'tx-batch' AND order_id = ANY($1::uuid[])`,
+        [[o1, o2]],
+      ),
+    ).toEqual([{ n: 2 }]);
+    expect(await claims('tx-batch')).toEqual([{ provider: 'SUMUP' }]);
+    expect((await card([o1, o2], 'tx-batch')).replayed).toBe(true);
+    expect(await claims('tx-batch')).toHaveLength(1);
+
+    // Dieselbe ID als Markenverkauf: 409, nichts verkauft.
+    await expect(sellByCard('tx-batch')).rejects.toMatchObject(alreadyBooked);
+
+    // Markenverkauf zuerst, dann die Bestellung mit derselben ID: 409.
+    await sellByCard('tx-sale');
+    expect(await claims('tx-sale')).toEqual([{ provider: 'SUMUP' }]);
+    const o3 = await order(w, 1, 0);
+    await expect(card([o3], 'tx-sale')).rejects.toMatchObject(alreadyBooked);
+
+    // Gebucht vor der Tabelle (kein Anspruch): die Suche findet sie.
+    const [legacy] = await q<{ id: string }>(
+      `INSERT INTO payments (order_id, amount, payment_method, payment_provider,
+         provider_transaction_id, status)
+       VALUES ($1, 4, 'sumup_terminal', 'SUMUP', 'tx-legacy', 'captured') RETURNING id`,
+      [o3],
+    );
+    expect(legacy.id).toEqual(expect.any(String));
+    await expect(sellByCard('tx-legacy')).rejects.toMatchObject(alreadyBooked);
+    expect(await claims('tx-legacy')).toEqual([]);
+    // Auch erstattet und mit Leerzeichen gespeichert (wie aeltere Zeilen und
+    // die Verwaltung): dieselbe Belastung.
+    await q(
+      `INSERT INTO payments (order_id, amount, payment_method, payment_provider,
+         provider_transaction_id, status)
+       VALUES ($1, 4, 'sumup_terminal', 'SUMUP', ' tx-refunded ', 'refunded')`,
+      [o3],
+    );
+    await expect(sellByCard('tx-refunded')).rejects.toMatchObject(
+      alreadyBooked,
+    );
+    const other = await order(w, 1, 0);
+    await expect(card([other], 'tx-refunded')).rejects.toMatchObject(
+      alreadyBooked,
+    );
+
+    // Gleichzeitig dieselbe Belastung fuer zwei Bestellungen: genau eine
+    // Buchung, die andere 409.
+    const o4 = await order(w, 1, 0);
+    const o5 = await order(w, 1, 0);
+    const results = await Promise.allSettled([
+      card([o4], 'tx-race'),
+      card([o5], 'tx-race'),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ]);
+    expect(
+      await q(
+        `SELECT count(*)::int AS n FROM payments WHERE provider_transaction_id = 'tx-race'`,
+      ),
+    ).toEqual([{ n: 1 }]);
+    expect(await claims('tx-race')).toHaveLength(1);
+
+    // Fremdes Kartengeraet: die ID ist reine Information (Review), auch
+    // dieselbe ID zweimal wird gebucht und nie beansprucht.
+    const cardWithId = (orderIds: string[]) =>
+      batch.payBatch(
+        w.orgId,
+        w.deviceId,
+        {
+          orderIds,
+          paymentMethod: 'card' as never,
+          providerTransactionId: 'trace-0001',
+        },
+        attribution(w),
+      );
+    const o6 = await order(w, 1, 0);
+    const o7 = await order(w, 1, 0);
+    await cardWithId([o6]);
+    expect((await cardWithId([o7])).replayed).toBe(false);
+    expect(await claims('trace-0001')).toEqual([]);
+  });
 });

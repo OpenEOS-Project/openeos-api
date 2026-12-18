@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 
 import type {
@@ -8,6 +8,11 @@ import type {
   ProductOptionGroup,
 } from '../../../database/entities';
 import { TokenScope } from '../../api-tokens/api-scopes';
+import {
+  assertOnStep,
+  formatMoney,
+  orgCurrency,
+} from '../../../common/currency';
 import { CategoriesService } from '../../categories/categories.service';
 import type {
   CreateCategoryDto,
@@ -21,6 +26,7 @@ import { ProductionStationsService } from '../../production-stations/production-
 import { ProductsService } from '../../products/products.service';
 import type { CreateProductDto, UpdateProductDto } from '../../products/dto';
 import { PRODUCT_ICON_PATTERN } from '../../products/dto/create-product.dto';
+import { assertProductAmountsOnStep } from '../../products/product-amount-step';
 import {
   AgentToolError,
   defineTool,
@@ -107,7 +113,9 @@ const optionGroupInput = z
             priceModifier: z
               .number()
               .default(0)
-              .describe('EUR, added to price'),
+              .describe(
+                "Surcharge in the organization's currency, added to price (CHF: multiple of 0.05)",
+              ),
             default: z.boolean().optional(),
           })
           .strict(),
@@ -146,14 +154,16 @@ const productInput = z
       .min(0)
       .max(99_999_999.99)
       .optional()
-      .describe('Gross price in EUR; required for new products'),
+      .describe(
+        "Gross price in the organization's currency (CHF: multiple of 0.05); required for new products",
+      ),
     taxRate: z
       .number()
       .min(0)
       .max(100)
       .optional()
       .describe(
-        "Percent, one of the organization's allowed rates (e.g. 19 or 7 in Germany, 21 or 9 in the Netherlands)",
+        "Percent; one of the organization's allowed rates (e.g. DE 19/7, NL 21/9, CH 8.1/2.6)",
       ),
     description: z.string().max(2000).nullable().optional(),
     pfandTypeId: uuid.nullable().optional(),
@@ -189,6 +199,20 @@ interface UpsertPlan {
   unchanged: string[];
   errors: Array<{ row: number; name: string; error: string }>;
   newCategories: string[];
+}
+
+/** Fehlertext einer Schrittpruefung (400 AMOUNT_NOT_ON_STEP) oder null. */
+function stepProblem(check: () => void): string | null {
+  try {
+    check();
+    return null;
+  } catch (error) {
+    if (error instanceof BadRequestException) {
+      const body = error.getResponse() as { message?: string };
+      return body.message ?? error.message;
+    }
+    throw error;
+  }
 }
 
 @Injectable()
@@ -240,7 +264,7 @@ export class CatalogTools {
     return defineTool({
       name: 'list_products',
       description:
-        'Products of an event (price in EUR, tax rate in percent). Filter by category or name; includeOptions adds variant/option groups.',
+        "Products of an event (price in the organization's currency, tax rate in percent). Filter by category or name; includeOptions adds variant/option groups.",
       inputSchema: z
         .object({
           eventId: uuid,
@@ -283,7 +307,7 @@ export class CatalogTools {
     return defineTool({
       name: 'list_pfand_types',
       description:
-        'Deposit (Pfand) types of the organization with amounts in EUR and their VAT rate (vatRate, percent).',
+        "Deposit (Pfand) types of the organization with amounts in the organization's currency and their VAT rate (vatRate, percent; Swiss organizations: 0, Pfand is not consideration).",
       inputSchema: z.object({}).strict(),
       scope: TokenScope.READ,
       mutating: false,
@@ -427,7 +451,7 @@ export class CatalogTools {
     return defineTool({
       name: 'upsert_products',
       description:
-        'Create or update up to 100 products of an event in one call. A row with id updates that product; otherwise a product with the exact same name (case-insensitive) is updated, else created. New products need price and categoryId or category (name). Set createMissingCategories to create categories named in `category` that do not exist yet. Without confirm: preview with counts and per-row errors (same checks as confirm, incl. the tax rates allowed for the organization). With confirm everything is written in one transaction: nothing is written if any row has an error.',
+        'Create or update up to 100 products of an event in one call. A row with id updates that product; otherwise a product with the exact same name (case-insensitive) is updated, else created. New products need price and categoryId or category (name). Set createMissingCategories to create categories named in `category` that do not exist yet. Without confirm: preview with counts and per-row errors (same checks as confirm, incl. the tax rates allowed for the organization and, in CHF, prices and surcharges in multiples of 0.05). With confirm everything is written in one transaction: nothing is written if any row has an error.',
       inputSchema: z
         .object({
           eventId: uuid,
@@ -530,13 +554,14 @@ export class CatalogTools {
     rows: ProductInput[],
     createMissingCategories: boolean,
   ): Promise<UpsertPlan> {
-    const [categories, existing, pfandTypes, stations, taxRates] =
+    const [categories, existing, pfandTypes, stations, taxRates, currency] =
       await Promise.all([
         this.categories.findAll(eventId, ctx.user),
         fetchAll((p) => this.products.findAll(eventId, ctx.user, p)),
         this.pfandTypes.findAll(ctx.organizationId, ctx.user),
         this.stations.findAll(eventId, ctx.user),
         this.products.allowedTaxRates(ctx.organizationId),
+        this.products.currencyFor(ctx.organizationId),
       ]);
     const plan: UpsertPlan = {
       create: [],
@@ -597,6 +622,18 @@ export class CatalogTools {
           `Steuersatz ${row.taxRate} % ist für diese Organisation nicht zulässig (erlaubt: ${taxRates.join(', ')} %)`,
         );
       }
+      /* Preis und Aufpreise auf dem Schritt der Waehrung (CHF 0.05) —
+         dieselbe Pruefung wie ProductsService.upsertMany. */
+      const stepError = stepProblem(() =>
+        assertProductAmountsOnStep(
+          {
+            price: row.price,
+            options: row.optionGroups && { groups: row.optionGroups },
+          },
+          currency,
+        ),
+      );
+      if (stepError) return fail(stepError);
       if (
         row.pfandTypeId &&
         !pfandTypes.some((t) => t.id === row.pfandTypeId)
@@ -727,18 +764,25 @@ export class CatalogTools {
     return defineTool({
       name: 'create_pfand_type',
       description:
-        'Create a deposit (Pfand) type, e.g. "Becher" 2.00 EUR. vatRate = VAT rate of the drinks/goods this deposit belongs to (usually the standard rate of the organization country, e.g. 19 in Germany); Pfand is part of the consideration and its return reduces revenue and VAT at the same rate.',
+        'Create a deposit (Pfand) type, e.g. "Becher" 2.00, amount in the organization\'s currency (CHF: multiple of 0.05). vatRate = VAT rate of the drinks/goods this deposit belongs to, one of the rates of the organization country (e.g. 19/7/0 in Germany; also for organizations without VAT — Kleinunternehmer —, which then show no VAT anyway; default: the standard rate of the country, 0 without a known country); Pfand is part of the consideration and its return reduces revenue and VAT at the same rate. Switzerland: Pfand is not consideration — omit vatRate (any value is rejected).',
       inputSchema: z
         .object({
           name: z.string().min(1).max(255),
-          amount: z.number().min(0).multipleOf(0.01).describe('EUR'),
+          amount: z
+            .number()
+            .min(0)
+            .multipleOf(0.01)
+            .describe(
+              "Amount in the organization's currency (CHF: multiple of 0.05)",
+            ),
           vatRate: z
             .number()
             .min(0)
             .max(100)
+            .nullable()
             .optional()
             .describe(
-              "VAT rate in percent; must be one of the VAT rates of the organization's country (other rates are rejected). Default: the country's standard rate",
+              "VAT rate in percent: one of the organization country's rates (e.g. Germany 19/7/0, also without VAT; other rates are rejected), default the country's standard rate; omit for Swiss organizations",
             ),
           isActive: z.boolean().optional(),
           sortOrder: z.number().int().min(0).optional(),
@@ -761,10 +805,15 @@ export class CatalogTools {
             ctx.user,
             'pfand',
           );
+          const currency = orgCurrency(
+            await this.organizations.findOne(ctx.organizationId, ctx.user),
+          );
+          // Dieselbe Schrittpruefung wie beim Anlegen (CHF 0.05).
+          assertOnStep(dto.amount, currency, 'amount');
           return preview(
             duplicate
-              ? `Pfandart „${dto.name}“ gibt es schon (${duplicate.id}, ${money(duplicate.amount)} €) — würde trotzdem eine zweite anlegen`
-              : `Würde Pfandart „${dto.name}“ (${dto.amount.toFixed(2)} €) anlegen`,
+              ? `Pfandart „${dto.name}“ gibt es schon (${duplicate.id}, ${formatMoney(duplicate.amount, currency)}) — würde trotzdem eine zweite anlegen`
+              : `Würde Pfandart „${dto.name}“ (${formatMoney(dto.amount, currency)}) anlegen`,
             { wouldCreate: dto, existingId: duplicate?.id ?? null },
           );
         }

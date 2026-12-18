@@ -24,6 +24,7 @@ import {
 } from '../../common/utils/operating-mode.util';
 import { assertSumUpAllowedInMode } from '../../common/utils/sumup-test-mode.util';
 import { Event, EventStatus } from '../../database/entities/event.entity';
+import { assertOnStep, formatMoney, orgCurrency } from '../../common/currency';
 import { Organization } from '../../database/entities/organization.entity';
 import { TokenType } from '../../database/entities/token-type.entity';
 import {
@@ -43,6 +44,7 @@ import { orderDay, resolveOrderTimeZone } from '../orders/order-numbering';
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { TseSigningService } from '../tse/tse-signing.service';
 import type { TseReceiptView } from '../tse/tse-view';
+import { assertTransactionNotBooked } from '../payments/payment-transaction';
 import type {
   CreateTokenBuybackDto,
   CreateTokenSaleDto,
@@ -225,6 +227,7 @@ export class TokenTransactionsService {
       select: OPERATING_MODE_SELECT,
     });
     assertTokensAllowed(organization);
+    const currency = orgCurrency(organization);
     const sale = kind === 'sale';
     const paymentMethod = sale
       ? (dto as CreateTokenSaleDto).paymentMethod
@@ -233,6 +236,17 @@ export class TokenTransactionsService {
       assertCashAllowed(organization);
     } else if (paymentMethod === 'sumup_terminal') {
       assertIntegrationEnabled(organization?.settings, 'sumup');
+    }
+    // CHF: erhaltenes Bargeld in 0.05-Schritten (Design §3), nur bar.
+    const amountReceived = sale
+      ? (dto as CreateTokenSaleDto).amountReceived
+      : undefined;
+    if (
+      paymentMethod === 'cash' &&
+      amountReceived !== undefined &&
+      amountReceived !== null
+    ) {
+      assertOnStep(amountReceived, currency, 'amountReceived');
     }
 
     const event = dto.eventId
@@ -331,9 +345,6 @@ export class TokenTransactionsService {
         message: 'Wähle mindestens eine Marke.',
       });
     }
-    const amountReceived = sale
-      ? (dto as CreateTokenSaleDto).amountReceived
-      : undefined;
     if (
       paymentMethod === 'cash' &&
       amountReceived !== undefined &&
@@ -342,7 +353,7 @@ export class TokenTransactionsService {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
         reason: ErrorReasons.PAYMENT_AMOUNT_MISMATCH,
-        message: `Gegeben (${amountReceived.toFixed(2)} €) ist weniger als der Betrag (${(totalCents / 100).toFixed(2)} €).`,
+        message: `Gegeben (${formatMoney(amountReceived, currency)}) ist weniger als der Betrag (${formatMoney(totalCents / 100, currency)}).`,
         params: { expected: totalCents / 100, received: amountReceived },
       });
     }
@@ -378,6 +389,17 @@ export class TokenTransactionsService {
     // Nummer, Bestandspruefung (Ruecktausch) und Insert unter einer Sperre
     // je Organisation: zwei Kassen tauschen nie mehr zurueck als im Umlauf.
     await this.manager.transaction(async (manager) => {
+      // Verkauf per Karte/SumUp: dieselbe Transaktions-ID bucht die
+      // Organisation nur einmal, auch nicht als Zahlung einer Bestellung
+      // (409 PAYMENT_TRANSACTION_ALREADY_BOOKED, nichts gebucht).
+      if (sale) {
+        await assertTransactionNotBooked(
+          manager,
+          organizationId,
+          paymentMethod,
+          tx.providerTransactionId,
+        );
+      }
       await manager.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [
         TOKEN_NUMBER_LOCK_NAMESPACE,
         organizationId,
@@ -402,7 +424,7 @@ export class TokenTransactionsService {
     });
 
     this.logger.log(
-      `Token ${kind} ${tx.transactionNumber}: ${(totalCents / 100).toFixed(2)} € (${paymentMethod})`,
+      `Token ${kind} ${tx.transactionNumber}: ${(totalCents / 100).toFixed(2)} ${currency.code} (${paymentMethod})`,
     );
 
     // Bar: Kassenlade oeffnen (Verkauf: Geld rein, Ruecktausch: Geld raus).

@@ -1,3 +1,8 @@
+import {
+  currencyOf,
+  formatMoney,
+  type CurrencyDefinition,
+} from '../../common/currency';
 import type { TsePrintBlock } from '../tse/tse-view';
 import type { ReceiptTaxLine } from '../print-jobs/receipt-tax.util';
 
@@ -25,6 +30,8 @@ export interface ReceiptDocument {
   /** Datum auf dem Bon (Anlage der Bestellung, wie gedruckt), ISO 8601. */
   createdAt: string | null;
   isTest: boolean;
+  /** ISO-Code der Waehrung des Belegs (Waehrung der Organisation). */
+  currency: string;
   organization: {
     name: string;
     /** Offizieller Name, wenn er vom Anzeigenamen abweicht. */
@@ -32,6 +39,8 @@ export interface ReceiptDocument {
     /** Anschrift (§ 6 KassenSichV); null, wenn keine hinterlegt ist. */
     address: string | null;
     phone: string | null;
+    /** MWST-Nummer eingetragener Schweizer Organisationen (Art. 26 MWSTG). */
+    vatNumber?: string | null;
   };
   tableNumber: string | null;
   /** Nur, wenn die Bon-Vorlage „Bedienung“ druckt. */
@@ -48,6 +57,10 @@ export interface ReceiptDocument {
   taxLines: ReceiptTaxLine[];
   /** Kleinunternehmer: Hinweis auf die Steuerbefreiung (§ 34a UStDV). */
   vatExemptNotice: string | null;
+  /** Steuerwort der MwSt-Zeilen: „MWST“ in der Schweiz; fehlt: „MwSt“. */
+  taxLabel?: string;
+  /** Rundung (CHF 0.05), steckt in `total`; fehlt, wenn 0 (immer bei EUR). */
+  rounding?: number;
   total: number;
   /** Mit Wertmarken bezahlt: „3 x 2,00 EUR 2-€-Marke“ je Typ, Hinweis zur USt. */
   tokens?: { label: string; amount: number }[];
@@ -93,26 +106,40 @@ export function receiptDocumentFromPayload(
     legal_name?: string;
     address?: string;
     phone?: string;
+    vat_number?: string;
   };
+  const vatNumber = str(org.vat_number);
+  const taxLabel = str(payload.tax_label);
   const items = Array.isArray(payload.items)
     ? (payload.items as Record<string, unknown>[])
     : [];
+  // `currency_code` (Code); `currency` ist im Druckauftrag die Definition.
+  const descriptor = payload.currency as { code?: unknown } | null | undefined;
+  const currency = currencyOf(
+    str(payload.currency_code) ??
+      (descriptor && typeof descriptor === 'object'
+        ? str(descriptor.code)
+        : null),
+  );
   const discount = num(payload.discount_amount);
   const pfand = num(payload.pfand_total);
   const tip = num(payload.tip_amount);
   const serviceFee = num(payload.service_fee);
   const change = num(payload.change);
+  const rounding = num(payload.rounding_amount);
   return {
     orderId: str(payload.order_id) ?? '',
     orderNumber: str(payload.order_number) ?? '',
     dailyNumber: num(payload.daily_number),
     createdAt: iso(payload.created_at),
     isTest: payload.is_test === true,
+    currency: currency.code,
     organization: {
       name: str(org.name) ?? 'OpenEOS',
       legalName: str(org.legal_name),
       address: str(org.address),
       phone: str(org.phone),
+      ...(vatNumber ? { vatNumber } : {}),
     },
     tableNumber: str(payload.table_number),
     waiterName: options.showWaiter ? str(payload.waiter_name) : null,
@@ -130,11 +157,13 @@ export function receiptDocumentFromPayload(
       ? (payload.tax_lines as ReceiptTaxLine[])
       : [],
     vatExemptNotice: str(payload.vat_exempt_notice),
+    ...(taxLabel ? { taxLabel } : {}),
+    ...(rounding ? { rounding } : {}),
     total: num(payload.total) ?? 0,
     ...(Array.isArray(payload.tokens) && payload.tokens.length > 0
       ? {
           tokens: (payload.tokens as Record<string, unknown>[]).map((t) => ({
-            label: (str(t.label) ?? '').replace(/ EUR /, ' € '),
+            label: tokenLabel(str(t.label) ?? '', currency),
             amount: num(t.amount) ?? 0,
           })),
           // Der Bon druckt ohne Umlaute; digital mit.
@@ -153,12 +182,24 @@ export function receiptDocumentFromPayload(
   };
 }
 
-/** „12,50 €“ wie auf dem Bon (de-DE). */
-export function euro(value: number): string {
-  return new Intl.NumberFormat('de-DE', {
-    style: 'currency',
-    currency: 'EUR',
-  }).format(value);
+/** Bon druckt „2,00 EUR“; digital steht das Waehrungszeichen („2,00 €“). */
+function tokenLabel(label: string, currency: CurrencyDefinition): string {
+  return currency.ascii === currency.symbol
+    ? label
+    : label.replace(` ${currency.ascii} `, ` ${currency.symbol} `);
+}
+
+/**
+ * „12,50 €“ bzw. „CHF 12.50“ wie auf dem Bon, je Waehrung (fehlt: EUR).
+ * Zahl und Zeichen mit geschuetztem Leerzeichen (U+00A0), wie bisher
+ * `Intl.NumberFormat('de-DE')`: EUR bleibt Byte fuer Byte gleich. Der Druck
+ * macht daraus ein normales Leerzeichen (`printableText`).
+ */
+export function euro(
+  value: number,
+  currencyCode: string | null | undefined,
+): string {
+  return formatMoney(value, currencyOf(currencyCode)).replace(' ', '\u00a0');
 }
 
 /** „11.11.2026 14:05“ in der Zeitzone der Organisation. */

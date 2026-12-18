@@ -28,6 +28,7 @@ import { AdminAction } from '../../database/entities/admin-audit-log.entity';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import { User } from '../../database/entities';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
+import { PLATFORM_CURRENCY } from '../../common/currency';
 import { shiftCalendarDaysInZone } from '../../common/utils/event-schedule.util';
 import { OrganizationsService } from '../organizations/organizations.service';
 import { StripeService } from '../stripe/stripe.service';
@@ -502,7 +503,7 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
           ? 'stripe'
           : 'invoice'
         : null,
-      currency: organization?.settings?.currency || 'EUR',
+      currency: PLATFORM_CURRENCY,
       amountCharged,
       refundedSoFar: refunded.amount,
       refundable,
@@ -715,7 +716,7 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
           reason: platform?.reason ?? null,
           previousBillingStatus,
           amount: requestedCents / 100,
-          currency: organization?.settings?.currency || 'EUR',
+          currency: PLATFORM_CURRENCY,
           paidAt: event.paidAt,
           billedDays: event.billedDays ?? null,
           deadline: enforceDeadline ? deadline : null,

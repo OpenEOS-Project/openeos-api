@@ -58,6 +58,8 @@ export enum AdminAction {
   SET_OPERATING_MODE = 'set_operating_mode',
   /** Land einer Organisation geaendert (nur Support, mit Grund). */
   SET_ORGANIZATION_COUNTRY = 'set_organization_country',
+  /** Waehrung einer Organisation per Super-Admin gesetzt, auch abweichend vom Land (mit Grund). */
+  ORGANIZATION_CURRENCY_OVERRIDE = 'organization_currency_override',
   /** @deprecated Bargeld-Regel der Zwischenloesung (2026-11-01); nur noch Altdaten. */
   SET_CASH_POLICY = 'set_cash_policy',
   // Cloud-TSE (Cloud-TSE-Plan §8)
@@ -80,7 +82,22 @@ export enum AdminAction {
   DSFINVK_CLOSING_REQUESTED = 'dsfinvk_closing_requested',
   /** Kleinunternehmer ↔ umsatzsteuerpflichtig (nach Kassenabschluss, DSFinV-K Tz. 3). */
   VAT_STATUS_CHANGED = 'vat_status_changed',
+  /** Super-Admin hat einen Steuersatz angelegt (schliesst den Vorgaenger). */
+  TAX_RATE_CREATED = 'tax_rate_created',
+  /** Super-Admin hat einen Steuersatz beendet. */
+  TAX_RATE_CLOSED = 'tax_rate_closed',
+  /** Der Job hat Artikel, Pfandarten und Tokenarten auf den Nachfolgesatz gesetzt. */
+  TAX_RATE_SUCCEEDED = 'tax_rate_succeeded',
   DSFINVK_EXPORTED = 'dsfinvk_exported',
+  /**
+   * Sammelzahlung mit schon belasteter Karte gebucht, obwohl der Betrag
+   * nicht zum Zahlbetrag passte (oder Trinkgeld/Rabatt nicht auf dem
+   * Schritt lagen) — gebucht wie belastet, Bestellung zur Pruefung
+   * markiert (System, Design §3).
+   */
+  PAYMENT_TOTAL_MISMATCH = 'payment_total_mismatch',
+  /** Pruefung einer solchen Buchung erledigt (Verwaltung, mit Notiz). */
+  PAYMENT_REVIEW_RESOLVED = 'payment_review_resolved',
   // Bedienungen (bedienungen-plan.md §11)
   WAITER_CREATED = 'waiter_created',
   WAITER_UPDATED = 'waiter_updated',

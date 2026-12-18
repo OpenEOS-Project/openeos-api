@@ -1,6 +1,12 @@
 import type { PfandReturnLine } from '../../database/entities/pfand-return.entity';
 import { legacyCentsOf } from '../pfand-types/pfand-legacy-balance';
-import { mapSum, pfandFromRecord, rateMapFrom } from '../refunds/refund-calc';
+import {
+  mapSum,
+  pfandFromRecord,
+  rateMapFrom,
+  roundingRateOf,
+  tipByRate,
+} from '../refunds/refund-calc';
 
 /**
  * Umsatz und Umsatzsteuer je Steuersatz (Bericht „Umsatzsteuer“).
@@ -23,6 +29,13 @@ import { mapSum, pfandFromRecord, rateMapFrom } from '../refunds/refund-calc';
  * Steuerbefreite Organisationen (Kleinunternehmer, `vatExempt !== false`)
  * weisen keine Umsatzsteuer aus: alle Betraege stehen dann bei 0 % ohne
  * Steuer.
+ *
+ * Schweiz (`vatRulesFor('CH')`, Design §4a): Pfand ist kein Entgelt
+ * (Art. 18 Abs. 2 lit. h MWSTG) und steht nicht in diesen Zahlen — der
+ * Verkaufsbericht zeigt es als eingenommen/ausgezahlt/offen. Trinkgeld
+ * steht dem Personal zu (BI 08 Ziff. 8.3) und steht nur nachrichtlich in
+ * `employeeTips`. Die Rundung der Bestellung (CHF 0.05) steht wie auf dem
+ * Bon beim groessten Warenanteil (`roundingCentsByRate`).
  */
 export interface VatReportRow {
   /** Steuersatz in Prozent (0 = nicht steuerbar / steuerbefreit). */
@@ -54,7 +67,10 @@ export interface VatReport {
   vatExempt: boolean;
   rows: VatReportRow[];
   total: Omit<VatReportRow, 'rate'>;
-  /** Trinkgeld angestellter Bedienungen (TrinkgeldAN, kein Entgelt), nachrichtlich. */
+  /**
+   * Trinkgeld, das kein Entgelt ist, nachrichtlich: angestellte
+   * Bedienungen (TrinkgeldAN); in der Schweiz jedes Trinkgeld.
+   */
   employeeTips: number;
   /**
    * Mehrzweck-Wertmarken (§ 3 Abs. 15 UStG), nachrichtlich: Verkauf und
@@ -94,6 +110,12 @@ function taxOf(grossCents: number, rate: number): number {
 
 export function buildVatReport(input: {
   vatExempt: boolean;
+  /**
+   * Pfand gehoert zum Entgelt (`vatRulesFor(country).pfandTaxable`,
+   * Standard ja). Nein (Schweiz): Pfand, Pfand-Rueckgaben und der
+   * Pfandanteil von Erstattungen bleiben draussen.
+   */
+  pfandTaxable?: boolean;
   sales: VatSalesInput;
   /** Kulanz-Erstattungen (Zusammensetzung positiv gespeichert). */
   goodwillRefunds: RefundCompositionRecord[];
@@ -124,16 +146,20 @@ export function buildVatReport(input: {
   for (const [rate, value] of input.tokens?.singlePurposeByRate ?? [])
     add(vouchers, rate, value);
   for (const [rate, value] of input.sales.goodsByRate) add(goods, rate, value);
-  for (const [rate, value] of input.sales.depositsByRate)
-    add(deposits, rate, value);
+  const pfandTaxable = input.pfandTaxable !== false;
+  if (pfandTaxable) {
+    for (const [rate, value] of input.sales.depositsByRate)
+      add(deposits, rate, value);
+  }
   for (const record of input.goodwillRefunds) {
     if (!record) continue;
     for (const [rate, value] of rateMapFrom(record.goods, true))
       add(goods, rate, -value);
+    if (!pfandTaxable) continue;
     for (const [rate, value] of pfandFromRecord(record, true))
       add(deposits, rate, -value);
   }
-  for (const line of input.pfandReturnLines) {
+  for (const line of pfandTaxable ? input.pfandReturnLines : []) {
     const cents = Math.abs(
       Math.round(Number(line.unitAmount) * 100) * Number(line.quantity),
     );
@@ -213,4 +239,79 @@ export function buildVatReport(input: {
       boughtBack: euros(input.tokens?.multiPurposeBoughtBackCents ?? 0),
     },
   };
+}
+
+/**
+ * Trinkgeld fuer den Bericht (Cent): je Bestellung Warenanteile je Satz,
+ * Trinkgeld und davon Trinkgeld angestellter Bedienungen. Ist Trinkgeld
+ * Entgelt (`tipsTaxable`, Deutschland), steht das an den Verein anteilig
+ * bei den Warensaetzen; sonst (Schweiz) ist jedes Trinkgeld nachrichtlich.
+ */
+export function tipsForVat(
+  orders: Iterable<{
+    goods: Map<number, number>;
+    tip: number;
+    employee: number;
+  }>,
+  tipsTaxable: boolean,
+): { clubByRate: Map<number, number>; employeeCents: number } {
+  const clubByRate = new Map<number, number>();
+  let employeeCents = 0;
+  for (const entry of orders) {
+    if (!tipsTaxable) {
+      employeeCents += entry.tip;
+      continue;
+    }
+    const employee = Math.min(Math.max(entry.employee, 0), entry.tip);
+    employeeCents += employee;
+    for (const [rate, value] of tipByRate(entry.goods, entry.tip - employee)) {
+      clubByRate.set(rate, (clubByRate.get(rate) ?? 0) + value);
+    }
+  }
+  return { clubByRate, employeeCents };
+}
+
+/** Eine Position einer Bestellung mit Rundung (Abfrage im Bericht). */
+export interface RoundingItemRow {
+  orderId: string;
+  rounding: string | number;
+  discount: string | number | null;
+  rate: string | number;
+  totalPrice: string | number;
+  createdAt?: Date | string | null;
+  itemId?: string | null;
+}
+
+/**
+ * Rundung der Bestellungen (Cent) je Satz: jede beim groessten
+ * Warenanteil ihrer Bestellung (`roundingRateOf`, wie Bon und `taxTotal`);
+ * ohne Ware bei 0 %.
+ */
+export function roundingCentsByRate(
+  rows: readonly RoundingItemRow[],
+): Map<number, number> {
+  const orders = new Map<string, RoundingItemRow[]>();
+  for (const row of rows) {
+    const list = orders.get(row.orderId) ?? [];
+    list.push(row);
+    orders.set(row.orderId, list);
+  }
+  const byRate = new Map<number, number>();
+  for (const items of orders.values()) {
+    const cents = Math.round(Number(items[0].rounding || 0) * 100);
+    if (!cents) continue;
+    const rate =
+      roundingRateOf(
+        items.map((i) => ({
+          totalPrice: Number(i.totalPrice) || 0,
+          taxRate: Number(i.rate) || 0,
+          status: undefined as never,
+          createdAt: i.createdAt ? new Date(i.createdAt) : undefined,
+          id: i.itemId ?? undefined,
+        })),
+        Number(items[0].discount) || 0,
+      ) ?? 0;
+    add(byRate, rate, cents);
+  }
+  return byRate;
 }

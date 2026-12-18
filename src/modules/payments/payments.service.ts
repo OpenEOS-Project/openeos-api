@@ -29,6 +29,11 @@ import {
   createPaginatedResult,
 } from '../../common/dto/pagination.dto';
 import { CreatePaymentDto, SplitPaymentDto, QueryPaymentsDto } from './dto';
+import { clientPaymentMetadata } from './payment-metadata';
+import {
+  assertTransactionNotBooked,
+  claimedTransactionId,
+} from './payment-transaction';
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { cashReceivedMetadata } from '../print-jobs/receipt-tax.util';
 import {
@@ -39,6 +44,9 @@ import {
 import { closedWithoutPaymentError } from '../orders/close-without-payment';
 import { assertMayManageOrders } from '../orders/order-permissions';
 import { planSplitPayment } from './split-payment';
+import { bookOrderRounding, checkSinglePayment } from './cash-rounding';
+import { roundsToCashStep } from '../orders/order-totals';
+import { assertOnStep, orgCurrency } from '../../common/currency';
 import { assertPaymentsAllowed } from '../../common/utils/operating-mode.util';
 import { assertIntegrationEnabled } from '../integrations/integration-catalog';
 import { assertTestPaymentAllowed } from '../../common/utils/test-payment.util';
@@ -107,7 +115,23 @@ export class PaymentsService {
     assertTestPaymentAllowed(createDto.paymentMethod, [order]);
 
     const remainingAmount = Number(order.total) - Number(order.paidAmount);
-    if (createDto.amount > remainingAmount) {
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+      select: { id: true, settings: true, country: true },
+    });
+    const currency = orgCurrency(organization);
+    // Nur Bargeld (CHF) in 0.05-Schritten; begleicht es den Rest gerundet
+    // (Rest 7.33 → bar 7.35), wird die Differenz Rundung der Bestellung.
+    // Karte und andere Zahlarten: exakt.
+    const roundingCents = checkSinglePayment(
+      createDto,
+      remainingAmount,
+      currency,
+    );
+    if (
+      Math.round(createDto.amount * 100) >
+      Math.round(remainingAmount * 100) + roundingCents
+    ) {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
         reason: ErrorReasons.PAYMENT_EXCEEDS_REMAINING,
@@ -130,7 +154,7 @@ export class PaymentsService {
       providerTransactionId: createDto.providerTransactionId || null,
       status: PaymentTransactionStatus.CAPTURED,
       metadata: {
-        ...(createDto.metadata || {}),
+        ...clientPaymentMetadata(createDto.metadata),
         ...cashReceivedMetadata(
           createDto.paymentMethod,
           createDto.amount,
@@ -140,20 +164,62 @@ export class PaymentsService {
       processedByUserId: user.id,
     });
 
-    await this.paymentRepository.save(payment);
+    // Zahlung buchen und die Bestellung nachziehen (bezahlter Betrag,
+    // Status, Positionen).
+    const book = async (repos: {
+      payments: Repository<Payment>;
+      orders: Repository<Order>;
+      items: Repository<OrderItem>;
+    }) => {
+      await repos.payments.save(payment);
 
-    // Update order paid amount
-    order.paidAmount = Number(order.paidAmount) + createDto.amount;
-    await this.updateOrderPaymentStatus(order);
+      // Rundung der Barzahlung an der Bestellung (Summe und Steuer).
+      bookOrderRounding(order, roundingCents, order.items, organization);
+      // Update order paid amount
+      order.paidAmount = Number(order.paidAmount) + createDto.amount;
+      await this.updateOrderPaymentStatus(order, repos.orders);
 
-    // For full payment, mark all items as paid
-    const isFullyPaid = Number(order.paidAmount) >= Number(order.total);
-    if (isFullyPaid) {
-      for (const item of order.items) {
-        item.paidQuantity = item.quantity;
-        await this.orderItemRepository.save(item);
+      // For full payment, mark all items as paid
+      if (Number(order.paidAmount) >= Number(order.total)) {
+        for (const item of order.items) {
+          item.paidQuantity = item.quantity;
+          await repos.items.save(item);
+        }
       }
+    };
+
+    // Karte/SumUp mit Transaktions-ID: eine Belastung bucht die
+    // Organisation nur einmal (409 PAYMENT_TRANSACTION_ALREADY_BOOKED,
+    // nichts gebucht). Pruefung, Anspruch, Zahlung und Bestellung in einer
+    // Transaktion: scheitert etwas, bleibt weder Anspruch noch Zahlung an
+    // einer offenen Bestellung zurueck. Ohne ID wie bisher.
+    if (
+      claimedTransactionId(
+        createDto.paymentMethod,
+        createDto.providerTransactionId,
+      )
+    ) {
+      await this.paymentRepository.manager.transaction(async (manager) => {
+        await assertTransactionNotBooked(
+          manager,
+          organizationId,
+          createDto.paymentMethod,
+          createDto.providerTransactionId,
+        );
+        await book({
+          payments: manager.getRepository(Payment),
+          orders: manager.getRepository(Order),
+          items: manager.getRepository(OrderItem),
+        });
+      });
+    } else {
+      await book({
+        payments: this.paymentRepository,
+        orders: this.orderRepository,
+        items: this.orderItemRepository,
+      });
     }
+    const isFullyPaid = Number(order.paidAmount) >= Number(order.total);
 
     this.logger.log(
       `Payment created: ${payment.id} for order ${order.orderNumber}`,
@@ -201,6 +267,19 @@ export class PaymentsService {
       organizationId,
       splitDto.paymentMethod,
     );
+    // CHF: bare Teile auf 0.05 gerundet, erhaltenes Bargeld ebenso; Karte
+    // exakt.
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+      select: { id: true, settings: true, country: true },
+    });
+    const currency = orgCurrency(organization);
+    if (
+      splitDto.amountReceived !== undefined &&
+      roundsToCashStep(splitDto.paymentMethod)
+    ) {
+      assertOnStep(splitDto.amountReceived, currency, 'amountReceived');
+    }
 
     /* Pruefen und Buchen in einer Transaktion mit gesperrter Bestellung,
        damit gleichzeitige Zahlungen dieselben Positionen nicht doppelt
@@ -231,7 +310,20 @@ export class PaymentsService {
         assertTestPaymentAllowed(splitDto.paymentMethod, [current]);
 
         // Positionen pruefen, Betrag berechnen; nie mehr als offen ist.
-        const plan = planSplitPayment(current, splitDto.items, splitDto.amount);
+        const plan = planSplitPayment(
+          current,
+          splitDto.items,
+          splitDto.amount,
+          currency,
+          splitDto.paymentMethod,
+        );
+        // Karte/SumUp: dieselbe Transaktions-ID nur einmal (409).
+        await assertTransactionNotBooked(
+          manager,
+          organizationId,
+          splitDto.paymentMethod,
+          splitDto.providerTransactionId,
+        );
 
         const payments = manager.getRepository(Payment);
         const created = payments.create({
@@ -242,7 +334,7 @@ export class PaymentsService {
           providerTransactionId: splitDto.providerTransactionId || null,
           status: PaymentTransactionStatus.CAPTURED,
           metadata: {
-            ...(splitDto.metadata || {}),
+            ...clientPaymentMetadata(splitDto.metadata),
             ...cashReceivedMetadata(
               splitDto.paymentMethod,
               plan.amount,
@@ -269,6 +361,13 @@ export class PaymentsService {
           await items.save(item);
         }
 
+        // Rundung des baren Teils an der Bestellung (Summe und Steuer).
+        bookOrderRounding(
+          current,
+          plan.roundingCents,
+          current.items,
+          organization,
+        );
         current.paidAmount = Number(current.paidAmount) + plan.amount;
         setPaymentStatus(current);
         await orders.save(current);
@@ -465,9 +564,12 @@ export class PaymentsService {
     }
   }
 
-  private async updateOrderPaymentStatus(order: Order): Promise<void> {
+  private async updateOrderPaymentStatus(
+    order: Order,
+    orders: Repository<Order> = this.orderRepository,
+  ): Promise<void> {
     setPaymentStatus(order);
-    await this.orderRepository.save(order);
+    await orders.save(order);
   }
 
   private async checkMembership(

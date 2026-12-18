@@ -41,13 +41,15 @@ export class CreateTokenTypeDto {
     enum: TOKEN_KINDS,
     default: 'multi_purpose',
     description:
-      '`multi_purpose` = Mehrzweckgutschein (Standard, § 3 Abs. 15 UStG: Steuer bei Einlösung); `single_purpose` = Einzweckgutschein (§ 3 Abs. 14 UStG: nur für Artikel mit genau einem Steuersatz, Steuer beim Verkauf).',
+      '`multi_purpose` = Mehrzweckgutschein (Standard, § 3 Abs. 15 UStG: Steuer bei Einlösung); `single_purpose` = Einzweckgutschein (§ 3 Abs. 14 UStG: nur für Artikel mit genau einem Steuersatz, Steuer beim Verkauf). Schweiz: dieselbe Mechanik als Wertgutschein (Standard) bzw. Leistungsgutschein (MWST-Info 04 Ziff. 2.7.6); eine Marke für alkoholische und alkoholfreie Getränke ist ein Wertgutschein (ESTV, Beispiel 4).',
   })
   @IsOptional()
   @IsIn(TOKEN_KINDS)
   kind?: TokenKind;
 
   @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
     example: 19,
     description:
       'Nur Einzweckgutschein: der eine Steuersatz, für den die Marke gilt.',

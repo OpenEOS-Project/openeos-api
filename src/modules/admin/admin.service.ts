@@ -1,6 +1,8 @@
 import {
   Injectable,
   NotFoundException,
+  BadRequestException,
+  ConflictException,
   ForbiddenException,
   Logger,
   Inject,
@@ -12,6 +14,13 @@ import {
   type OrganizationClosure,
 } from '../../common/organization-closure/organization-closure.service';
 import { InjectRepository } from '@nestjs/typeorm';
+import {
+  CURRENCIES,
+  allowedCurrencies,
+  defaultCurrency,
+  eurOnlyCountry,
+} from '../../common/currency';
+import { hasMoneyMovement } from '../organizations/money-movement';
 import { Repository, In, MoreThanOrEqual } from 'typeorm';
 import {
   Organization,
@@ -200,14 +209,85 @@ export class AdminService {
     // Die Betriebsart laeuft nur ueber PATCH …/operating-mode (mit Grund
     // und Verlauf), das Land nur ueber PATCH …/country; die Kopie des
     // Landes in den Einstellungen folgt der Spalte.
+    // Die Waehrung folgt denselben Regeln wie PATCH …/currency: deutsche
+    // Organisationen bleiben bei EUR, nach Geldbewegung nur mit
+    // `confirmMoneyMoved`, jede Aenderung steht im Admin-Protokoll.
+    // `currencyOverride` setzt nur der Server.
+    const { confirmMoneyMoved, ...rest } = updateDto;
+    updateDto = rest;
+    let currencyChange: {
+      from: string;
+      to: string;
+      overrideBefore: boolean;
+      override: boolean;
+      moneyMoved: boolean;
+    } | null = null;
     if (updateDto.settings) {
       const incoming = stripModeSettings({ ...updateDto.settings });
       keepCountryMirror(incoming, org.country);
-      updateDto = { ...updateDto, settings: incoming };
+      const {
+        currency: requested,
+        currencyOverride: _clientOverride,
+        ...settings
+      } = incoming;
+      const current = org.settings?.currency ?? 'EUR';
+      const overrideBefore = org.settings?.currencyOverride === true;
+      if (requested !== undefined && requested !== current) {
+        if (typeof requested !== 'string') {
+          throw this.unsupportedCurrency();
+        }
+        const { moneyMoved } = await this.assertCurrencyChange(
+          org,
+          requested,
+          confirmMoneyMoved,
+        );
+        const override = requested !== defaultCurrency(org.country);
+        settings.currency = requested;
+        if (override) settings.currencyOverride = true;
+        currencyChange = {
+          from: current,
+          to: requested,
+          overrideBefore,
+          override,
+          moneyMoved,
+        };
+      } else {
+        // Unveraendert: gespeicherte Waehrung und Merker bleiben stehen,
+        // auch wenn der Client sie weglaesst.
+        if (org.settings?.currency !== undefined) {
+          settings.currency = org.settings.currency;
+        }
+        if (overrideBefore) settings.currencyOverride = true;
+      }
+      updateDto = { ...updateDto, settings };
     }
 
     Object.assign(org, updateDto);
     await this.organizationRepository.save(org);
+
+    if (currencyChange) {
+      await this.createAuditLog(
+        adminUserId,
+        orgId,
+        AdminAction.ORGANIZATION_CURRENCY_OVERRIDE,
+        'organization',
+        orgId,
+        {
+          before: { currency: currencyChange.from },
+          after: { currency: currencyChange.to },
+          currencyOverride: {
+            before: currencyChange.overrideBefore,
+            after: currencyChange.override,
+          },
+          moneyMoved: currencyChange.moneyMoved,
+          ...(currencyChange.moneyMoved ? { confirmMoneyMoved: true } : {}),
+          via: 'PATCH /admin/organizations/:id',
+        },
+        ipAddress,
+        userAgent,
+      );
+      this.gatewayService.notifyOrganizationSettingsUpdated(orgId);
+    }
 
     await this.createAuditLog(
       adminUserId,
@@ -261,6 +341,126 @@ export class AdminService {
     );
 
     return org;
+  }
+
+  /**
+   * Waehrung setzen, auch abweichend vom Land (Super-Admin, mit Grund).
+   * `settings.currencyOverride` merkt sich eine Abweichung vom Land, damit
+   * die Pruefung gegen das Land fuer den Verein danach entfaellt; die
+   * Vorgabe des Landes loescht den Merker wieder.
+   *
+   * - Deutsche Organisationen (auch ohne Land, wie ueberall Deutschland)
+   *   bleiben bei EUR: Cloud-TSE und DSFinV-K kennen keine andere Waehrung
+   *   (400 CURRENCY_NOT_ALLOWED).
+   * - Nach Geldbewegung nur mit `confirmMoneyMoved: true` (sonst 409
+   *   CURRENCY_LOCKED): alte Betraege erscheinen danach in der neuen
+   *   Waehrung. Die Bestaetigung steht im Admin-Protokoll.
+   */
+  async setOrganizationCurrency(
+    orgId: string,
+    dto: { currency: string; reason: string; confirmMoneyMoved?: boolean },
+    adminUserId: string,
+    ipAddress: string,
+    userAgent?: string,
+  ): Promise<Organization> {
+    if (!Object.prototype.hasOwnProperty.call(CURRENCIES, dto.currency)) {
+      throw this.unsupportedCurrency();
+    }
+    const org = await this.getOrganization(orgId);
+    const current = org.settings?.currency ?? 'EUR';
+    const { moneyMoved } = await this.assertCurrencyChange(
+      org,
+      dto.currency,
+      dto.confirmMoneyMoved,
+    );
+    const before = { currency: current };
+    const overrideBefore = org.settings?.currencyOverride === true;
+    // Die Vorgabe des Landes braucht keine Ausnahme mehr.
+    const override = dto.currency !== defaultCurrency(org.country);
+    const { currencyOverride: _previous, ...settings } = org.settings ?? {};
+    org.settings = {
+      ...settings,
+      currency: dto.currency,
+      ...(override ? { currencyOverride: true } : {}),
+    } as Organization['settings'];
+    await this.organizationRepository.save(org);
+
+    await this.createAuditLog(
+      adminUserId,
+      orgId,
+      AdminAction.ORGANIZATION_CURRENCY_OVERRIDE,
+      'organization',
+      orgId,
+      {
+        before,
+        after: { currency: dto.currency },
+        currencyOverride: { before: overrideBefore, after: override },
+        moneyMoved,
+        ...(moneyMoved ? { confirmMoneyMoved: true } : {}),
+      },
+      ipAddress,
+      userAgent,
+      dto.reason,
+    );
+    this.gatewayService.notifyOrganizationSettingsUpdated(orgId);
+
+    return org;
+  }
+
+  private unsupportedCurrency(): BadRequestException {
+    return new BadRequestException({
+      code: ErrorCodes.VALIDATION_ERROR,
+      reason: ErrorReasons.ORGANIZATION_SETTINGS_INVALID,
+      message: 'Bitte wähle eine unterstützte Währung.',
+      params: { key: 'currency' },
+    });
+  }
+
+  /**
+   * Gemeinsame Pruefung fuer jeden Admin-Weg, der die Waehrung setzt
+   * (PATCH …/currency und PATCH /admin/organizations/:id): nur Codes aus
+   * der Registry, deutsche Organisationen (auch ohne Land) bleiben bei EUR
+   * (400 CURRENCY_NOT_ALLOWED), ein Wechsel nach Geldbewegung nur mit
+   * `confirmMoneyMoved: true` (409 CURRENCY_LOCKED).
+   */
+  private async assertCurrencyChange(
+    org: Organization,
+    currency: string,
+    confirmMoneyMoved: boolean | undefined,
+  ): Promise<{ moneyMoved: boolean }> {
+    if (!Object.prototype.hasOwnProperty.call(CURRENCIES, currency)) {
+      throw this.unsupportedCurrency();
+    }
+    if (
+      eurOnlyCountry(org.country) &&
+      !allowedCurrencies('DE').includes(currency)
+    ) {
+      throw new BadRequestException({
+        code: ErrorCodes.VALIDATION_ERROR,
+        reason: ErrorReasons.CURRENCY_NOT_ALLOWED,
+        message:
+          'Deutsche Organisationen rechnen in EUR (Cloud-TSE und DSFinV-K kennen keine andere Währung).',
+        params: {
+          currency,
+          country: org.country ?? null,
+          allowed: allowedCurrencies('DE'),
+        },
+      });
+    }
+    const current = org.settings?.currency ?? 'EUR';
+    const moneyMoved =
+      currency !== current &&
+      (await hasMoneyMovement(this.organizationRepository.manager, org.id));
+    if (moneyMoved && confirmMoneyMoved !== true) {
+      throw new ConflictException({
+        code: ErrorCodes.CONFLICT,
+        reason: ErrorReasons.CURRENCY_LOCKED,
+        message:
+          'In dieser Organisation wurde schon Geld bewegt. Bisherige Beträge erscheinen danach in der neuen Währung – zum Ändern confirmMoneyMoved: true mitschicken.',
+        params: { currency: current, requested: currency },
+      });
+    }
+    return { moneyMoved };
   }
 
   async removeDiscount(

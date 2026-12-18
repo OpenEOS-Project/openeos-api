@@ -83,6 +83,8 @@ const DERIVED = {
     serialNumber: 'ab'.repeat(32),
     clientId: 'OEOS-05E0C31E9B3A',
   },
+  // Deutschland (EUR): ohne `payment-quote`, kassiert wird wie bisher.
+  capabilities: ['currency', 'tax-rates', 'rounding'],
 };
 
 describe('OrganizationViewService', () => {
@@ -145,6 +147,92 @@ describe('OrganizationViewService', () => {
       organization: DERIVED,
     });
     expect('cashAllowed' in organization).toBe(false);
+  });
+});
+
+describe('OrganizationViewService currency', () => {
+  it('adds the resolved currency definition of a CHF org', async () => {
+    const org = germanWithTse();
+    org.country = 'CH';
+    (org.settings as { currency?: string }).currency = 'CHF';
+    const view = await new OrganizationViewService().view(org);
+    expect(view.currency.code).toBe('CHF');
+    expect(view.currency.roundingStep).toBe(0.05);
+    const derived = await new OrganizationViewService().derived(org);
+    expect(derived.currency.code).toBe('CHF');
+  });
+
+  it('a German organization with a leftover CHF setting is shown in EUR', async () => {
+    const org = germanWithTse();
+    (org.settings as { currency?: string }).currency = 'CHF';
+    const view = await new OrganizationViewService().view(org);
+    expect(view.currency.code).toBe('EUR');
+    expect(view.currency.roundingStep).toBe(0.01);
+  });
+
+  it('falls back to EUR without a stored currency', async () => {
+    const org = germanWithTse();
+    delete (org.settings as { currency?: string }).currency;
+    const view = await new OrganizationViewService().view(org);
+    expect(view.currency.code).toBe('EUR');
+  });
+});
+
+describe('OrganizationViewService capabilities', () => {
+  it('view() and derived() list what this API can do; EUR without payment-quote', async () => {
+    const service = new OrganizationViewService();
+    const org = germanWithTse();
+    const view = await service.view(org);
+    const derived = await service.derived(org);
+    expect(view.capabilities).toEqual(['currency', 'tax-rates', 'rounding']);
+    expect(derived.capabilities).toEqual(['currency', 'tax-rates', 'rounding']);
+    // Jede Antwort eine eigene Liste (nie die Konstante selbst).
+    view.capabilities.push('x' as never);
+    expect((await service.view(org)).capabilities).toEqual([
+      'currency',
+      'tax-rates',
+      'rounding',
+    ]);
+  });
+
+  it('a CHF organization also gets payment-quote (server-quoted total)', async () => {
+    const service = new OrganizationViewService();
+    const org = {
+      ...germanWithTse(),
+      country: 'CH',
+      settings: { ...germanWithTse().settings, currency: 'CHF' },
+    };
+    expect((await service.view(org)).capabilities).toEqual([
+      'currency',
+      'tax-rates',
+      'rounding',
+      'payment-quote',
+    ]);
+  });
+
+  it('a German organization with a leftover CHF setting stays on EUR without payment-quote', async () => {
+    const service = new OrganizationViewService();
+    const org = {
+      ...germanWithTse(),
+      settings: { ...germanWithTse().settings, currency: 'CHF' },
+    };
+    expect((await service.view(org)).capabilities).not.toContain(
+      'payment-quote',
+    );
+  });
+});
+
+describe('OrganizationViewService tax rates', () => {
+  it('derived() adds taxRates from the service, view() stays without', async () => {
+    const options = [{ rate: 19, labelKey: 'standard' }];
+    const allowedFor = jest.fn(() => Promise.resolve(options));
+    const service = new OrganizationViewService(undefined, undefined, {
+      allowedFor,
+    } as never);
+    const org = germanWithTse();
+    expect((await service.derived(org)).taxRates).toEqual(options);
+    expect(allowedFor).toHaveBeenCalledWith(org);
+    expect(await service.view(org)).not.toHaveProperty('taxRates');
   });
 });
 

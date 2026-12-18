@@ -1,8 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
+import { roundToStep, type CurrencyDefinition } from '../../common/currency';
 import { OrderStatus } from '../../database/entities/order.entity';
 import { OrderItemStatus } from '../../database/entities/order-item.entity';
+import { roundsToCashStep } from '../orders/order-totals';
 
 /** Was die Aufteilung von einer Position braucht. */
 export interface SplitOrderItem {
@@ -19,6 +21,8 @@ export interface SplitOrder<I extends SplitOrderItem = SplitOrderItem> {
   status: OrderStatus | `${OrderStatus}`;
   total: number | string;
   paidAmount: number | string;
+  /** Rundung der Bestellung (CHF 0.05, `applyOrderRounding`); fehlt = 0. */
+  roundingAmount?: number | string | null;
   items: I[];
 }
 
@@ -30,6 +34,12 @@ export interface SplitLine {
 export interface SplitPlan<I extends SplitOrderItem = SplitOrderItem> {
   /** Zu buchender Betrag, aus den Positionen berechnet (Cent genau). */
   amount: number;
+  /**
+   * Rundung dieses Teils in Cent (nur Bargeld, CHF 0.05): `amount` minus
+   * Summe der Positionen. Der Aufrufer bucht sie an der Bestellung
+   * (`bookOrderRounding`), bevor er `paidAmount` erhoeht.
+   */
+  roundingCents: number;
   lines: { item: I; quantity: number; amount: number }[];
 }
 
@@ -51,6 +61,12 @@ function invalid(
   });
 }
 
+/** Warenwert einer Position in Cent (Stueckpreis inkl. Optionen × Menge). */
+function itemCents(item: SplitOrderItem, quantity: number): number {
+  const unit = Number(item.unitPrice) + Number(item.optionsPrice || 0);
+  return Math.round(unit * 100) * quantity;
+}
+
 /**
  * Teilzahlung nach Positionen pruefen und berechnen — gemeinsam fuer die
  * Kasse (`POST /device-api/payments/split`) und die Verwaltung
@@ -59,14 +75,24 @@ function invalid(
  * - Jede Position gehoert zur Bestellung und ist nicht storniert; mehrfach
  *   genannte Positionen werden zusammengezaehlt.
  * - Je Position hoechstens die noch unbezahlte Menge, ganze Stueck > 0.
- * - Der gesendete Betrag entspricht der Summe der Positionen; gebucht wird
- *   der berechnete Betrag.
- * - Die Summe uebersteigt nie den offenen Betrag der Bestellung.
+ * - Der gesendete Betrag entspricht der Summe der Positionen (oder dem
+ *   bar gerundeten Teil); gebucht wird der berechnete Betrag.
+ * - Die Summe der Positionen uebersteigt nie den offenen Betrag.
+ *
+ * Rundung (Design §3): nur Bargeld rundet, und zwar jeden Teil fuer sich
+ * (`splitPartAmount`): bar = Summe der Positionen auf den Schritt der
+ * Waehrung gerundet (CHF 0.05), die Differenz wird Rundung der Bestellung
+ * (`roundingCents`). Karte und andere Zahlarten zahlen genau die Summe der
+ * Positionen. So passen Teile verschiedener Zahlarten immer zusammen:
+ * bezahlt = Positionen + gebuchte Rundung. EUR: jeder Teil ist genau die
+ * Summe seiner Positionen, wie bisher.
  */
 export function planSplitPayment<I extends SplitOrderItem>(
   order: SplitOrder<I>,
   lines: SplitLine[],
   amount: number,
+  currency: CurrencyDefinition,
+  paymentMethod?: string | null,
 ): SplitPlan<I> {
   if (order.status === OrderStatus.CANCELLED) {
     throw invalid(
@@ -96,6 +122,7 @@ export function planSplitPayment<I extends SplitOrderItem>(
   }
 
   const planned: SplitPlan<I>['lines'] = [];
+  let itemCentsSum = 0;
   for (const [orderItemId, quantity] of requested) {
     const item = order.items.find((i) => i.id === orderItemId);
     if (!item) {
@@ -117,12 +144,17 @@ export function planSplitPayment<I extends SplitOrderItem>(
     }
     const unitPrice = Number(item.unitPrice) + Number(item.optionsPrice || 0);
     planned.push({ item, quantity, amount: cents(unitPrice * quantity) });
+    itemCentsSum += itemCents(item, quantity);
   }
 
-  const expected = cents(planned.reduce((sum, l) => sum + l.amount, 0));
+  const itemSum = itemCentsSum / 100;
+  const expected = splitPartAmount(itemSum, currency, paymentMethod);
+  // Die Kasse schickt die Summe der Positionen oder schon den bar
+  // gerundeten Teil.
   if (
     !Number.isFinite(amount) ||
-    Math.abs(amount - expected) > AMOUNT_TOLERANCE
+    (Math.abs(amount - itemSum) > AMOUNT_TOLERANCE &&
+      Math.abs(amount - expected) > AMOUNT_TOLERANCE)
   ) {
     throw invalid(
       ErrorReasons.PAYMENT_AMOUNT_MISMATCH,
@@ -131,7 +163,7 @@ export function planSplitPayment<I extends SplitOrderItem>(
     );
   }
 
-  if (expected < 0.01) {
+  if (itemSum < 0.01 || expected < 0.01) {
     throw invalid(
       ErrorReasons.PAYMENT_AMOUNT_MISMATCH,
       'Die gewählten Positionen ergeben keinen zu zahlenden Betrag',
@@ -140,13 +172,35 @@ export function planSplitPayment<I extends SplitOrderItem>(
   }
 
   const remaining = cents(Number(order.total) - Number(order.paidAmount));
-  if (expected > remaining + 0.005) {
+  if (itemSum > remaining + 0.005) {
     throw invalid(
       ErrorReasons.PAYMENT_EXCEEDS_REMAINING,
-      `Die Positionen (${expected.toFixed(2)}) übersteigen den offenen Betrag (${remaining.toFixed(2)}). Kassiere den Rest ohne Aufteilung.`,
-      { amount: expected, remaining },
+      `Die Positionen (${itemSum.toFixed(2)}) übersteigen den offenen Betrag (${remaining.toFixed(2)}). Kassiere den Rest ohne Aufteilung.`,
+      { amount: itemSum, remaining },
     );
   }
 
-  return { amount: expected, lines: planned };
+  return {
+    amount: expected,
+    roundingCents: Math.round(expected * 100) - itemCentsSum,
+    lines: planned,
+  };
+}
+
+/**
+ * Betrag eines Teils nach Positionen (siehe `planSplitPayment`): Bargeld
+ * rundet die Summe der Positionen auf den Schritt der Waehrung, jede
+ * andere Zahlart zahlt sie exakt. Rein; die Vektoren `splitParts` in
+ * `common/currency/rounding-vectors.json` beschreiben die Regel fuer die
+ * Kassen.
+ */
+export function splitPartAmount(
+  itemSum: number,
+  currency: CurrencyDefinition,
+  paymentMethod?: string | null,
+): number {
+  if (!roundsToCashStep(paymentMethod)) {
+    return Math.round(itemSum * 100) / 100;
+  }
+  return roundToStep(itemSum, currency.roundingStep);
 }

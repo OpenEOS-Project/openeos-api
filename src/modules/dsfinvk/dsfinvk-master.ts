@@ -1,4 +1,5 @@
 import { appVersion } from '../../common/constants/app-version';
+import { orgCurrency } from '../../common/currency';
 import { isWellFormedGermanTaxNumber } from '../../common/utils/german-tax-number';
 import type { Device } from '../../database/entities/device.entity';
 import type { Organization } from '../../database/entities/organization.entity';
@@ -210,9 +211,8 @@ export function masterData(
       model: 'OpenEOS Cloud-Kasse',
       softwareBrand: BRAND,
       softwareVersion: appVersion(),
-      baseCurrency: (
-        (org.settings as { currency?: string } | null)?.currency || 'EUR'
-      ).toUpperCase(),
+      // Deutsche Organisationen fuehren immer in EUR (orgCurrency).
+      baseCurrency: orgCurrency(org).code,
     },
     terminals,
     tseUnits: units,

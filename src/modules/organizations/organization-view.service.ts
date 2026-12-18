@@ -1,5 +1,6 @@
 import { Injectable, Optional } from '@nestjs/common';
 
+import { orgCurrency, type CurrencyDefinition } from '../../common/currency';
 import {
   operatingModeView,
   type OperatingModeOrg,
@@ -10,8 +11,13 @@ import {
   type OrganizationClosure,
 } from '../../common/organization-closure/organization-closure.service';
 import type { Organization } from '../../database/entities/organization.entity';
+import {
+  TaxRatesService,
+  type TaxRateOption,
+} from '../tax-rates/tax-rates.service';
 import { TseStatusService, type TseSummary } from '../tse/tse-status.service';
 import { withoutHiddenOrganizationFields } from './organization-hidden-fields';
+import { capabilitiesFor, type ApiCapability } from './api-capabilities';
 
 /** Was die Ansicht von einer Organisation braucht. */
 export type OrganizationLike = OperatingModeOrg &
@@ -23,11 +29,16 @@ export type OrganizationLike = OperatingModeOrg &
  * (`operatingMode`, `operatingModeLegacy`, `operatingModeSince`), `tseActive`,
  * `cashAllowed`, `pricesVisible` (operating-mode.util.ts) und die Cloud-TSE
  * (`tse: { available, integrationEnabled, active, state, serialNumber,
- * clientId }`, Cloud-TSE-Plan §8).
+ * clientId }`, Cloud-TSE-Plan §8), die Waehrung (`currency`) und die
+ * Faehigkeiten dieses API-Stands (`capabilities`, api-capabilities.ts).
  */
 export type OrganizationView<T extends OrganizationLike = Organization> = T &
   OperatingModeView & {
     tse: TseSummary | null;
+    /** Aufgeloeste Waehrungsdefinition (Code, Symbol, Format, Rundung). */
+    currency: CurrencyDefinition;
+    /** Faehigkeiten dieses API-Stands (`API_CAPABILITIES`). */
+    capabilities: ApiCapability[];
     /**
      * Nur bei geloeschten Organisationen: bis zur endgueltigen Loeschung
      * nur noch lesend nutzbar (AGB 10.4), sonst `null`.
@@ -52,6 +63,8 @@ export class OrganizationViewService {
     private readonly tseStatus?: TseStatusService,
     @Optional()
     private readonly closures?: OrganizationClosureService,
+    @Optional()
+    private readonly taxRates?: TaxRatesService,
   ) {}
 
   async view<T extends OrganizationLike>(
@@ -63,15 +76,21 @@ export class OrganizationViewService {
 
   /**
    * Nur die abgeleiteten Felder — fuer Antworten, die bewusst eine
-   * Teilmenge der Organisation zeigen (`GET /device-api/organization`).
+   * Teilmenge der Organisation zeigen (`GET /device-api/organization`),
+   * zusaetzlich mit den heute waehlbaren Steuersaetzen (`taxRates`).
    */
   async derived(
     organization: OrganizationLike,
-  ): Promise<OperatingModeView & { tse: TseSummary | null }> {
+  ): Promise<DerivedFields & { taxRates: TaxRateOption[] }> {
     const summaries = this.tseStatus
       ? await this.tseStatus.summaries([organization])
       : new Map<string, TseSummary>();
-    return derivedFields(organization, summaries.get(organization.id) ?? null);
+    return {
+      ...derivedFields(organization, summaries.get(organization.id) ?? null),
+      taxRates: this.taxRates
+        ? await this.taxRates.allowedFor(organization)
+        : [],
+    };
   }
 
   async views<T extends OrganizationLike>(
@@ -157,11 +176,26 @@ export class OrganizationViewService {
   }
 }
 
+type DerivedFields = OperatingModeView & {
+  tse: TseSummary | null;
+  currency: CurrencyDefinition;
+  capabilities: ApiCapability[];
+};
+
 function derivedFields(
   organization: OrganizationLike,
   tse: TseSummary | null,
-): OperatingModeView & { tse: TseSummary | null } {
-  return { ...operatingModeView(organization), tse };
+): DerivedFields {
+  const currency = orgCurrency({
+    country: organization.country,
+    settings: organization.settings,
+  });
+  return {
+    ...operatingModeView(organization),
+    tse,
+    currency,
+    capabilities: capabilitiesFor(currency),
+  };
 }
 
 /** Rein: Organisation plus abgeleitete Felder, ohne die verborgenen. */
