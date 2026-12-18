@@ -38,7 +38,15 @@ describe('IconIndex (lexical icon matching)', () => {
   });
 
   it('returns nothing for names without any lexical overlap', () => {
-    expect(index.match('Kaffee')).toEqual([]);
+    expect(index.match('Sushi')).toEqual([]);
+  });
+
+  it('matches regional names added in pos-icons 0.5.0', () => {
+    expect(index.match('Kaffee')[0]).toMatchObject({
+      icon: 'pos-icon:kaffee',
+      score: 1,
+    });
+    expect(index.match('Käsekrainer')[0]?.icon).toBe('pos-icon:kaesekrainer');
   });
 
   it('scores unclear names below the model threshold', () => {
