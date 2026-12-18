@@ -146,6 +146,9 @@ export const ErrorCodes = {
   // veralteter Fassung bestaetigt — 400
   TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED:
     'TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED',
+  // Auftrag zur Kassenmeldung auf einer eigenen Installation erteilt (dort
+  // uebermittelt OpenEOS nichts, der Verein meldet selbst) — 409
+  KASSENMELDUNG_NOT_AVAILABLE: 'KASSENMELDUNG_NOT_AVAILABLE',
   // Kassenmeldung: kein Plugin konfiguriert bzw. nicht erreichbar — 400
   TAX_OFFICE_NOTIFICATION_UNAVAILABLE: 'TAX_OFFICE_NOTIFICATION_UNAVAILABLE',
   // Kassenmeldung: Hinweis des Plugins mit veralteter Fassung bestaetigt — 400
@@ -318,6 +321,8 @@ export const ErrorMessages: Record<ErrorCode, string> = {
     'Steuernummer, Bundesland, USt-IdNr. oder W-IdNr. hat nicht das richtige Format',
   [ErrorCodes.TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED]:
     'Der Text des Auftrags hat sich geändert – bitte bestätige die aktuelle Fassung',
+  [ErrorCodes.KASSENMELDUNG_NOT_AVAILABLE]:
+    'Die automatische Kassenmeldung gibt es nur in der gehosteten Version – melde selbst in „Mein ELSTER“',
   [ErrorCodes.TAX_OFFICE_NOTIFICATION_UNAVAILABLE]:
     'Die automatische Kassenmeldung ist gerade nicht verfügbar',
   [ErrorCodes.TAX_OFFICE_NOTICE_OUTDATED]:
@@ -402,6 +407,8 @@ export const ErrorReasons = {
   CONTENT_REPORT_NOT_FOUND: 'CONTENT_REPORT_NOT_FOUND',
   CONTENT_REPORTS_PAUSED: 'CONTENT_REPORTS_PAUSED',
   COUNTRY_ALREADY_SET: 'COUNTRY_ALREADY_SET',
+  COUNTRY_CHANGE_OPERATOR_ONLY: 'COUNTRY_CHANGE_OPERATOR_ONLY',
+  COUNTRY_CHANGE_REASON_REQUIRED: 'COUNTRY_CHANGE_REASON_REQUIRED',
   COUNTRY_INVALID: 'COUNTRY_INVALID',
   COUNTRY_REQUIRED: 'COUNTRY_REQUIRED',
   COUNTRY_UNCHANGED: 'COUNTRY_UNCHANGED',

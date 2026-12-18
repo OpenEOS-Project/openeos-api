@@ -1776,7 +1776,7 @@
         ]
       },
       "put": {
-        "description": "Erteilen (`grant: true` mit der aktuellen `version`, sonst 400 `TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED`) oder widerrufen (`grant: false`). Jede Änderung wird mit Benutzer, Zeitpunkt, IP-Adresse, Browser und Fassung gespeichert. Nach dem Widerruf übermittelt OpenEOS nichts, bis der Auftrag erneut erteilt wird – bis dahin meldet der Verein selbst. Der nächste Kauf mit Cloud-TSE fragt den Auftrag erneut ab.",
+        "description": "Erteilen (`grant: true` mit der aktuellen `version`, sonst 400 `TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED`) oder widerrufen (`grant: false`). Jede Änderung wird mit Benutzer, Zeitpunkt, IP-Adresse, Browser und Fassung gespeichert. Nach dem Widerruf übermittelt OpenEOS nichts, bis der Auftrag erneut erteilt wird – bis dahin meldet der Verein selbst. Der nächste Kauf mit Cloud-TSE fragt den Auftrag erneut ab. Eigene Installation: Erteilen → 409 `KASSENMELDUNG_NOT_AVAILABLE` (dort meldet der Verein selbst in „Mein ELSTER“), Widerrufen geht.",
         "operationId": "legalElster_setMandate",
         "parameters": [
           {
@@ -2253,7 +2253,7 @@
     },
     "/api/organizations/{id}/country": {
       "patch": {
-        "description": "Für Bestandsorganisationen ohne Land: einmalig setzen. Steht schon ein Land, 403 COUNTRY_ALREADY_SET — ändern kann es dann nur der OpenEOS-Support.",
+        "description": "Für Bestandsorganisationen ohne Land: einmalig setzen. Steht schon ein Land, 403 COUNTRY_ALREADY_SET — ändern kann es dann nur der OpenEOS-Support. Eigene Installation: der Betreiber (Super-Admin) ändert ein gesetztes Land hier mit `reason` (400 COUNTRY_CHANGE_REASON_REQUIRED ohne Grund), andere Admins bekommen 403 COUNTRY_CHANGE_OPERATOR_ONLY.",
         "operationId": "organizations_setCountry",
         "parameters": [
           {
@@ -24120,6 +24120,11 @@
             "type": "string",
             "example": "DE",
             "description": "Land der Organisation (ISO 3166-1 alpha-2)"
+          },
+          "reason": {
+            "type": "string",
+            "example": "Verein ist nach Österreich umgezogen",
+            "description": "Nur eigene Installation: Grund, wenn der Betreiber (Super-Admin) ein schon gesetztes Land ändert (mindestens 5 Zeichen; Verlauf und Admin-Protokoll)."
           }
         },
         "required": [
