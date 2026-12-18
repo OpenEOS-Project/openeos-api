@@ -83,36 +83,29 @@ const notOnStep = (field: string) => ({
   response: { code: 'AMOUNT_NOT_ON_STEP', params: { field, step: 0.05 } },
 });
 
-describe('OrdersService: CHF tip and discount in 0.05 steps', () => {
-  it('update: tip 0.52 and discount 0.53 are rejected, nothing is saved', async () => {
+describe('OrdersService: CHF tip and discount without payment (exact, only cash rounds)', () => {
+  it('update: tip 0.52 and discount 0.53 are saved — the order is exact until a cash payment rounds it', async () => {
     const { service, orderRepository } = setup('CHF');
-    await expect(
-      service.update(ORG, 'order-1', { tipAmount: 0.52 }, user),
-    ).rejects.toMatchObject(notOnStep('tipAmount'));
-    await expect(
-      service.update(ORG, 'order-1', { discountAmount: 0.53 }, user),
-    ).rejects.toMatchObject(notOnStep('discountAmount'));
-    expect(orderRepository.save).not.toHaveBeenCalled();
+    await service.update(ORG, 'order-1', { tipAmount: 0.52 }, user);
+    await service.update(ORG, 'order-1', { discountAmount: 0.53 }, user);
+    expect(orderRepository.save).toHaveBeenCalledTimes(2);
   });
 
-  it('update: tip 0.50 is saved; EUR tip 0.52 too', async () => {
-    const chf = setup('CHF');
-    await chf.service.update(ORG, 'order-1', { tipAmount: 0.5 }, user);
-    expect(chf.orderRepository.save).toHaveBeenCalledTimes(1);
+  it('update: EUR tip 0.52 is saved as before', async () => {
     const eur = setup('EUR');
     await eur.service.update(ORG, 'order-1', { tipAmount: 0.52 }, user);
     expect(eur.orderRepository.save).toHaveBeenCalledTimes(1);
   });
 
-  it('create: discount 0.53 is rejected before the order is created', async () => {
+  it('create: a discount 0.53 is not rejected for being off the step', async () => {
     const { service } = setup('CHF');
-    await expect(
-      service.create(
+    const error: unknown = await service
+      .create(
         ORG,
         { items: [], discountAmount: 0.53 } as unknown as CreateOrderDto,
         user,
-      ),
-    ).rejects.toMatchObject(notOnStep('discountAmount'));
-    expect(saveOrderWithNumbers).not.toHaveBeenCalled();
+      )
+      .catch((e: unknown) => e);
+    expect(error).not.toMatchObject(notOnStep('discountAmount'));
   });
 });

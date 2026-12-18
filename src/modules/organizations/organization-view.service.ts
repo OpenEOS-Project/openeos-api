@@ -189,7 +189,10 @@ function derivedFields(
   return {
     ...operatingModeView(organization),
     tse,
-    currency: orgCurrency(organization),
+    currency: orgCurrency({
+      country: organization.country,
+      settings: organization.settings,
+    }),
     capabilities: [...API_CAPABILITIES],
   };
 }

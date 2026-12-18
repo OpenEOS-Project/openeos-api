@@ -513,9 +513,9 @@ describe('PaymentsBatchService.payBatch', () => {
       amountReceived: 20,
     });
 
+    expect(Number(byId(db.orders, 'o1').roundingAmount ?? 0)).toBe(0);
     expect(byId(db.orders, 'o1')).toMatchObject({
       discountAmount: 1,
-      roundingAmount: 0,
       total: 9.3,
       paidAmount: 9.3,
       paymentStatus: PaymentStatus.PAID,
@@ -943,13 +943,13 @@ describe('PaymentsBatchService.payBatch — CHF rounding', () => {
     expect(db.payments.every((p) => onStep(p.amount))).toBe(true);
   });
 
-  it('off-step prices (4.32, 4.32, 3.66) are re-rounded after distributeDiscount', async () => {
+  it('cash: off-step prices (4.32, 4.32, 3.66) — the cash part of each order is rounded after discount and tip', async () => {
     const { db, pay, gateway } = swiss();
-    // Beim Anlegen gerundet: 4,30 / 4,30 / 3,65.
+    // Exakt angelegt (gerundet wird erst bar).
     threeOrders(db, [
-      ['o1', 4.32, 4.3, -0.02],
-      ['o2', 4.32, 4.3, -0.02],
-      ['o3', 3.66, 3.65, -0.01],
+      ['o1', 4.32, 4.32, 0],
+      ['o2', 4.32, 4.32, 0],
+      ['o3', 3.66, 3.66, 0],
     ]);
 
     const result = await pay({
@@ -960,7 +960,11 @@ describe('PaymentsBatchService.payBatch — CHF rounding', () => {
       tipAmount: 0.25,
     });
 
-    // o3: 3,66 − 0,50 = 3,16 → 3,15 (Rundung −0,01), dann 0,25 Trinkgeld.
+    // o3: 3,66 − 0,50 + 0,25 Trinkgeld = 3,41 → bar 3,40 (Rundung −0,01).
+    expect(byId(db.orders, 'o1')).toMatchObject({
+      roundingAmount: -0.02,
+      total: 4.3,
+    });
     expect(byId(db.orders, 'o3')).toMatchObject({
       discountAmount: 0.5,
       roundingAmount: -0.01,
@@ -985,10 +989,54 @@ describe('PaymentsBatchService.payBatch — CHF rounding', () => {
     );
   });
 
+  it('card: the same orders are charged exactly, no rounding (only cash rounds)', async () => {
+    const { db, pay } = swiss();
+    threeOrders(db, [
+      ['o1', 4.32, 4.32, 0],
+      ['o2', 4.32, 4.32, 0],
+      ['o3', 3.66, 3.66, 0],
+    ]);
+
+    const result = await pay({
+      orderIds: ['o1', 'o2', 'o3'],
+      paymentMethod: PaymentMethod.CARD,
+      discountAmount: 0.5,
+      tipAmount: 0.25,
+    });
+
+    const totals = ['o1', 'o2', 'o3'].map((id) =>
+      Number(byId(db.orders, id).total),
+    );
+    expect(totals).toEqual([4.32, 4.32, 3.41]);
+    expect(
+      ['o1', 'o2', 'o3'].map((id) =>
+        Number(byId(db.orders, id).roundingAmount ?? 0),
+      ),
+    ).toEqual([0, 0, 0]);
+    expect(result.totalPaid).toBe(12.05);
+    expect(db.payments.map((p) => p.amount)).toEqual([4.32, 4.32, 3.41]);
+  });
+
+  it('cash: a 2-Rappen rest is rounded away (0.02 → 0.00), the order is settled without a payment', async () => {
+    const { db, pay } = swiss();
+    threeOrders(db, [['o1', 4.32, 4.32, 0]]);
+    byId(db.orders, 'o1').paidAmount = 4.3;
+    byId(db.orders, 'o1').paymentStatus = PaymentStatus.PARTLY_PAID;
+
+    await pay({ orderIds: ['o1'], paymentMethod: PaymentMethod.CASH });
+
+    expect(byId(db.orders, 'o1')).toMatchObject({
+      roundingAmount: -0.02,
+      total: 4.3,
+      paymentStatus: PaymentStatus.PAID,
+    });
+    expect(db.payments).toHaveLength(0);
+  });
+
   /*
-   * Eingaben an der Kasse in 0.05-Schritten (Design §3): erhaltenes
-   * Bargeld, Trinkgeld und eingetippter Rabatt. Abgelehnt wird vor jeder
-   * Buchung (400 AMOUNT_NOT_ON_STEP).
+   * Eingaben an der Kasse in 0.05-Schritten (Design §3), nur bei Bargeld:
+   * erhaltenes Bargeld, Trinkgeld und eingetippter Rabatt. Abgelehnt wird
+   * vor jeder Buchung (400 AMOUNT_NOT_ON_STEP). Karte: jeder Rappen.
    */
   describe('till inputs in 0.05 steps', () => {
     const notOnStep = (field: string) => ({
@@ -1038,6 +1086,75 @@ describe('PaymentsBatchService.payBatch — CHF rounding', () => {
       ).rejects.toMatchObject(notOnStep('discountAmount'));
       expect(db.payments).toHaveLength(0);
       expect(byId(db.orders, 'o1').discountAmount).toBe(0);
+    });
+
+    /*
+     * Schon belastete Karte (Design §3): nie abgelehnt. Karte rechnet
+     * exakt, ein Betrag ausserhalb des Schritts ist kein Pruefgrund.
+     */
+    it.each([PaymentMethod.CARD, PaymentMethod.SUMUP_TERMINAL] as const)(
+      'an already charged %s with tip 0.32 is booked as sent, no rejection, no flag',
+      async (paymentMethod) => {
+        const { db, pay } = swiss();
+        db.organization.settings = {
+          ...(db.organization.settings as Record<string, unknown>),
+          integrations: { sumup: { enabled: true } },
+        };
+        threeOrders(db, [['o1', 4.3, 4.3, 0]]);
+
+        const result = await pay({
+          orderIds: ['o1'],
+          paymentMethod,
+          tipAmount: 0.32,
+        });
+
+        expect(byId(db.orders, 'o1')).toMatchObject({
+          tipAmount: 0.32,
+          total: 4.62,
+          paidAmount: 4.62,
+          paymentStatus: PaymentStatus.PAID,
+        });
+        expect(result.totalPaid).toBe(4.62);
+        expect(db.payments).toHaveLength(1);
+        expect(db.payments[0]).toMatchObject({
+          amount: 4.62,
+          tipAmount: 0.32,
+          paymentMethod,
+        });
+        // Keine Pruefmarkierung: nur die ueblichen Angaben der
+        // Sammelzahlung.
+        expect(Object.keys(db.payments[0].metadata as object).sort()).toEqual([
+          'batchId',
+          'batchOrderCount',
+          'batchOrderIds',
+        ]);
+        expect(byId(db.orders, 'o1')).not.toHaveProperty('metadata');
+      },
+    );
+
+    it('a card with an off-step discount 0.53 is booked exactly (no rounding), no flag', async () => {
+      const { db, pay } = swiss();
+      threeOrders(db, [['o1', 4.3, 4.3, 0]]);
+
+      const result = await pay({
+        orderIds: ['o1'],
+        paymentMethod: PaymentMethod.CARD,
+        discountAmount: 0.53,
+      });
+
+      // 4.30 − 0.53 = 3.77, mit Karte exakt.
+      expect(byId(db.orders, 'o1')).toMatchObject({
+        discountAmount: 0.53,
+        total: 3.77,
+        paymentStatus: PaymentStatus.PAID,
+      });
+      expect(Number(byId(db.orders, 'o1').roundingAmount ?? 0)).toBe(0);
+      expect(result.totalPaid).toBe(3.77);
+      expect(Object.keys(db.payments[0].metadata as object).sort()).toEqual([
+        'batchId',
+        'batchOrderCount',
+        'batchOrderIds',
+      ]);
     });
 
     it('EUR is not affected (amountReceived 20.02, tip 0.52, discount 0.53)', async () => {
@@ -1391,8 +1508,12 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
     expect(db.audits).toHaveLength(0);
   });
 
-  describe('off-step till inputs on an already charged card are booked and flagged, never rejected', () => {
-    it('tip 0.32 by card: booked as charged (total = payment), flagged', async () => {
+  /*
+   * Nur Bargeld rundet (Design §3): Trinkgeld/Rabatt ausserhalb des
+   * Schritts sind bei Karte normal und kein Pruefgrund.
+   */
+  describe('off-step till inputs on a card are exact and not flagged', () => {
+    it('tip 0.32 by card with matching expectedTotal: booked exactly, no flag', async () => {
       const { db, pay } = swiss();
 
       const result = await pay({
@@ -1407,19 +1528,13 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
         tipAmount: 0.32,
         total: 4.62,
         paymentStatus: PaymentStatus.PAID,
-        metadata: { reviewRequired: true },
       });
-      expect(db.payments[0].amount).toBe(4.62);
-      expect(mismatchOf(db.payments[0])).toEqual({
-        expected: 4.62,
-        due: 4.62,
-        charged: 4.62,
-        offStep: { tipAmount: 0.32 },
-      });
-      expect(db.audits).toHaveLength(1);
+      expect(db.orders.some(flagged)).toBe(false);
+      expect(mismatchOf(db.payments[0])).toBeUndefined();
+      expect(db.audits).toHaveLength(0);
     });
 
-    it('discount 0.53 via SumUp without expectedTotal: re-rounded as usual, flagged', async () => {
+    it('discount 0.53 via SumUp without expectedTotal: exact (no rounding), no flag', async () => {
       const { db, pay } = swiss();
 
       const result = await pay({
@@ -1429,21 +1544,16 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
         discountAmount: 0.53,
       });
 
-      // 4,32 − 0,53 = 3,79 → 3,80 (Rundung +0,01).
-      expect(result.totalPaid).toBe(3.8);
+      // 4,32 − 0,02 (schon gebuchte Rundung) − 0,53 = 3,77, mit Karte
+      // exakt: keine neue Rundung.
+      expect(result.totalPaid).toBe(3.77);
       expect(byId(db.orders, 'o1')).toMatchObject({
         discountAmount: 0.53,
-        roundingAmount: 0.01,
-        total: 3.8,
-        metadata: { reviewRequired: true },
+        roundingAmount: -0.02,
+        total: 3.77,
       });
-      expect(mismatchOf(db.payments[0])).toEqual({
-        expected: null,
-        due: 3.8,
-        charged: 3.8,
-        offStep: { discountAmount: 0.53 },
-      });
-      expect(db.audits).toHaveLength(1);
+      expect(db.orders.some(flagged)).toBe(false);
+      expect(db.audits).toHaveLength(0);
     });
   });
 

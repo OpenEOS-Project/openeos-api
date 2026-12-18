@@ -31,6 +31,8 @@ function organization(
 ): Organization {
   return {
     id: ORG_ID,
+    // orgCurrency: deutsche Organisationen rechnen immer in EUR.
+    country: currency === 'CHF' ? 'CH' : undefined,
     settings: {
       currency,
       sumup: { apiKey: 'sup_sk_test_1234', merchantCode: 'MC123' },
@@ -169,19 +171,20 @@ describe('SumUp admin endpoints (SumUpService)', () => {
     );
   });
 
-  it('refuses a CHF reader checkout off the 0.05 step before charging', async () => {
+  it('charges a CHF reader checkout to the Rappen (only cash is rounded to 0.05)', async () => {
     const { service, api } = setup(
       true,
       [{ id: 'e1', status: EventStatus.ACTIVE }],
       'CHF',
     );
 
-    const call = service.initiateCheckout(ORG_ID, 'r1', 10.02, user);
-    await expect(call).rejects.toBeInstanceOf(BadRequestException);
-    await expect(call).rejects.toMatchObject({
-      response: { code: 'AMOUNT_NOT_ON_STEP', params: { field: 'amount' } },
-    });
-    expect(api.initiateCheckout).not.toHaveBeenCalled();
+    await service.initiateCheckout(ORG_ID, 'r1', 10.02, user);
+    expect(api.initiateCheckout).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'r1',
+      expect.objectContaining({ amount: 10.02, currency: 'CHF' }),
+    );
   });
 
   it('EUR reader checkout: any cent amount is fine', async () => {
@@ -374,15 +377,16 @@ describe('SumUp device endpoints (DeviceApiController)', () => {
     );
   });
 
-  it('refuses a CHF POS checkout off the 0.05 step before charging', async () => {
+  it('charges a CHF POS checkout to the Rappen (only cash is rounded to 0.05)', async () => {
     const { controller, api } = setup(true, EventStatus.ACTIVE, 'CHF');
 
-    const call = controller.initiateSumupCheckout(device, { amount: 10.02 });
-    await expect(call).rejects.toBeInstanceOf(BadRequestException);
-    await expect(call).rejects.toMatchObject({
-      response: { code: 'AMOUNT_NOT_ON_STEP', params: { field: 'amount' } },
-    });
-    expect(api.initiateCheckout).not.toHaveBeenCalled();
+    await controller.initiateSumupCheckout(device, { amount: 10.02 });
+    expect(api.initiateCheckout).toHaveBeenCalledWith(
+      'sup_sk_test_1234',
+      'MC123',
+      'reader-1',
+      { amount: 10.02, currency: 'CHF' },
+    );
   });
 
   it('EUR organization: an old POS sending EUR is charged in EUR', async () => {

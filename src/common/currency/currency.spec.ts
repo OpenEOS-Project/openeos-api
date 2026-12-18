@@ -42,10 +42,29 @@ describe('currency', () => {
   });
 
   it('resolves the org currency', () => {
-    expect(orgCurrency({ settings: { currency: 'CHF' } }).roundingStep).toBe(
-      0.05,
-    );
+    expect(
+      orgCurrency({ country: 'CH', settings: { currency: 'CHF' } })
+        .roundingStep,
+    ).toBe(0.05);
     expect(orgCurrency(null).code).toBe('EUR');
-    expect(orgCurrency({ settings: null }).code).toBe('EUR');
+    expect(orgCurrency({ country: 'CH', settings: null }).code).toBe('EUR');
+    // Liechtenstein/Oesterreich mit Ausnahme: gespeicherte Waehrung gilt.
+    expect(
+      orgCurrency({
+        country: 'LI',
+        settings: { currency: 'CHF', currencyOverride: true },
+      } as never).code,
+    ).toBe('CHF');
+  });
+
+  it('forces EUR for German organizations and organizations without a country, whatever settings.currency says', () => {
+    for (const country of ['DE', 'de', ' DE ', null, undefined, '']) {
+      const currency = orgCurrency({
+        country,
+        settings: { currency: 'CHF', currencyOverride: true },
+      } as never);
+      expect(currency.code).toBe('EUR');
+      expect(currency.roundingStep).toBe(0.01);
+    }
   });
 });

@@ -236,18 +236,25 @@ describe('buildChecklist', () => {
 
     it('Fakten aus den Einstellungen (gespeicherte Kontowaehrung)', () => {
       expect(
-        sumUpCurrencyFacts({
-          currency: 'CHF',
-          integrations: { sumup: { enabled: true } },
-          sumup: { apiKey: 'k', merchantCode: 'm', merchantCurrency: 'EUR' },
-        }),
+        sumUpCurrencyFacts(
+          {
+            currency: 'CHF',
+            integrations: { sumup: { enabled: true } },
+            sumup: { apiKey: 'k', merchantCode: 'm', merchantCurrency: 'EUR' },
+          },
+          'CH',
+        ),
       ).toEqual({ enabled: true, merchantCurrency: 'EUR', currency: 'CHF' });
-      expect(sumUpCurrencyFacts({ currency: 'EUR' })).toEqual({
+      expect(sumUpCurrencyFacts({ currency: 'EUR' }, 'DE')).toEqual({
         enabled: false,
         merchantCurrency: null,
         currency: 'EUR',
       });
-      expect(sumUpCurrencyFacts(null).currency).toBe('EUR');
+      expect(sumUpCurrencyFacts(null, 'CH').currency).toBe('EUR');
+      // Deutsche Organisation mit liegengebliebenem CHF: EUR.
+      expect(sumUpCurrencyFacts({ currency: 'CHF' }, 'DE').currency).toBe(
+        'EUR',
+      );
     });
   });
 });

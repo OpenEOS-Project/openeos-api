@@ -270,9 +270,10 @@ export class Order extends BaseEntity {
   pfandTotal: number;
 
   /**
-   * Rundung des Zahlbetrags vor Trinkgeld auf den Schritt der Waehrung
-   * (CHF 0.05, Design §3), in `total` enthalten; EUR immer 0. Berechnet
-   * von `applyOrderRounding` (`orders/order-totals.ts`).
+   * Rundung aus Barzahlungen auf den Schritt der Waehrung (CHF 0.05,
+   * Design §3: nur Bargeld rundet, Karte und online exakt), in `total`
+   * enthalten; EUR immer 0. Gebucht, wenn bar kassiert wird
+   * (`payments/cash-rounding.ts`, `computeBatch`).
    */
   @Column({
     name: 'rounding_amount',

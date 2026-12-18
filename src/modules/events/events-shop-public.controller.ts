@@ -85,9 +85,7 @@ export class EventsShopPublicController {
     const organization = await this.organizationRepository.findOne({
       where: { id: event.organizationId },
     });
-    const currency =
-      (organization?.settings as { currency?: string } | null)?.currency ||
-      'EUR';
+    const currency = orgCurrency(organization).code;
     const timezone = organization?.settings?.timezone || 'Europe/Berlin';
     const openingHours = event.settings?.shop?.openingHours ?? null;
     const hoursMode = resolveShopHoursMode(

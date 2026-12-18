@@ -900,11 +900,15 @@ describe('DeviceApiController.createOrder — CHF Eingaben in 0.05-Schritten', (
     ['tipAmount', { tipAmount: 0.52 }],
     ['discountAmount', { discountAmount: 0.53 }],
   ])(
-    'rejects %s off the step before anything is created',
+    'with a cash payment: rejects %s off the step before anything is created',
     async (field, extra) => {
       const { db, controller, device, response } = setupController(swiss);
       await expect(
-        controller.createOrder(device, dto(extra), response() as never),
+        controller.createOrder(
+          device,
+          dto({ ...extra, payment: { paymentMethod: PaymentMethod.CASH } }),
+          response() as never,
+        ),
       ).rejects.toMatchObject({
         status: HttpStatus.BAD_REQUEST,
         response: {
@@ -916,6 +920,17 @@ describe('DeviceApiController.createOrder — CHF Eingaben in 0.05-Schritten', (
       expect(db.products[0].stockQuantity).toBe(10);
     },
   );
+
+  it('without a payment: tip 0.52 is accepted (exact until a cash payment rounds)', async () => {
+    const { db, controller, device, response } = setupController(swiss);
+    const { data } = await controller.createOrder(
+      device,
+      dto({ tipAmount: 0.52 }),
+      response() as never,
+    );
+    expect(data).toMatchObject({ tipAmount: 0.52 });
+    expect(db.orders).toHaveLength(1);
+  });
 
   it('accepts a tip of 0.50', async () => {
     const { controller, device, response } = setupController(swiss);
@@ -1031,7 +1046,7 @@ describe('DeviceApiController.createOrder — Kassiermodus (F8)', () => {
         orderIds: [data.id],
       }),
       { waiterId: null, userId: null, name: null },
-      { offStep: {} },
+      { requestId: undefined },
     );
     // Erst nach der Transaktion: Bestellung melden, Küchenbon, dann Zahlung.
     expect(gatewayService.notifyOrderCreated).toHaveBeenCalledTimes(1);
@@ -1417,7 +1432,7 @@ describe('DeviceApiController.createOrder — Betriebsart „Bargeldlos“', () 
       'device-1',
       expect.objectContaining(payment),
       { waiterId: null, userId: null, name: null },
-      { offStep: {} },
+      { requestId: undefined },
     );
   });
 
@@ -1774,7 +1789,7 @@ describe('DeviceApiController — Zuordnung zur Bedienung (bedienungen-plan.md �
       'device-1',
       expect.anything(),
       { waiterId: 'w-anna', userId: null, name: 'Anna Berger' },
-      { offStep: {} },
+      { requestId: undefined },
     );
   });
 
@@ -1939,6 +1954,7 @@ describe('DeviceApiController.createOrder — charged card, real settlement (CHF
   function swiss() {
     return setupController({
       realSettle: true,
+      org: { country: 'CH' },
       orgSettings: {
         currency: 'CHF',
         integrations: { sumup: { enabled: true } },
@@ -1986,7 +2002,7 @@ describe('DeviceApiController.createOrder — charged card, real settlement (CHF
     ]);
   });
 
-  it('card with an off-step order tip and discount: booked as charged, flagged (no 400)', async () => {
+  it('card with an off-step order tip and discount: booked exactly, no flag (no 400)', async () => {
     const { db, controller, device, response } = swiss();
 
     const { data } = await controller.createOrder(
@@ -1999,23 +2015,16 @@ describe('DeviceApiController.createOrder — charged card, real settlement (CHF
       response() as never,
     );
 
-    // 9,00 − 0,53 = 8,47 → 8,45, dann 0,32 Trinkgeld.
+    // 9,00 − 0,53 = 8,47 (Karte: exakt), dann 0,32 Trinkgeld.
     expect(data).toMatchObject({
-      total: 8.77,
-      paidAmount: 8.77,
+      total: 8.79,
+      paidAmount: 8.79,
       paymentStatus: PaymentStatus.PAID,
     });
-    expect(db.payments.map((p) => p.amount)).toEqual([8.77]);
-    expect(flagged(db.orders[0])).toBe(true);
-    expect(db.payments[0].metadata).toMatchObject({
-      totalMismatch: {
-        expected: null,
-        due: 8.77,
-        charged: 8.77,
-        offStep: { orderTipAmount: 0.32, orderDiscountAmount: 0.53 },
-      },
-    });
-    expect(db.audits).toHaveLength(1);
+    expect(db.payments.map((p) => p.amount)).toEqual([8.79]);
+    expect(flagged(db.orders[0])).toBe(false);
+    expect(db.payments[0].metadata).not.toHaveProperty('totalMismatch');
+    expect(db.audits).toHaveLength(0);
   });
 
   it('cash with a stale expectedTotal: 409, the order is rolled back', async () => {

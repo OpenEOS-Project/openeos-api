@@ -106,16 +106,16 @@ function setup(currency: 'CHF' | 'EUR') {
 }
 
 describe('QR order — rounding', () => {
-  it('CHF: total rounded to 0.05, rounding stored on the order', async () => {
+  it('CHF: total stays exact (rounded only if the till later takes cash)', async () => {
     const { svc, saved } = setup('CHF');
     await svc.submitOrder('token', {});
     const order = saved[saved.length - 1];
     expect(order).toMatchObject({
       subtotal: 12.33,
-      roundingAmount: 0.02,
-      total: 12.35,
+      roundingAmount: 0,
+      total: 12.33,
     });
-    // 7,13 @ 8,1 % = 0,53; 5,22 @ 2,6 % = 0,13.
+    // 7,11 @ 8,1 % = 0,53; 5,22 @ 2,6 % = 0,13.
     expect(order.taxTotal).toBe(0.66);
   });
 

@@ -1156,8 +1156,9 @@ describe('catalog', () => {
     // CHF: der Betrag liegt schon in der Vorschau auf 0.05.
     organizations.findOne.mockResolvedValueOnce({
       ...org,
+      country: 'CH',
       settings: { ...org.settings, currency: 'CHF' },
-    });
+    } as never);
     await expect(
       r('create_pfand_type', { name: 'Glas', amount: 2.02 }),
     ).rejects.toMatchObject({ response: { code: 'AMOUNT_NOT_ON_STEP' } });

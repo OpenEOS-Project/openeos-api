@@ -267,7 +267,7 @@ export class TokenTypesService {
     if (input.valueGiven) {
       const organization = await this.manager.findOne(Organization, {
         where: { id: organizationId },
-        select: { id: true, settings: true },
+        select: { id: true, settings: true, country: true },
       });
       assertOnStep(Number(input.value), orgCurrency(organization), 'value');
     }

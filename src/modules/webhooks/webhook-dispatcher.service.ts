@@ -107,7 +107,12 @@ export class WebhookDispatcherService {
         .getMany();
       const organizations = await manager.getRepository(Organization).find({
         where: orgIds.map((id) => ({ id })),
-        select: { id: true, operatingMode: true, settings: true },
+        select: {
+          id: true,
+          operatingMode: true,
+          settings: true,
+          country: true,
+        },
       });
       const ordersOnly = new Map(
         organizations.map((o) => [o.id, isOrdersOnly(o)]),

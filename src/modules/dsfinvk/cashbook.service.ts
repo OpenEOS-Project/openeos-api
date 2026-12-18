@@ -422,15 +422,20 @@ export class CashbookService {
         params,
       ),
     );
-    // Rundung der bar bezahlten Bestellungen (nachrichtlich).
+    // Rundung der bar bezahlten Bestellungen (nachrichtlich). Nur Bargeld
+    // rundet (Design §3); jede Bestellung zaehlt genau einmal — im Zeitraum
+    // und an dem Geraet ihrer letzten Barzahlung, nicht an jedem Tag oder
+    // Geraet, das einen Teil bar kassiert hat.
     const [rounding] = rowsOf<{ v: string }>(
       await this.dataSource.query(
         `SELECT COALESCE(SUM(o.rounding_amount), 0) AS v FROM orders o
+        JOIN LATERAL (SELECT p.created_at, p.processed_by_device_id FROM payments p
+            WHERE p.order_id = o.id AND p.payment_method = 'cash'
+              AND p.status IN ('captured', 'refunded')
+            ORDER BY p.created_at DESC, p.id DESC LIMIT 1) last_cash ON true
         WHERE o.organization_id = $1 AND o.is_test = false AND o.status <> 'cancelled'
           AND o.rounding_amount <> 0
-          AND EXISTS (SELECT 1 FROM payments p
-            WHERE p.order_id = o.id AND p.payment_method = 'cash'
-              AND p.status IN ('captured', 'refunded') AND p.created_at >= $2 AND p.created_at < $3${device('p.processed_by_device_id')})`,
+          AND last_cash.created_at >= $2 AND last_cash.created_at < $3${device('last_cash.processed_by_device_id')}`,
         params,
       ),
     );

@@ -857,7 +857,10 @@ export class EventsService {
 
   /** CHF: feste Servicegebuehr des Shops in 0.05-Schritten (Design §3). */
   private assertServiceFeeOnStep(
-    organization: { settings?: { currency?: string } | null } | null,
+    organization: {
+      country: string | null;
+      settings?: { currency?: string } | null;
+    } | null,
     patch: EventSettings,
   ): void {
     const fee = serviceFeeOfPatch(patch);

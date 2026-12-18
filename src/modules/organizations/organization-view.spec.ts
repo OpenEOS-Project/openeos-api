@@ -152,12 +152,21 @@ describe('OrganizationViewService', () => {
 describe('OrganizationViewService currency', () => {
   it('adds the resolved currency definition of a CHF org', async () => {
     const org = germanWithTse();
+    org.country = 'CH';
     (org.settings as { currency?: string }).currency = 'CHF';
     const view = await new OrganizationViewService().view(org);
     expect(view.currency.code).toBe('CHF');
     expect(view.currency.roundingStep).toBe(0.05);
     const derived = await new OrganizationViewService().derived(org);
     expect(derived.currency.code).toBe('CHF');
+  });
+
+  it('a German organization with a leftover CHF setting is shown in EUR', async () => {
+    const org = germanWithTse();
+    (org.settings as { currency?: string }).currency = 'CHF';
+    const view = await new OrganizationViewService().view(org);
+    expect(view.currency.code).toBe('EUR');
+    expect(view.currency.roundingStep).toBe(0.01);
   });
 
   it('falls back to EUR without a stored currency', async () => {

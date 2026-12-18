@@ -56,7 +56,11 @@ import {
   orgCurrency,
   type CurrencyDefinition,
 } from '../../common/currency';
-import { applyOrderRounding } from '../orders/order-totals';
+import {
+  applyOrderRounding,
+  applyOrderTotal,
+  roundsToCashStep,
+} from '../orders/order-totals';
 import { GatewayService } from '../gateway/gateway.service';
 import { isIntegrationEnabled } from '../integrations/integration-catalog';
 import {
@@ -189,13 +193,21 @@ function fullName(user?: Pick<User, 'firstName' | 'lastName'> | null) {
   return name || null;
 }
 
-/** Summen der Bestellung aus den (in-memory) Positionen, wie beim Anlegen. */
+/**
+ * Summen der Bestellung aus den (in-memory) Positionen, wie beim Anlegen.
+ *
+ * `rounding` (Design §3, nur Bargeld rundet): `null` behaelt die schon
+ * gebuchte Rundung aus Barzahlungen (Storno ohne Erstattung, unbar
+ * bezahlte Bestellungen: exakt). Mit einer Waehrung wird die ganze
+ * Bestellung neu auf ihren Schritt gerundet — fuer bar bezahlte
+ * Bestellungen, deren Erstattung bar ausgezahlt wird (CHF 0.05).
+ */
 export function recalcOrderTotals(
   order: Order,
   items: OrderItem[],
   vatExempt: boolean | undefined,
   rules: CountryVatRules,
-  currency: CurrencyDefinition,
+  rounding: CurrencyDefinition | null,
 ): void {
   let subtotal = 0;
   let pfandTotal = 0;
@@ -210,9 +222,9 @@ export function recalcOrderTotals(
   order.subtotal = subtotal;
   order.pfandTotal = pfandTotal;
   order.discountAmount = round2(discount);
-  // Die Servicegebuehr (Shop) bleibt Teil der Bestellung; CHF wird vor dem
-  // Trinkgeld auf 0.05 gerundet (Rundungszeile, Design §3).
-  applyOrderRounding(order, currency);
+  // Die Servicegebuehr (Shop) bleibt Teil der Bestellung.
+  if (rounding) applyOrderRounding(order, rounding);
+  else applyOrderTotal(order);
   order.taxTotal = orderTaxTotal(
     items,
     discount,
@@ -447,7 +459,8 @@ export class RefundsService {
         reason,
         vatExempt,
         vatRulesFor(organization?.country),
-        orgCurrency(organization),
+        // Ohne Erstattung: gebuchte Rundung bleibt (Design §3).
+        null,
       );
 
       const held = cents(order.paidAmount) - cents(order.refundedAmount || 0);
@@ -540,7 +553,7 @@ export class RefundsService {
         reason,
         vatExempt,
         vatRulesFor(organization?.country),
-        orgCurrency(organization),
+        null,
       );
       this.finishOrderState(order, items, cancelled, reason, true);
       await manager.save(order);
@@ -652,14 +665,7 @@ export class RefundsService {
       await this.lockOrder(manager, actor.organizationId, orderId);
     // Laenderregeln (Schweiz: Pfand und Trinkgeld ohne MWST).
     const vatRules = vatRulesFor(organization?.country);
-    // Rundungsschritt der Waehrung in Cent (CHF 5, EUR 1).
     const currency = orgCurrency(organization);
-    const stepCents = Math.round(currency.roundingStep * 100);
-    // Nur mit Rundung (CHF) in fester Reihenfolge (`inItemOrder`), damit die
-    // Rundung beim selben Satz landet wie auf dem Bon. Ohne Rundung (EUR)
-    // bleibt die Reihenfolge des Laders: der Rabatt-Cent bei Gleichstand
-    // wie beim Verkauf (Bon, TSE).
-    const compositionItems = () => (stepCents > 1 ? inItemOrder(items) : items);
 
     const payments = await manager.find(Payment, {
       where: { orderId: order.id },
@@ -668,6 +674,24 @@ export class RefundsService {
     const priorRefunds = await manager.find(Refund, {
       where: { orderId: order.id },
     });
+    // Nur bar bezahlte Bestellungen runden (Design §3): ihre Erstattungen
+    // liegen auf dem Schritt der Waehrung (CHF 0.05, bar ausgezahlt), die
+    // Summe wird nach einem Storno neu gerundet. Unbar bezahlte: exakt.
+    const cashRounded =
+      currency.roundingStep > 0.01 &&
+      payments.some(
+        (p) =>
+          roundsToCashStep(p.paymentMethod) &&
+          (p.status === PaymentTransactionStatus.CAPTURED ||
+            p.status === PaymentTransactionStatus.REFUNDED),
+      );
+    // Rundungsschritt in Cent (bar in CHF 5, sonst 1).
+    const stepCents = cashRounded ? Math.round(currency.roundingStep * 100) : 1;
+    // Nur mit Rundung (CHF bar) in fester Reihenfolge (`inItemOrder`), damit die
+    // Rundung beim selben Satz landet wie auf dem Bon. Ohne Rundung (EUR)
+    // bleibt die Reihenfolge des Laders: der Rabatt-Cent bei Gleichstand
+    // wie beim Verkauf (Bon, TSE).
+    const compositionItems = () => (stepCents > 1 ? inItemOrder(items) : items);
     // Erstattet je Zahlung, getrennt nach Geld und zurueckgegebenen
     // Wertmarken (Erstattungen mit Zahlart `tokens`).
     const refundedByPayment = new Map<string, number>();
@@ -712,9 +736,12 @@ export class RefundsService {
     let cancelled: CancelResult | null = null;
 
     if (dto.mode === 'amount') {
-      // CHF: freier Betrag in 0.05-Schritten (sonst bliebe ein krummer Rest).
-      assertOnStep(dto.amount ?? 0, currency, 'amount');
+      // Bar bezahlt (CHF): freier Betrag in 0.05-Schritten — ausser er
+      // erstattet genau, was noch gehalten wird (dann bleibt kein Rest).
       refundCents = cents(dto.amount ?? 0);
+      if (cashRounded && refundCents !== held) {
+        assertOnStep(dto.amount ?? 0, currency, 'amount');
+      }
       if (refundCents > held)
         throw this.exceeds(held, orgCurrency(organization));
       composition = amountComposition(remaining, refundCents);
@@ -749,7 +776,7 @@ export class RefundsService {
         reason,
         vatExempt,
         vatRulesFor(organization?.country),
-        orgCurrency(organization),
+        cashRounded ? currency : null,
       );
       const after = orderComposition(compositionItems(), order);
       // Bei `full` geht alles zurueck, was noch gehalten wird (inkl.
@@ -1468,7 +1495,7 @@ export class RefundsService {
     reason: string | null,
     vatExempt: boolean | undefined,
     rules: CountryVatRules,
-    currency: CurrencyDefinition,
+    rounding: CurrencyDefinition | null,
   ): Promise<CancelResult> {
     const lines: CancelLine[] = [];
     const restocked = new Map<string, Product>();
@@ -1558,7 +1585,7 @@ export class RefundsService {
     }
 
     await manager.save(items);
-    recalcOrderTotals(order, items, vatExempt, rules, currency);
+    recalcOrderTotals(order, items, vatExempt, rules, rounding);
     const orderCancelled = items.every(
       (i) => i.status === OrderItemStatus.CANCELLED,
     );
