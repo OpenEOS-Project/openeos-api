@@ -138,6 +138,22 @@ export const CHANGELOG: ChangelogEintrag[] = [
     datum: '2026-12-18',
     art: 'verbessert',
     titel: {
+      de: '52 neue Produktbilder',
+      en: '52 new product pictures',
+    },
+    kurz: {
+      de: 'Kaffee, Kuchen, Aperol, Brezel, Flammkuchen und viele mehr – dazu Klassiker aus der Schweiz und aus Österreich.',
+      en: 'Coffee, cake, Aperol, pretzel, tarte flambée and many more – plus classics from Switzerland and Austria.',
+    },
+    text: {
+      de: 'Für deine Produkte gibt es jetzt 99 Bilder statt 47. Neu sind unter anderem Kaffee, Tee, Kuchen, Torte, Waffel, Aperol Spritz, Hugo, Sekt, Weizenbier, Maß, Longdrink, Glühwein, Kinderpunsch, Brezel, Laugenstange, Flammkuchen, Pizza, Hot Dog, Leberkäsweck, Fischbrötchen, Steckerlfisch, Eis, Popcorn, Zuckerwatte und ein Pfandbecher. Dazu kommen Klassiker aus der Schweiz (Raclette, Cervelat, St. Galler Bratwurst, Rösti, Älplermagronen, Chässchnitte) und aus Österreich (Käsekrainer, Bosna, Langos, Kaiserschmarrn, Schnitzelsemmel, Apfelstrudel, Germknödel, Hollerspritzer, Most). Die automatischen Bildvorschläge erkennen jetzt auch Namen wie Glace, Panaché, G’spritzter oder Leberkässemmel.',
+      en: 'There are now 99 pictures for your products instead of 47. New ones include coffee, tea, cake, gateau, waffle, Aperol Spritz, Hugo, sparkling wine, wheat beer, a litre stein, long drink, mulled wine, children’s punch, pretzel, pretzel stick, tarte flambée, pizza, hot dog, Leberkäse roll, fish roll, grilled fish on a stick, ice cream, popcorn, candy floss and a deposit cup. Plus classics from Switzerland (raclette, cervelat, St. Gallen sausage, rösti, Älplermagronen, Chässchnitte) and Austria (Käsekrainer, Bosna, lángos, Kaiserschmarrn, schnitzel roll, apple strudel, Germknödel, elderflower spritzer, cider). Automatic picture suggestions now also recognise names like Glace, Panaché, G’spritzter or Leberkässemmel.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'verbessert',
+    titel: {
       de: 'Warnung, wenn Bons nicht gedruckt werden',
       en: 'Warning when tickets are not printed',
     },
