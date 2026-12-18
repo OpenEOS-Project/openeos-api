@@ -49,6 +49,11 @@ export interface SetupStatus {
     permanentEvents: boolean;
     /** Tageswechsel der Geschaeftstage (`BUSINESS_DAY_START_HOUR`, Standard 6). */
     businessDayStartHour: number;
+    /**
+     * Mailversand eingerichtet (`EMAIL_ENABLED`)? Ohne blendet die Anmeldung
+     * „Link per E-Mail“ und „Passwort vergessen?“ aus — die Mail kaeme nie an.
+     */
+    emailEnabled: boolean;
     /** Standard-Schranken dieser Installation (0 = unbegrenzt). */
     limits: {
       organizationsPerUser: number;
@@ -217,6 +222,7 @@ export class SetupService implements OnApplicationBootstrap {
       businessDayStartHour: normalizeBusinessDayStartHour(
         this.config?.get<number>('billing.businessDayStartHour'),
       ),
+      emailEnabled: this.config?.get<boolean>('email.enabled') === true,
       // Damit die Oberflaeche "leer = Standard (5/10)" mit den echten
       // Werten dieser Installation beschriften kann.
       limits: {

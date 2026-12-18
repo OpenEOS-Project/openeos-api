@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ForbiddenException,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ValidationError } from 'class-validator';
@@ -258,5 +259,47 @@ describe('HttpExceptionFilter log lines', () => {
     expect(lines).toEqual([
       '[req-1] POST /api/invitations/:token/accept - 401 - Nicht angemeldet',
     ]);
+  });
+});
+
+describe('HttpExceptionFilter expected 5xx', () => {
+  it('logs 503 TSE_NOT_AVAILABLE as a warning without stack and without Sentry', () => {
+    (Sentry.captureException as unknown as jest.Mock).mockClear();
+    (Sentry.withScope as unknown as jest.Mock).mockClear();
+    const response = {
+      getHeader: () => undefined,
+      status: () => response,
+      json: () => response,
+    };
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => response,
+        getRequest: () => ({
+          headers: { 'x-request-id': 'req-1' },
+          method: 'POST',
+          url: '/api/organizations/x/tse',
+        }),
+      }),
+    } as unknown as ArgumentsHost;
+    const filter = new HttpExceptionFilter();
+    const warn = jest.fn();
+    const error = jest.fn();
+    (
+      filter as unknown as { logger: { warn: jest.Mock; error: jest.Mock } }
+    ).logger = { warn, error };
+
+    filter.catch(
+      new ServiceUnavailableException({
+        code: ErrorCodes.TSE_NOT_AVAILABLE,
+        message: 'Auf diesem Server ist keine Cloud-TSE eingerichtet',
+      }),
+      host,
+    );
+
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      '[req-1] POST /api/organizations/x/tse - 503 - Auf diesem Server ist keine Cloud-TSE eingerichtet',
+    );
+    expect(Sentry.withScope).not.toHaveBeenCalled();
   });
 });
