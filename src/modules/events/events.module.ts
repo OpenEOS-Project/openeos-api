@@ -6,6 +6,7 @@ import { EventsShopCheckoutController } from './events-shop-checkout.controller'
 import { EventBillingController } from './event-billing.controller';
 import { StripeWebhookController } from './stripe-webhook.controller';
 import { EventsService } from './events.service';
+import { MonthlyPriceCapService } from './monthly-price-cap.service';
 import { EventBillingService } from './event-billing.service';
 import { EventUnlockCancellationService } from './event-unlock-cancellation.service';
 import { TestOrderCleanupService } from './test-order-cleanup.service';
@@ -83,6 +84,7 @@ import { DemoEventController } from './demo/demo-event.controller';
   providers: [
     EventsService,
     EventBillingService,
+    MonthlyPriceCapService,
     EventUnlockCancellationService,
     // Storno-Regel fuer die Cloud-TSE (TseUnitService holt sie zur Laufzeit).
     {
@@ -105,6 +107,7 @@ import { DemoEventController } from './demo/demo-event.controller';
     EventUnlockCancellationService,
     BillingAuditService,
     StripeInvoiceService,
+    MonthlyPriceCapService,
   ],
 })
 export class EventsModule {}

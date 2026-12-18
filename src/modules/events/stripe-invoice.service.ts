@@ -33,6 +33,7 @@ import { GatewayService } from '../gateway/gateway.service';
 import { AuditActor, BillingAuditService } from './billing-audit.service';
 import { TseMonthlyCycleService } from '../tse/tse-monthly-cycle.service';
 import type { EventPrice } from './event-billing.service';
+import { encodeMonths, monthLabelDe, round2 } from './monthly-price-cap';
 
 import {
   TSE_SURCHARGE_LINE,
@@ -258,8 +259,27 @@ export class StripeInvoiceService {
         amountInCents: Math.round(price.price * 100),
       },
     ];
-    const discountCents =
-      Math.round(price.finalPrice * 100) - Math.round(price.price * 100);
+    /* Monatsdeckel: je gedeckeltem Monat eine Minusposition, damit die
+       Rechnung zeigt, wie aus Tage × Tagespreis der Betrag wird. */
+    let cappedCents = Math.round(price.price * 100);
+    if (price.monthlyCap > 0) {
+      for (const month of price.months ?? []) {
+        const capCents =
+          Math.round(month.charged * 100) - Math.round(month.base * 100);
+        if (capCents >= 0) continue;
+        lines.push({
+          description:
+            `Monatsdeckel ${monthLabelDe(month.month)}: ${month.days} ${month.days === 1 ? 'Tag' : 'Tage'}, ` +
+            `höchstens ${money.format(price.monthlyCap)} im Monat` +
+            (month.charged + 0.005 < Math.min(price.monthlyCap, month.base)
+              ? ` (davon ${money.format(round2(price.monthlyCap - month.charged))} schon mit anderen Veranstaltungen bezahlt)`
+              : ''),
+          amountInCents: capCents,
+        });
+        cappedCents += capCents;
+      }
+    }
+    const discountCents = Math.round(price.finalPrice * 100) - cappedCents;
     if (discountCents < 0) {
       lines.push({
         description:
@@ -300,6 +320,7 @@ export class StripeInvoiceService {
       // Ohne Zuschlag derselbe Schluessel wie bisher.
       idempotencyKey:
         `event-invoice:${event.id}:${cancellations}:${price.finalPrice}:${price.days}d` +
+        (price.monthlyCap > 0 ? `:m${encodeMonths(price.months ?? [])}` : '') +
         (tseSurcharge > 0 ? `:tse${tseSurcharge}` : ''),
     });
 

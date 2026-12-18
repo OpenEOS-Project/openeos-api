@@ -321,6 +321,10 @@ describe('StripeInvoiceService.issue', () => {
     days: 2,
     businessDayStartHour: 6,
     price: 50,
+    // ohne Monatsdeckel (0): keine Deckel-Position
+    monthlyCap: 0,
+    months: [],
+    cappedPrice: 50,
     discountPercent: 20,
     discountReason: 'first-event' as const,
     finalPrice: 40,
@@ -482,6 +486,51 @@ describe('StripeInvoiceService.issue', () => {
     expect(total).toBe(4450);
     expect(call.idempotencyKey).toBe(
       `event-invoice:${EVENT_ID}:0:40:2d:tse4.5`,
+    );
+  });
+
+  it('shows the monthly cap per month as its own negative line, discount after the cap', async () => {
+    const { service, stripe } = setup();
+    await service.issue({
+      event: invoicedEvent({ stripeInvoiceId: null }),
+      organization: organization(),
+      price: {
+        pricePerDay: 25,
+        days: 15,
+        businessDayStartHour: 6,
+        price: 375,
+        monthlyCap: 149,
+        months: [
+          { month: '2026-11', days: 3, base: 75, charged: 75 },
+          // Dezember: 125 € schon mit einer anderen Veranstaltung bezahlt
+          { month: '2026-12', days: 12, base: 300, charged: 24 },
+        ],
+        cappedPrice: 99,
+        discountPercent: 20,
+        discountReason: 'first-event' as const,
+        finalPrice: 79.2,
+      },
+      billingEmail: 'kasse@example.org',
+    });
+    const call = (
+      stripe.createAndSendInvoice.mock.calls as unknown[][]
+    )[0][0] as {
+      lines: { description: string; amountInCents: number }[];
+      idempotencyKey: string;
+    };
+    expect(call.lines).toHaveLength(3);
+    expect(call.lines[0].amountInCents).toBe(37500);
+    expect(call.lines[1].amountInCents).toBe(-27600);
+    expect(call.lines[1].description.replace(/\s/g, ' ')).toBe(
+      'Monatsdeckel Dezember 2026: 12 Tage, höchstens 149,00 € im Monat (davon 125,00 € schon mit anderen Veranstaltungen bezahlt)',
+    );
+    expect(call.lines[2]).toEqual({
+      description: 'Nachlass für die erste Veranstaltung (−20 %)',
+      amountInCents: -1980,
+    });
+    expect(call.lines.reduce((sum, l) => sum + l.amountInCents, 0)).toBe(7920);
+    expect(call.idempotencyKey).toBe(
+      `event-invoice:${EVENT_ID}:0:79.2:15d:m2026-11:3:75:75;2026-12:12:300:24`,
     );
   });
 

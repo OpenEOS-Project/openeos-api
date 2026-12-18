@@ -34,6 +34,22 @@ export const CHANGELOG: ChangelogEintrag[] = [
       en: 'The certified Cloud-TSE that a till needs for cash in Germany is now available. You need no hardware: all devices of your organization are input devices of one shared till. When you buy an event in “Alle Funktionen” (all features), the payment dialog asks “Mit Cloud-TSE (Bargeld rechtssicher)?” (with Cloud-TSE?). With “Ja” OpenEOS sets up the TSE on its own in time before sales start; from then on your tills accept cash, sign every transaction and print the TSE details with a QR code on the receipt. Tokens and secured server settlements work with it too. The TSE runs for the month of your event and is deregistered afterwards; if your next paid event is within the next three months, it simply stays active. If you cancel the activation and no other event needs the TSE, OpenEOS deregisters it right away. The Cloud-TSE is included in the event price. You need your club’s tax number (the VAT ID does not replace it); if it is missing, the payment dialog asks for it. In test mode transactions are signed as training, and the “Cloud-TSE” page shows transactions, exports and the DSFinV-K export for a cash inspection.',
     },
   },
+  {
+    datum: '2026-12-18',
+    art: 'neu',
+    titel: {
+      de: 'Monatsdeckel: höchstens 149 € im Monat',
+      en: 'Monthly cap: at most €149 per month',
+    },
+    kurz: {
+      de: 'Weihnachtsmarkt, Biergarten oder jedes Wochenende ein Fest: Mehr als 149 € im Kalendermonat zahlt deine Organisation nie – Cloud-TSE inklusive.',
+      en: 'Christmas market, beer garden or a party every weekend: your organization never pays more than €149 per calendar month – Cloud-TSE included.',
+    },
+    text: {
+      de: 'Es bleibt bei 25 € pro Veranstaltungstag, aber je Organisation und Kalendermonat zahlst du höchstens 149 € – für alle Veranstaltungen zusammen. Ab dem siebten Tag im Monat kostet also jeder weitere Tag nichts mehr. Jeder Tag zählt in dem Monat, in dem er liegt; die Nacht bis 6 Uhr gehört zum Vortag. Ein Fest vom 30. Dezember bis 2. Januar sind also 2 Tage im Dezember und 2 im Januar. Hast du im Monat schon etwas bezahlt, rechnet der Bezahldialog das an und zeigt dir die Aufteilung je Monat; ist der Monat schon voll bezahlt, schaltest du die nächste Veranstaltung ohne Zahlung frei („Im Monatsdeckel enthalten“). Der Starterbonus kommt auf den gedeckelten Betrag. Stornierst du innerhalb der Frist, bekommst du anteilig zurück: so viel, wie dein Monatsbetrag ohne die Veranstaltung sinkt – der Dialog zeigt dir den Betrag vorher.',
+      en: 'It is still €25 per event day, but per organization and calendar month you pay at most €149 – for all events together. From the seventh day in a month, every further day costs nothing. Each day counts in the month it falls in; the night until 6:00 belongs to the day before. An event from 30 December to 2 January is therefore 2 days in December and 2 in January. If you already paid for something in that month, the payment dialog takes it into account and shows the split per month; if the month is already fully paid, you unlock the next event without payment (“covered by the monthly cap”). The starter bonus applies to the capped amount. If you cancel within the deadline, you get a proportional refund: the amount by which your monthly total drops without the event – the dialog shows it beforehand.',
+    },
+  },
   // KASSENMELDUNG: Text gilt nur, wenn die Kassenmeldung in Produktion an
   // ist (KASSENMELDUNG_PLUGIN_URL/_SECRET gesetzt, ELSTER_MODE=production).
   // Bleibt sie zum Release aus, diesen Eintrag vor der Promotion durch den

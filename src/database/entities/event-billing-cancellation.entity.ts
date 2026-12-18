@@ -92,6 +92,20 @@ export class EventBillingCancellation extends BaseEntity {
   @Column({ type: 'decimal', precision: 10, scale: 2 })
   amount: number;
 
+  /**
+   * Monatsdeckel: beim Storno einbehalten, weil uebrige Freischaltungen im
+   * selben Monat ohne diese mehr kosten wuerden (anteilige Erstattung).
+   * `null` ohne Einbehalt.
+   */
+  @Column({
+    name: 'cap_retained',
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    nullable: true,
+  })
+  capRetained: number | null;
+
   @Column({ type: 'varchar', length: 3, default: 'EUR' })
   currency: string;
 
