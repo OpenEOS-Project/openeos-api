@@ -142,3 +142,70 @@ describe('EventsShopPublicController.getShop — legal information', () => {
     expect(JSON.stringify(data)).not.toContain('sup_sk_live_secret');
   });
 });
+
+describe('EventsShopPublicController.getShop — online payment', () => {
+  const event = {
+    id: '2ef07d24-536b-4209-9248-afa3e260e934',
+    organizationId: 'org-1',
+    name: 'Sommerfest',
+    status: 'active',
+    startDate: new Date('2026-10-24T08:00:00Z'),
+    endDate: new Date('2026-10-24T20:00:00Z'),
+    settings: { shop: { enabled: true } },
+  };
+
+  async function shopFor(organization: Record<string, unknown>) {
+    const controller = new EventsShopPublicController(
+      { findOne: () => Promise.resolve(event) } as never,
+      { findOne: () => Promise.resolve(organization) } as never,
+      undefined as never,
+      undefined as never,
+      {
+        platformLegal: {
+          imprintUrl: null,
+          privacyUrl: null,
+          contactEmail: null,
+          reportUrl: null,
+        },
+      } as never,
+    );
+    const { data } = await controller.getShop(event.id);
+    return data.shop;
+  }
+
+  it('is available with SumUp enabled and configured', async () => {
+    const shop = await shopFor({
+      name: 'TSV',
+      operatingMode: 'cashless',
+      settings: {
+        integrations: { sumup: { enabled: true } },
+        sumup: { apiKey: 'sup_sk_x', merchantCode: 'MC1' },
+      },
+    });
+    expect(shop.onlinePaymentAvailable).toBe(true);
+    expect(shop.onlineOrderingAvailable).toBe(true);
+  });
+
+  it('is not available without SumUp, while the menu stays orderable', async () => {
+    const shop = await shopFor({
+      name: 'TSV',
+      operatingMode: 'full',
+      settings: {},
+    });
+    expect(shop.onlinePaymentAvailable).toBe(false);
+    expect(shop.onlineOrderingAvailable).toBe(true);
+  });
+
+  it('is not available in „Nur Bons“', async () => {
+    const shop = await shopFor({
+      name: 'TSV',
+      operatingMode: 'orders_only',
+      settings: {
+        integrations: { sumup: { enabled: true } },
+        sumup: { apiKey: 'sup_sk_x', merchantCode: 'MC1' },
+      },
+    });
+    expect(shop.onlinePaymentAvailable).toBe(false);
+    expect(shop.onlineOrderingAvailable).toBe(false);
+  });
+});

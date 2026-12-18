@@ -46,6 +46,27 @@ export function isIntegrationEnabled(
 }
 
 /**
+ * Kann der Shop online bezahlen lassen? SumUp eingeschaltet und mit
+ * API-Schluessel und Haendlernummer eingerichtet — dieselben Bedingungen,
+ * an denen das Anlegen eines SumUp-Checkouts sonst scheitert
+ * (403 INTEGRATION_DISABLED, 400 SUMUP_NOT_CONFIGURED).
+ */
+export function isSumupOnlineConfigured(
+  settings: object | null | undefined,
+): boolean {
+  if (!isIntegrationEnabled(settings, 'sumup')) return false;
+  const sumup = (
+    settings as { sumup?: { apiKey?: unknown; merchantCode?: unknown } }
+  ).sumup;
+  return (
+    typeof sumup?.apiKey === 'string' &&
+    sumup.apiKey.length > 0 &&
+    typeof sumup.merchantCode === 'string' &&
+    sumup.merchantCode.length > 0
+  );
+}
+
+/**
  * Weist jeden Aufruf einer ausgeschalteten Integration mit 403 ab.
  *
  * Die Pruefung gehoert an den Endpunkt und nicht nur in die Oberflaeche:
