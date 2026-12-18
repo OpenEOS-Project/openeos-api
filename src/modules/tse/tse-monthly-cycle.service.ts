@@ -701,8 +701,8 @@ export class TseMonthlyCycleService {
   // ---------------------------------------- Storno einer Freischaltung
 
   /**
-   * Bezahlte Veranstaltungen (ausser `excludeEventId`), die eine TSE der
-   * Organisation jetzt noch brauchen (`eventsNeedingTse`: laufender Monat
+   * Bezahlte Veranstaltungen mit Cloud-TSE (`tse_included`, ausser
+   * `excludeEventId`), die eine TSE der Organisation jetzt noch brauchen (`eventsNeedingTse`: laufender Monat
    * oder Fenster TSE_KEEP_WINDOW_MONTHS).
    */
   async eventsNeedingTse(
@@ -711,7 +711,9 @@ export class TseMonthlyCycleService {
     excludeEventId: string | null = null,
   ): Promise<PaidEventSpan[]> {
     const events = (
-      await this.units.qualifyingEvents(organizationId, now)
+      await this.units.qualifyingEvents(organizationId, now, {
+        tseIncluded: true,
+      })
     ).filter((event) => event.id !== excludeEventId);
     return eventsNeedingTse(
       events,

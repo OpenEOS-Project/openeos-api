@@ -162,7 +162,7 @@ export class LegalAnnouncementsService {
         code: ErrorCodes.NOT_FOUND,
         reason: ErrorReasons.LEGAL_TEXTS_DISABLED,
         message:
-          'Auf dieser Installation gibt es keine Rechtstexte von LUXCODE.',
+          'Auf dieser Installation gibt es keine Rechtstexte von LUXCODE by Lukas Lukic-Spitznagel.',
       });
     }
     return config;

@@ -37,6 +37,7 @@ import { PlatformSettingsService } from '../platform-settings/platform-settings.
 import { GatewayService } from '../gateway/gateway.service';
 import type { FreeCancellationPolicy } from '../tse/tse-free-cancellation';
 import { TseMonthlyCycleService } from '../tse/tse-monthly-cycle.service';
+import { TseAutoActivationService } from '../tse/tse-auto-activation.service';
 import { AuditActor, BillingAuditService } from './billing-audit.service';
 import {
   EventInvoiceSummary,
@@ -273,6 +274,10 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
        Veranstaltung sie braucht (Tests ohne TSE-Modul lassen es weg). */
     @Optional()
     private readonly tseCycle?: TseMonthlyCycleService,
+    /* Optional: die beim Kauf automatisch eingeschaltete Integration
+       wieder ausschalten (TseAutoActivationService.onEventUnlockCancelled). */
+    @Optional()
+    private readonly tseAuto?: TseAutoActivationService,
   ) {}
 
   private timezoneOf(organization: Organization | null): string {
@@ -894,6 +899,17 @@ export class EventUnlockCancellationService implements FreeCancellationPolicy {
     cancellation: EventBillingCancellation,
     now: Date,
   ): Promise<void> {
+    if (this.tseAuto) {
+      // Wirft nie. Laeuft eine TSE, bleibt die Integration an (Monatslauf).
+      await this.tseAuto.onEventUnlockCancelled(
+        {
+          organizationId: event.organizationId,
+          eventId: event.id,
+          eventName: event.name,
+        },
+        now,
+      );
+    }
     if (!this.tseCycle) return;
     try {
       await this.tseCycle.onEventUnlockCancelled(

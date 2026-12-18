@@ -1197,7 +1197,7 @@
     },
     "/api/organizations/{id}/tse/deactivate": {
       "post": {
-        "description": "Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.",
+        "description": "Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED); läuft gerade eine Veranstaltung mit Cloud-TSE, zusätzlich `confirmRunningEvent: true` (sonst 409 TSE_DEACTIVATION_EVENT_RUNNING, `params.events` und `params.eventNames`). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.",
         "operationId": "tse_deactivate",
         "parameters": [
           {
@@ -1724,7 +1724,7 @@
     },
     "/api/legal/versions": {
       "get": {
-        "description": "Aktuelle Fassungen (Datum der „Stand“-Zeile) mit Links auf die Website, die Archiv-Adresse der Fassung und das PDF. `enabled` ist bei eigenständigem Betrieb false — dort gelten die Texte von LUXCODE nicht. `platform`: Impressum und Datenschutz des Plattformbetreibers für öffentliche Seiten ohne Verein (z. B. Startseite des Shops); `null` = nicht anzeigen. `tseConditions`: Einsatzbedingungen der Cloud-TSE (Umgebungsschutzkonzept; `url`, `text`), nur wenn die Cloud-TSE verfügbar ist, sonst `null`.",
+        "description": "Aktuelle Fassungen (Datum der „Stand“-Zeile) mit Links auf die Website, die Archiv-Adresse der Fassung und das PDF. `enabled` ist bei eigenständigem Betrieb false — dort gelten die Texte von LUXCODE by Lukas Lukic-Spitznagel nicht. `platform`: Impressum und Datenschutz des Plattformbetreibers für öffentliche Seiten ohne Verein (z. B. Startseite des Shops); `null` = nicht anzeigen. `tseConditions`: Einsatzbedingungen der Cloud-TSE (Umgebungsschutzkonzept; `url`, `text`), nur wenn die Cloud-TSE verfügbar ist, sonst `null`.",
         "operationId": "legal_getVersions",
         "parameters": [],
         "responses": {
@@ -1843,7 +1843,7 @@
     },
     "/api/organizations/{id}/legal/elster": {
       "get": {
-        "description": "Angaben für die Mitteilung nach § 146a Abs. 4 AO: Software, Hersteller, Version, Seriennummer der Kasse (`OEOS-…`), Betriebsstätten (Anschrift der Organisation und abweichende Festorte der Veranstaltungen, je mit Veranstaltungen und TSEs), Steuernummer (auch im 13-stelligen ELSTER-Format mit Bundesland und Finanzamtsnummer), W-IdNr., Auftrag zur Übermittlung, fehlende Angaben (`missing`) und je Cloud-TSE Seriennummer, Zertifizierungs-ID, Zertifikat, Inbetriebnahme und Außerbetriebnahme.",
+        "description": "Angaben für die Mitteilung nach § 146a Abs. 4 AO: Software, Hersteller, Version, Seriennummer der Kasse (`OEOS-…`), Betriebsstätten (Anschrift der Organisation und abweichende Festorte der Veranstaltungen, je mit Veranstaltungen und TSEs), Steuernummer (auch im 13-stelligen ELSTER-Format mit Bundesland und Finanzamtsnummer), W-IdNr., Auftrag zur Übermittlung (mit `automatic`: automatische Kassenmeldung eingerichtet), fehlende Angaben (`missing`) und je Cloud-TSE Seriennummer, Zertifizierungs-ID, Zertifikat, Inbetriebnahme und Außerbetriebnahme.",
         "operationId": "legalElster_get",
         "parameters": [
           {
@@ -1875,7 +1875,7 @@
     },
     "/api/organizations/{id}/legal/tax-notification-mandate": {
       "get": {
-        "description": "Stand des Auftrags an OpenEOS, die Mitteilung über elektronische Aufzeichnungssysteme zu übermitteln: `status` (`none` | `granted` | `revoked`), aktueller Text mit Fassung (`version`, `text`) und Verlauf (wer, wann, Fassung, Kontext).",
+        "description": "Stand des Auftrags an LUXCODE by Lukas Lukic-Spitznagel (Betreiber von OpenEOS), die Mitteilung über elektronische Aufzeichnungssysteme zu übermitteln: `status` (`none` | `granted` | `revoked`), aktueller Text mit Fassung (`version`, `text`), Verlauf (wer, wann, Fassung, Kontext) und `automatic` – ob die automatische Kassenmeldung auf diesem Server eingerichtet ist (sonst meldet der Verein selbst in „Mein ELSTER“).",
         "operationId": "legalElster_mandate",
         "parameters": [
           {
@@ -9719,6 +9719,30 @@
         ]
       }
     },
+    "/api/public/shop/table-codes/{code}": {
+      "get": {
+        "operationId": "eventsShopPublic_resolveTableCode",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Resolve a table QR code to its shop event and table",
+        "tags": [
+          "Shop (Public)"
+        ]
+      }
+    },
     "/api/public/shop/{eventId}/categories": {
       "get": {
         "operationId": "eventsShopPublic_getCategories",
@@ -9969,6 +9993,7 @@
     },
     "/api/organizations/{organizationId}/events/{eventId}/billing": {
       "get": {
+        "description": "`masterData`: Pflichtangaben vor dem Kauf (`missing`, `missingWithTse`), Stand des Auftrags zur Übermittlung (`mandate`) und `kassenmeldung.automatic` – ob OpenEOS die Mitteilung nach § 146a Abs. 4 AO auf diesem Server automatisch übermittelt. Ohne automatische Kassenmeldung wird der Auftrag nicht verlangt; der Verein meldet selbst in „Mein ELSTER“.",
         "operationId": "eventBilling_getBillingInfo",
         "parameters": [
           {
@@ -10094,7 +10119,7 @@
     },
     "/api/organizations/{organizationId}/events/{eventId}/checkout": {
       "post": {
-        "description": "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut).",
+        "description": "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut) – nur mit automatischer Kassenmeldung (`masterData.kassenmeldung.automatic`), sonst wird der Auftrag nicht verlangt.",
         "operationId": "eventBilling_createCheckout",
         "parameters": [
           {
@@ -19778,6 +19803,37 @@
         ]
       }
     },
+    "/api/organizations/{id}/tax-office-notifications/attention": {
+      "get": {
+        "description": "Für den Hinweis im Dashboard: Wie viele Mitteilungen warten auf Angaben des Vereins (`waiting`), was fehlt (`missing`: `legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `legalForm`, `notices` = Datenschutzhinweise der Steuerverwaltung), früheste Frist (`dueAt`) und die Seite zum Nachtragen (`path`). Ohne automatische Kassenmeldung immer `waiting: 0`. Gesperrt mangels Auftrag zählt nicht – dann meldet der Verein selbst.",
+        "operationId": "taxOfficeNotifications_attention",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Notifications waiting for data from the organization (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
     "/api/organizations/{id}/tax-office-notifications/notices/acknowledge": {
       "post": {
         "description": "Bestätigt die Kenntnisnahme der Hinweise (z. B. Datenschutz-Informationen der Steuerverwaltung) in der angezeigten Fassung. Gespeichert werden Benutzer, Zeitpunkt, IP-Adresse, Browser, Fassung und Prüfsumme. 400 `TAX_OFFICE_NOTICE_OUTDATED`, wenn sich der Text geändert hat.",
@@ -24037,6 +24093,10 @@
             "type": "boolean",
             "description": "Muss `true` sein: das Deaktivieren ist endgültig."
           },
+          "confirmRunningEvent": {
+            "type": "boolean",
+            "description": "Zweite Bestätigung, wenn gerade eine Veranstaltung mit Cloud-TSE läuft (Bargeld ist danach sofort gesperrt). Ohne sie 409 TSE_DEACTIVATION_EVENT_RUNNING mit `params.events` und `params.eventNames`."
+          },
           "reason": {
             "type": "string",
             "description": "Grund (Protokoll, Verfahrensdokumentation)"
@@ -27624,10 +27684,15 @@
             "example": "550e8400-e29b-41d4-a716-446655440000",
             "description": "ID des zugehörigen Events"
           },
+          "tableId": {
+            "type": "string",
+            "example": "550e8400-e29b-41d4-a716-446655440000",
+            "description": "Tisch aus Verwaltung → Tische (für Tisch-QR-Codes). Gesetzt, gilt seine Bezeichnung als Tischnummer."
+          },
           "tableNumber": {
             "type": "string",
             "example": "T5",
-            "description": "Tischnummer (für Tisch-QR-Codes)"
+            "description": "Tischnummer (für Tisch-QR-Codes ohne `tableId`; passt sie zu einem Tisch, wird er verknüpft)"
           },
           "name": {
             "type": "string",
@@ -27645,7 +27710,14 @@
           "count": {
             "type": "number",
             "example": 10,
-            "description": "Anzahl der zu erstellenden QR-Codes"
+            "description": "Anzahl der zu erstellenden QR-Codes (nummeriert, ohne `tableIds`)"
+          },
+          "tableIds": {
+            "description": "Je ein Tisch-QR-Code für diese Tische (Verwaltung → Tische). Tische, die schon einen aktiven Code für dieselbe Veranstaltung haben, werden übersprungen.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "type": {
             "type": "string",
@@ -27674,7 +27746,6 @@
           }
         },
         "required": [
-          "count",
           "type"
         ]
       },

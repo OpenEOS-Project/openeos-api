@@ -5,7 +5,11 @@ import {
 } from '../../database/entities/print-job.entity';
 import { User } from '../../database/entities/user.entity';
 import { Organization } from '../../database/entities/organization.entity';
-import { withPaymentLabel, withTseBlock } from './builtin-templates';
+import {
+  withIssuerBlock,
+  withPaymentLabel,
+  withTseBlock,
+} from './builtin-templates';
 import { fakeReferenceDb } from '../../common/utils/organization-references.fake-spec';
 import {
   PrintJobsService,
@@ -672,7 +676,9 @@ describe('PrintJobsService.agentTemplates', () => {
     const { service, findOne } = serviceFor(org);
     const map = await service.agentTemplates(ORG);
     expect(map.receipt).toBe(
-      withTseBlock(withPaymentLabel(designed.template.generatedTemplate)),
+      withTseBlock(
+        withIssuerBlock(withPaymentLabel(designed.template.generatedTemplate)),
+      ),
     );
     expect(findOne).toHaveBeenCalledWith(Organization, {
       where: { id: ORG },

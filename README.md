@@ -423,6 +423,7 @@ Die vollständige, kommentierte Liste steht in `.env.example` (Entwicklung) und 
 | `TRUST_PROXY` | Vertrauenswürdige Reverse-Proxys für X-Forwarded-For (Hop-Anzahl, IPs/CIDRs oder `false`) | loopback, linklocal, uniquelocal |
 | `UPLOAD_DIR` | Upload-Verzeichnis — muss dem Container-Nutzer (uid 1001) gehören, siehe „Uploads“ | ./uploads |
 | `PRIVATE_STORAGE_DIR` | Private Ablage (Speisekarten-Importe, TSE-Exporte, DSFinV-K-Archiv), nie ausgeliefert, nicht im Upload-Verzeichnis; im Container eigenes Volume, uid 1001 — siehe „Private Ablage“ | Nachbar von `UPLOAD_DIR` (`./private`) |
+| `ARCHIVE_S3_ENDPOINT` / `_REGION` / `_BUCKET` / `_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` / `_FORCE_PATH_STYLE` / `_PREFIX`, `ARCHIVE_RETENTION_YEARS`, `ARCHIVE_OBJECT_LOCK`, `ARCHIVE_KEEP_LOCAL` | Langzeitarchiv in S3-kompatiblem Objektspeicher, siehe „Langzeitarchiv“ und [docs/archive.md](docs/archive.md) | aus |
 | `REDIS_PASSWORD` | Redis-Passwort (optional) | – |
 | `PIN_PEPPER` | Pepper der Kassen-PINs (Mitglieder und Bedienungen); leer: abgeleitet aus `TWO_FACTOR_ENCRYPTION_KEY`. Vor der ersten PIN setzen, ein Wechsel macht alle PINs ungültig | – |
 | `WAITERS_PER_ORGANIZATION_LIMIT` | Höchstzahl Bedienungen je Organisation; 0 = unbegrenzt | 200 |
@@ -476,6 +477,8 @@ Die vollständige, kommentierte Liste steht in `.env.example` (Entwicklung) und 
 | `TSE_COMING_SOON` | `true`: ohne eingerichteten Provider kündigt die gehostete Installation die Cloud-TSE als „Bald verfügbar“ an (`availability: 'coming_soon'`); eigene Installationen ignorieren den Wert | false |
 | `TSE_LIFECYCLE` | `monthly` (TSE läuft für den Monat der Veranstaltung, Abmeldung am letzten Tag 20:00 Berlin; `per_event` = alter Name) oder `persistent` (TSE bleibt aktiv) | monthly |
 | `TSE_KEEP_WINDOW_MONTHS` | Nur `monthly`: TSE zum Monatsende behalten, wenn die nächste bezahlte Veranstaltung in einem der nächsten N Kalendermonate beginnt (z. B. 10 € Aktivierung vs. 3,90 €/Monat; die Leermonate trägt der Betreiber). 1 = nur Folgemonat, 0 = nie, max. 12 | 3 |
+| `TSE_STORAGE_WARN_PERCENT` / `TSE_STORAGE_EXPORT_PERCENT` | Speicher der TSE alle 10 min prüfen: ab N % Hinweis an Betreiber und Vereins-Admins (einmal je Füllung), ab N % vorgezogener Export über den normalen Exportablauf (nie zwei zugleich, 30 min Abstand). 0 = aus | 60 / 75 |
+| `TSE_LOW_CREDIT_THRESHOLD` | Täglich 8 Uhr: Warnung an den Betreiber (`ADMIN_NOTIFY_EMAIL`), wenn das TSE-Plugin (`credit_info`) nur noch so viele TSE-Anlagen meldet; erneut nur bei weiter sinkendem Guthaben oder nach 7 Tagen. Eine endgültig gescheiterte TSE-Anlage meldet sich zusätzlich (entprellt, 24 h) beim Betreiber | 5 |
 | `TSE_ENCRYPTION_KEY` | Schlüssel für die Access Tokens der TSEs (leer: `TWO_FACTOR_ENCRYPTION_KEY`) — sichern! | – |
 | `TSE_EXPORT_DIR` | Ablage der TAR-Exporte und des DSFinV-K-Archivs (nicht öffentlich, nie im Upload-Verzeichnis) | `PRIVATE_STORAGE_DIR/tse-exports` |
 | `TSE_TX_TIMEOUT_MS` / `TSE_SIGN_BUDGET_MS` / `TSE_ADMIN_TIMEOUT_MS` | Zeitlimit je Transaktionsaufruf / Gesamtbudget je Vorgang / Verwaltung | 5000 / 8000 / 15000 |
@@ -1162,6 +1165,23 @@ Namensteil.
 - **Ausgeliefert** wird unter `/uploads/` nur `/<uuid>/<kategorie>/<datei>`
   (Bilder der Organisationen und Benutzer); alles andere beantwortet die API
   nach Dekodieren und Normalisieren des Pfads mit 404.
+
+## Langzeitarchiv (optional)
+
+TSE-Exporte, DSFinV-K-Exporte der Kassenabschlüsse und die Protokolle der
+Kassenmeldung kann die API zusätzlich in einen S3-kompatiblen
+Objektspeicher (IONOS, AWS, Hetzner, MinIO, …) legen: mit SHA-256-Prüfung,
+Object Lock (WORM, `compliance` oder `governance`) bis zum Ende der
+Aufbewahrungsfrist und einer Zeile je Datei in `archive_objects`
+(Organisation, Veranstaltung, Zeitraum, Art, Prüfsumme, Schlüssel,
+`uploaded_at`, `retain_until`). Ein Lauf alle 10 Minuten holt auch alle
+vorhandenen Dateien nach (Backfill) und wiederholt Fehlschläge mit
+wachsendem Abstand. Downloads lesen zuerst die lokale Datei, sonst die
+Kopie im Archiv. Lokale Dateien bleiben, außer `ARCHIVE_KEEP_LOCAL=false`.
+
+Aus, solange `ARCHIVE_S3_*` leer ist. Einrichtung (Bucket **mit Object Lock
+anlegen** — nachträglich nicht möglich), Variablen und Betrieb:
+[docs/archive.md](docs/archive.md).
 
 ## Datenbank-Änderungen: abwärtskompatibel (expand/contract)
 

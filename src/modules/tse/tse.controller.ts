@@ -33,7 +33,7 @@ import {
 import { businessDayRange } from '../dsfinvk/dsfinvk-master';
 import { TseExportService } from './tse-export.service';
 import { TseSigningService } from './tse-signing.service';
-import { TseStatusService, unitView } from './tse-status.service';
+import { TseStatusService, unitViewFor } from './tse-status.service';
 import { TseUnitService } from './tse-unit.service';
 
 function meta(request: Request) {
@@ -87,7 +87,7 @@ export class TseController {
     @Req() request: Request,
   ) {
     const unit = await this.units.requestCreation(id, user, dto, meta(request));
-    return { data: unitView(unit) };
+    return { data: unitViewFor(unit, user) };
   }
 
   @Post('deactivate')
@@ -95,7 +95,7 @@ export class TseController {
   @ApiOperation({
     summary: 'Deactivate the Cloud-TSE permanently (admins, confirm required)',
     description:
-      'Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.',
+      'Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED); läuft gerade eine Veranstaltung mit Cloud-TSE, zusätzlich `confirmRunningEvent: true` (sonst 409 TSE_DEACTIVATION_EVENT_RUNNING, `params.events` und `params.eventNames`). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.',
   })
   async deactivate(
     @Param('id', ParseUUIDPipe) id: string,
@@ -111,7 +111,7 @@ export class TseController {
     );
     // Den automatischen Abschlussexport gleich abholen (sonst im naechsten Lauf).
     void this.exports.collectById(unit.id, 'deactivation');
-    return { data: unitView(unit) };
+    return { data: unitViewFor(unit, user) };
   }
 
   @Get('exports')
@@ -189,7 +189,10 @@ export class TseController {
       'X-Checksum-SHA256': file.sha256,
       'Cache-Control': 'no-store',
     });
-    return new StreamableFile(this.exports.stream(file.path), {
+    if (file.data) {
+      return new StreamableFile(file.data, { length: file.data.length });
+    }
+    return new StreamableFile(this.exports.stream(file.path!), {
       length: file.sizeBytes,
     });
   }

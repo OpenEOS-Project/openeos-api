@@ -168,7 +168,7 @@ export function legalAnnouncementMail(input: AnnouncementMailInput): {
           avvAnnex
             ? `Dein Widerspruchsrecht: ${aufzaehlung(agbArt.map((d) => SUBJECT_LABELS[d]))}`
             : 'Dein Widerspruchsrecht',
-          `Für dein bestehendes Kundenkonto gelten ${welche} als angenommen, wenn du ihnen nicht innerhalb von sechs Wochen nach Zugang dieser Mitteilung in Textform widersprichst, z. B. per E-Mail an ${kontakt}. Widersprichst du, wird der Vertrag zu den bisherigen Bedingungen fortgesetzt; LUXCODE kann ihn in diesem Fall mit einer Frist von einem Monat zum Monatsende kündigen. Den Vertrag über dein Kundenkonto kannst du außerdem jederzeit in Textform kündigen. Für Buchungen ab dem ${escapeHtml(datum)} gelten die neuen Fassungen.`,
+          `Für dein bestehendes Kundenkonto gelten ${welche} als angenommen, wenn du ihnen nicht innerhalb von sechs Wochen nach Zugang dieser Mitteilung in Textform widersprichst, z. B. per E-Mail an ${kontakt}. Widersprichst du, wird der Vertrag zu den bisherigen Bedingungen fortgesetzt; LUXCODE by Lukas Lukic-Spitznagel kann ihn in diesem Fall mit einer Frist von einem Monat zum Monatsende kündigen. Den Vertrag über dein Kundenkonto kannst du außerdem jederzeit in Textform kündigen. Für Buchungen ab dem ${escapeHtml(datum)} gelten die neuen Fassungen.`,
           true,
         ),
       );
@@ -179,7 +179,7 @@ export function legalAnnouncementMail(input: AnnouncementMailInput): {
           agbArt.length
             ? 'Dein Widerspruchsrecht: Auftragsverarbeitungsvertrag'
             : 'Dein Widerspruchsrecht',
-          `Am Auftragsverarbeitungsvertrag ändern sich nur Anhang B (Unterauftragsverarbeiter) bzw. Anhang C (technische und organisatorische Maßnahmen); dafür gilt das Verfahren nach Ziffer 6.3 des Auftragsverarbeitungsvertrags. Du kannst der Änderung innerhalb von vier Wochen nach Zugang dieser Mitteilung in Textform widersprechen, z. B. per E-Mail an ${kontakt}. Widersprichst du nicht fristgerecht, gilt die Änderung als genehmigt. Widersprichst du, bemühen wir uns gemeinsam um eine einvernehmliche Lösung; gelingt sie nicht innerhalb von zwei Wochen nach deinem Widerspruch, kann jede Seite den Nutzungsvertrag mit einer Frist von einem Monat zum Monatsende kündigen (Ziffer 6.4). Im Voraus gezahlte Vergütung für die Zeit nach dem Vertragsende erstattet LUXCODE; bis dahin setzt LUXCODE einen neuen Unterauftragsverarbeiter für deine Daten nicht ein, soweit das technisch möglich ist.`,
+          `Am Auftragsverarbeitungsvertrag ändern sich nur Anhang B (Unterauftragsverarbeiter) bzw. Anhang C (technische und organisatorische Maßnahmen); dafür gilt das Verfahren nach Ziffer 6.3 des Auftragsverarbeitungsvertrags. Du kannst der Änderung innerhalb von vier Wochen nach Zugang dieser Mitteilung in Textform widersprechen, z. B. per E-Mail an ${kontakt}. Widersprichst du nicht fristgerecht, gilt die Änderung als genehmigt. Widersprichst du, bemühen wir uns gemeinsam um eine einvernehmliche Lösung; gelingt sie nicht innerhalb von zwei Wochen nach deinem Widerspruch, kann jede Seite den Nutzungsvertrag mit einer Frist von einem Monat zum Monatsende kündigen (Ziffer 6.4). Im Voraus gezahlte Vergütung für die Zeit nach dem Vertragsende erstattet LUXCODE by Lukas Lukic-Spitznagel; bis dahin setzen wir einen neuen Unterauftragsverarbeiter für deine Daten nicht ein, soweit das technisch möglich ist.`,
           true,
         ),
       );

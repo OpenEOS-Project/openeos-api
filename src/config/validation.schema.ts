@@ -258,6 +258,10 @@ export const validationSchema = Joi.object({
   // (Standard 3 = Breakeven 10 € Aktivierung vs. 3,90 €/Monat; 1 = nur
   // Folgemonat, 0 = nie).
   TSE_KEEP_WINDOW_MONTHS: Joi.number().integer().min(0).max(12).empty(''),
+  // Speicher der TSE: Hinweis ab N % (Standard 60), vorgezogener Export ab
+  // N % (Standard 75); 0 = aus (tse-storage-monitor.service.ts).
+  TSE_STORAGE_WARN_PERCENT: Joi.number().integer().min(0).max(99).empty(''),
+  TSE_STORAGE_EXPORT_PERCENT: Joi.number().integer().min(0).max(99).empty(''),
   TSE_ENCRYPTION_KEY: Joi.string().allow(''),
   TSE_EXPORT_DIR: Joi.string().allow(''),
   // Private Ablage (Speisekarten-Importe, TSE-Exporte, DSFinV-K-Archiv);
@@ -266,6 +270,23 @@ export const validationSchema = Joi.object({
   TSE_TX_TIMEOUT_MS: Joi.number().integer().min(500).max(60000).empty(''),
   TSE_SIGN_BUDGET_MS: Joi.number().integer().min(500).max(120000).empty(''),
   TSE_ADMIN_TIMEOUT_MS: Joi.number().integer().min(1000).max(300000).empty(''),
+
+  // Langzeitarchiv in S3-kompatiblem Objektspeicher (docs/archive.md).
+  // Aus, solange Endpoint, Bucket und Schluessel leer sind.
+  ARCHIVE_S3_ENDPOINT: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .allow(''),
+  ARCHIVE_S3_REGION: Joi.string().allow(''),
+  ARCHIVE_S3_BUCKET: Joi.string().allow(''),
+  ARCHIVE_S3_ACCESS_KEY_ID: Joi.string().allow(''),
+  ARCHIVE_S3_SECRET_ACCESS_KEY: Joi.string().allow(''),
+  ARCHIVE_S3_FORCE_PATH_STYLE: Joi.boolean().empty(''),
+  ARCHIVE_S3_PREFIX: Joi.string().allow(''),
+  ARCHIVE_RETENTION_YEARS: Joi.number().integer().min(1).max(30).empty(''),
+  ARCHIVE_OBJECT_LOCK: Joi.string()
+    .valid('compliance', 'governance', 'off')
+    .empty(''),
+  ARCHIVE_KEEP_LOCAL: Joi.boolean().empty(''),
 
   // Empfänger für Support-Nachrichten und Kontaktanfragen (optional)
   SUPPORT_NOTIFY_EMAIL: Joi.string().allow('').default(''),

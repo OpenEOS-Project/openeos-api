@@ -106,6 +106,7 @@ export function headerBlocks(
   org: ReceiptDocument['organization'],
 ): ReceiptBlock[] {
   const out: ReceiptBlock[] = [{ type: 'heading', text: org.name }];
+  if (org.legalName) out.push({ type: 'center', text: org.legalName });
   if (org.address) out.push({ type: 'center', text: org.address });
   if (org.phone) out.push({ type: 'center', text: `Tel: ${org.phone}` });
   if (org.vatNumber) out.push({ type: 'center', text: org.vatNumber });

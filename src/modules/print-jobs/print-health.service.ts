@@ -355,6 +355,7 @@ export class PrintHealthService {
     };
     add(device.settings?.defaultPrinterId);
     add(orderFlow?.kitchenTicketPrinting?.printerId);
+    add(orderFlow?.kitchenTicketPrinting?.guestPrinterId);
     add(orderFlow?.receiptPrinting?.printerId);
     add(orderFlow?.orderTicketPrinting?.printerId);
 

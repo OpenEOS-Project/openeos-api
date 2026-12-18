@@ -230,6 +230,38 @@ describeWithDb('Tax office notification data (database)', () => {
     });
   });
 
+  it('a mandate granted under an earlier wording stays effective; confirming the new wording adds a row', async () => {
+    const o = await org({});
+    const u = await user();
+    // Fassung 2026-11-30 („OpenEOS übermittelt …“), vor dem Wechsel auf LUXCODE.
+    await ds.query(
+      `INSERT INTO tax_notification_mandates (organization_id, action, version, text, context, user_id, user_email)
+       VALUES ($1, 'granted', '2026-11-30', 'OpenEOS übermittelt die Mitteilung …', 'purchase', $2, $3)`,
+      [o, u.id, u.email],
+    );
+    expect(TAX_NOTIFICATION_MANDATE_VERSION).not.toBe('2026-11-30');
+    expect(TAX_NOTIFICATION_MANDATE_TEXT).toMatch(
+      /^LUXCODE by Lukas Lukic-Spitznagel \(Betreiber von OpenEOS\) übermittelt/,
+    );
+    expect(await mandates.statusOf(o)).toBe('granted');
+    const view = await mandates.view(o);
+    expect(view.current?.version).toBe('2026-11-30');
+    expect(view.version).toBe(TAX_NOTIFICATION_MANDATE_VERSION);
+
+    await mandates.record(o, u, {
+      grant: true,
+      version: TAX_NOTIFICATION_MANDATE_VERSION,
+      context: 'settings',
+    });
+    const after = await mandates.view(o);
+    expect(after.status).toBe('granted');
+    expect(after.history.map((h) => h.version)).toEqual([
+      TAX_NOTIFICATION_MANDATE_VERSION,
+      '2026-11-30',
+    ]);
+    expect(after.current?.text).toBe(TAX_NOTIFICATION_MANDATE_TEXT);
+  });
+
   it('ELSTER data: tax number in ELSTER format, establishments per venue, missing data', async () => {
     const o = await org({
       legalName: 'Musikverein Harmonie e.V.',

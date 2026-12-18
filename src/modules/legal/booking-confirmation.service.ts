@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -9,6 +9,7 @@ import { TseUnit } from '../../database/entities/tse-unit.entity';
 import { EmailService } from '../email/email.service';
 import { softwareFacts } from './legal-elster.service';
 import { LegalService } from './legal.service';
+import { TaxNotificationMandateService } from './tax-notification-mandate.service';
 import {
   emergencyPhoneTelUri,
   normalizeEmergencyPhone,
@@ -32,7 +33,19 @@ export class BookingConfirmationService {
     private readonly emailService: EmailService,
     private readonly legal: LegalService,
     private readonly configService: ConfigService,
+    /* Optional: ohne Dienst steht in der Mail der Weg ueber „Mein ELSTER“. */
+    @Optional()
+    private readonly mandates?: TaxNotificationMandateService,
   ) {}
+
+  /**
+   * Uebermittelt OpenEOS die Mitteilung fuer diese Organisation? Nur mit
+   * automatischer Kassenmeldung und erteiltem Auftrag.
+   */
+  private async automaticNotification(organizationId: string) {
+    if (!this.mandates?.automatic) return false;
+    return (await this.mandates.statusOf(organizationId)) === 'granted';
+  }
 
   /** An wen: Rechnungs-E-Mail der Organisation, sonst alle Admins. */
   private async recipients(organization: Organization): Promise<string[]> {
@@ -72,6 +85,8 @@ export class BookingConfirmationService {
       const emergencyPhone = phone
         ? { phone, telUri: emergencyPhoneTelUri(phone) }
         : null;
+      const automatic =
+        withTse && (await this.automaticNotification(organization.id));
       const recipients = await this.recipients(organization);
       for (const to of recipients) {
         await this.emailService.sendEventBookingConfirmationEmail({
@@ -103,6 +118,7 @@ export class BookingConfirmationService {
                       activatedAt: unit.activatedAt,
                     }
                   : null,
+                automatic,
               }
             : null,
           emergencyPhone,

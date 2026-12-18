@@ -45,6 +45,42 @@ describe('receipt header address', () => {
     ).toBe('Hauptstr. 1, Musterstadt');
   });
 
+  it('takes the address from the master data (contact first, like DSFinV-K)', () => {
+    const block = organizationPrintBlock({
+      name: 'TSE-Test Verein',
+      settings: {
+        legalName: 'TSE-Test Verein e. V.',
+        contact: {
+          email: 'x@y.de',
+          address: 'Festplatz 3',
+          zipCode: '54321',
+          city: 'Feststadt',
+        },
+        address: { street: 'Alt 1', zip: '11111', city: 'Altstadt' },
+      } as never,
+    });
+    expect(block).toEqual({
+      name: 'TSE-Test Verein',
+      legal_name: 'TSE-Test Verein e. V.',
+      address: 'Festplatz 3, 54321 Feststadt',
+      phone: undefined,
+    });
+  });
+
+  it('falls back to settings.address and skips an identical legal name', () => {
+    const block = organizationPrintBlock({
+      name: 'Verein',
+      settings: {
+        legalName: 'Verein',
+        address: { street: 'Hauptstr. 1', zip: '12345', city: 'Musterstadt' },
+      } as never,
+    });
+    expect(JSON.parse(JSON.stringify(block))).toEqual({
+      name: 'Verein',
+      address: 'Hauptstr. 1, 12345 Musterstadt',
+    });
+  });
+
   it('never carries undefined into the print payload', () => {
     const block = organizationPrintBlock({
       name: 'Verein',

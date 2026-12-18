@@ -20,6 +20,7 @@ import { CronLockService } from '../../common/redis/cron-lock.service';
 import { DeploymentService } from '../../common/services/deployment.service';
 import {
   isInsideDir,
+  PRIVATE_TAX_OFFICE_NOTIFICATION_DIR,
   privateStorageFromConfig,
   unguessableSuffix,
 } from '../../common/storage/private-storage';
@@ -39,9 +40,11 @@ import {
 } from '../../database/entities';
 import { EVENT_UNLOCKED_BILLING_STATUSES } from '../../database/entities/event.entity';
 import { TseUnit } from '../../database/entities/tse-unit.entity';
+import { ArchiveService } from '../archive/archive.service';
 import { taxMasterData } from '../dsfinvk/dsfinvk-master';
 import { EmailService } from '../email/email.service';
 import { taxStateOf } from '../events/purchase-master-data';
+import { localDate } from '../tse/tse-dates';
 import { softwareFacts } from '../legal/legal-elster.service';
 import {
   TaxNotificationMandateService,
@@ -57,8 +60,10 @@ import {
 } from './kassenmeldung-plugin.client';
 import {
   decide,
+  invalidCertificationIds,
   isLegalForm,
   planNotifications,
+  resendHashOf,
   type LegalForm,
   type NotificationPayload,
   type PlannedNotification,
@@ -69,7 +74,6 @@ import {
 } from './tax-office-notification.policy';
 
 export const KASSENMELDUNG_PROVIDER = Symbol('KASSENMELDUNG_PROVIDER');
-export const PRIVATE_TAX_OFFICE_NOTIFICATION_DIR = 'tax-office-notifications';
 const PROVIDER_KIND = 'kassenmeldung';
 const OPEN_STATUSES: TaxOfficeNotificationStatus[] = [
   'pending',
@@ -91,13 +95,21 @@ export function backoffMs(attempts: number): number {
 export type BlockedReason =
   | 'mandate_missing'
   | 'notices_unacknowledged'
-  | 'data_incomplete';
+  | 'data_incomplete'
+  /** TSE meldet keine BSI-Zertifizierungs-ID: Sache des Betreibers. */
+  | 'tse_certification_invalid';
 
-/** Darf eine Mitteilung raus? (rein, fuer Tests) */
+/**
+ * Darf eine Mitteilung raus? (rein, fuer Tests) Erst, was der Verein
+ * erledigen muss (Auftrag, Angaben, Hinweise), dann die TSE: ohne gueltige
+ * Zertifizierungs-ID lehnt ELSTER ab — die Mitteilung wartet, statt
+ * immer wieder abgelehnt zu werden, und der Betreiber wird informiert.
+ */
 export function gate(input: {
   mandate: TaxNotificationMandateStatus;
   noticesAcknowledged: boolean;
   missing: string[];
+  certificationInvalid?: boolean;
   policy?: TaxOfficeNotificationPolicy;
 }): { status: 'pending' | 'blocked'; blockedReason: BlockedReason | null } {
   const policy = input.policy ?? TAX_OFFICE_NOTIFICATION_POLICY;
@@ -109,6 +121,9 @@ export function gate(input: {
   }
   if (!input.noticesAcknowledged) {
     return { status: 'blocked', blockedReason: 'notices_unacknowledged' };
+  }
+  if (input.certificationInvalid) {
+    return { status: 'blocked', blockedReason: 'tse_certification_invalid' };
   }
   return { status: 'pending', blockedReason: null };
 }
@@ -214,6 +229,7 @@ export class TaxOfficeNotificationsService {
     @Optional()
     @Inject(KASSENMELDUNG_PROVIDER)
     private readonly provider: KassenmeldungProvider | null,
+    @Optional() private readonly archive?: ArchiveService,
   ) {}
 
   get enabled(): boolean {
@@ -432,12 +448,14 @@ export class TaxOfficeNotificationsService {
     const data = this.masterData(organization);
     const mandate = await this.mandates.statusOf(organizationId);
     const acknowledged = await this.noticesAcknowledged(organizationId);
-    const gated = gate({
-      mandate,
-      noticesAcknowledged: acknowledged !== false,
-      missing: data.missing,
-      policy: this.policy,
-    });
+    const gateFor = (payload: NotificationPayload) =>
+      gate({
+        mandate,
+        noticesAcknowledged: acknowledged !== false,
+        missing: data.missing,
+        certificationInvalid: invalidCertificationIds(payload).length > 0,
+        policy: this.policy,
+      });
     const open = await this.notifications.find({
       where: { organizationId, status: In(OPEN_STATUSES) },
     });
@@ -480,14 +498,22 @@ export class TaxOfficeNotificationsService {
         continue;
       }
       if (row?.status === 'submitting') continue;
+      const gated = gateFor(plan.payload);
       if (row && row.status !== 'superseded') {
-        const changed =
-          row.payloadHash !== plan.payloadHash || row.kind !== decision.kind;
-        if (!changed && row.status === 'failed') continue;
-        if (changed) {
+        /* Neuer Versuch nur, wenn sich die Angaben wirklich geaendert
+           haben. Eine neue Software-Version (jedes Deployment) aendert die
+           Mitteilung zwar (sie geht mit der aktuellen Version raus), setzt
+           aber weder einen Fehler noch die Wartezeit zurueck. */
+        const dataChanged =
+          resendHashOf(row.payload as unknown as NotificationPayload) !==
+            resendHashOf(plan.payload) || row.kind !== decision.kind;
+        const payloadChanged = row.payloadHash !== plan.payloadHash;
+        if (payloadChanged) {
           row.payload = plan.payload as unknown as Record<string, unknown>;
           row.payloadHash = plan.payloadHash;
           row.semanticHash = plan.semanticHash;
+        }
+        if (dataChanged) {
           row.kind = decision.kind;
           row.reasons = [...new Set([...row.reasons, ...decision.reasons])];
           row.dueAt = row.dueAt < decision.dueAt ? row.dueAt : decision.dueAt;
@@ -496,13 +522,20 @@ export class TaxOfficeNotificationsService {
           row.lastErrorCode = null;
           row.lastErrorMessage = null;
           row.issues = [];
+          // Neue Angaben, neue Lage: der Betreiber erfaehrt es wieder.
+          row.alertedAt = null;
+        }
+        if (row.status === 'failed' && !dataChanged) {
+          if (payloadChanged) await this.notifications.save(row);
+          continue;
         }
         row.status = gated.status;
         row.blockedReason = gated.blockedReason;
         await this.notifications.save(row);
+        await this.alertIfOperatorBlocked(row);
         continue;
       }
-      await this.notifications.save(
+      const created = await this.notifications.save(
         this.notifications.create({
           organizationId,
           establishmentKey: plan.establishmentKey,
@@ -521,7 +554,29 @@ export class TaxOfficeNotificationsService {
       this.logger.log(
         `Kassenmeldung planned: org ${organizationId} ${decision.kind} (${decision.reasons.join(',')})`,
       );
+      await this.alertIfOperatorBlocked(created);
     }
+  }
+
+  /**
+   * Gesperrt, weil die TSE keine gueltige Zertifizierungs-ID meldet: das
+   * kann nur der Betreiber klaeren (Anbieter fragen, Stammdaten der TSE
+   * pruefen). Einmal je Stand per Mail an die Plattform-Admins.
+   */
+  private async alertIfOperatorBlocked(
+    row: TaxOfficeNotification,
+  ): Promise<void> {
+    if (
+      row.status !== 'blocked' ||
+      row.blockedReason !== 'tse_certification_invalid' ||
+      row.alertedAt
+    ) {
+      return;
+    }
+    this.logger.error(
+      `Kassenmeldung blocked: org ${row.organizationId} – TSE without valid BSI certification id`,
+    );
+    await this.alert(row, 'blocked');
   }
 
   // ---------------------------------------------------------------------
@@ -608,12 +663,17 @@ export class TaxOfficeNotificationsService {
       mandate,
       noticesAcknowledged: acknowledged,
       missing: this.masterData(organization).missing,
+      certificationInvalid:
+        invalidCertificationIds(row.payload as unknown as NotificationPayload)
+          .length > 0,
       policy: this.policy,
     });
     if (gated.status === 'blocked') {
       row.status = 'blocked';
       row.blockedReason = gated.blockedReason;
-      return this.notifications.save(row);
+      const saved = await this.notifications.save(row);
+      await this.alertIfOperatorBlocked(saved);
+      return saved;
     }
     const claimed = await this.notifications.update(
       { id: row.id, status: 'pending' },
@@ -662,11 +722,13 @@ export class TaxOfficeNotificationsService {
       const e =
         error instanceof KassenmeldungPluginError
           ? error
-          : new KassenmeldungPluginError(
+          : // Unerwartet (eigener Fehler, kein Befund des Plugins): mit
+            // Wartezeit erneut versuchen statt endgueltig aufzugeben.
+            new KassenmeldungPluginError(
               'E_INTERNAL',
               'internal',
               (error as Error).message,
-              false,
+              true,
               null,
             );
       row.lockedUntil = null;
@@ -749,7 +811,7 @@ export class TaxOfficeNotificationsService {
 
   private async alert(
     row: TaxOfficeNotification,
-    kind: 'failed' | 'overdue',
+    kind: 'failed' | 'overdue' | 'blocked',
   ): Promise<void> {
     if (row.alertedAt) return;
     const organization = await this.organizations.findOne({
@@ -760,20 +822,29 @@ export class TaxOfficeNotificationsService {
       .resolvePlatformAdminEmail()
       .catch(() => null);
     const payload = row.payload as unknown as NotificationPayload;
-    const subject =
-      kind === 'failed'
-        ? 'Kassenmeldung fehlgeschlagen'
-        : 'Kassenmeldung überfällig';
+    const subject = {
+      failed: 'Kassenmeldung fehlgeschlagen',
+      overdue: 'Kassenmeldung überfällig',
+      blocked: 'Kassenmeldung gesperrt: TSE ohne gültige Zertifizierungs-ID',
+    }[kind];
+    const invalid =
+      kind === 'blocked' && Array.isArray(payload.systems)
+        ? invalidCertificationIds(payload)
+        : [];
     let sent = false;
     if (to) {
       sent = await this.email
         .sendTaxOfficeNotificationAlertEmail({
           to,
           subject,
-          intro:
-            kind === 'failed'
-              ? 'Eine Mitteilung nach § 146a Abs. 4 AO wurde nicht angenommen. Bitte prüfen und erneut senden.'
-              : 'Die Frist für eine Mitteilung nach § 146a Abs. 4 AO ist abgelaufen, ohne dass sie übermittelt wurde.',
+          intro: {
+            failed:
+              'Eine Mitteilung nach § 146a Abs. 4 AO wurde nicht angenommen. Bitte prüfen und erneut senden.',
+            overdue:
+              'Die Frist für eine Mitteilung nach § 146a Abs. 4 AO ist abgelaufen, ohne dass sie übermittelt wurde.',
+            blocked:
+              'Eine Mitteilung nach § 146a Abs. 4 AO wird nicht gesendet: Die TSE meldet keine Zertifizierungs-ID im Format BSI-K-TR-NNNN-JJJJ, ELSTER würde sie ablehnen. Bitte beim TSE-Anbieter klären; sobald die TSE eine gültige ID meldet, geht die Mitteilung automatisch raus. Eine ID wird nicht erfunden.',
+          }[kind],
           rows: [
             [
               'Organisation',
@@ -790,7 +861,11 @@ export class TaxOfficeNotificationsService {
                 ? `${row.status} (${row.blockedReason})`
                 : row.status,
             ],
-            ['Frist', row.dueAt.toISOString().slice(0, 10)],
+            ...invalid.map((t): [string, string] => [
+              `TSE ${t.serialNumber.slice(0, 16)}…`,
+              `Zertifizierungs-ID: ${t.certificationId ?? '(keine)'}`,
+            ]),
+            ['Frist', localDate(row.dueAt)],
             [
               'Fehler',
               row.lastErrorCode
@@ -1119,8 +1194,18 @@ export class TaxOfficeNotificationsService {
     const root = this.receiptRoot();
     const file = path.resolve(root, row.receiptPath);
     if (!isInsideDir(file, root)) throw this.notificationNotFound();
-    const data = await fs.readFile(file);
-    const stamp = (row.submittedAt ?? row.createdAt).toISOString().slice(0, 10);
+    let data: Buffer;
+    try {
+      data = await fs.readFile(file);
+    } catch (error) {
+      // Lokale Kopie weg: aus dem Langzeitarchiv (docs/archive.md).
+      const archived = await this.archive?.read('tax_office_receipt', row.id);
+      if (!archived) throw error;
+      data = archived;
+    }
+    // Datum der Uebermittlung in deutscher Zeit (00:10 Uhr am 18. ist nicht
+    // der 17.).
+    const stamp = localDate(row.submittedAt ?? row.createdAt);
     return {
       data,
       filename: `kassenmeldung-${stamp}-${row.providerReference ?? row.id}.pdf`,

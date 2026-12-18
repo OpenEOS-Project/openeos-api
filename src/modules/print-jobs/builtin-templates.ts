@@ -303,6 +303,9 @@ ${CURRENCY_DEFAULT}
 <<CENTER>><<BOLD>>-- NACHDRUCK --<</BOLD>><</CENTER>>
 {% endif %}
 <<CENTER>><<BIG>>{{ organization.name|default("OpenEOS")|wordwrap(cols // 2, true, "\\n") }}<</BIG>><</CENTER>>
+{% if organization.legal_name is defined and organization.legal_name %}
+<<CENTER>>{{ organization.legal_name|wordwrap(cols, true, "\\n") }}<</CENTER>>
+{% endif %}
 {% if organization.address is defined and organization.address %}
 <<CENTER>>{{ organization.address|wordwrap(cols, true, "\\n") }}<</CENTER>>
 {% endif %}
@@ -431,6 +434,9 @@ ${CURRENCY_DEFAULT}
 
 {% endif %}
 <<CENTER>><<BIG>>{{ organization.name|default("OpenEOS")|wordwrap(cols // 2, true, "\\n") }}<</BIG>><</CENTER>>
+{% if organization.legal_name is defined and organization.legal_name %}
+<<CENTER>>{{ organization.legal_name|wordwrap(cols, true, "\\n") }}<</CENTER>>
+{% endif %}
 {% if organization.address is defined and organization.address %}
 <<CENTER>>{{ organization.address|wordwrap(cols, true, "\\n") }}<</CENTER>>
 {% endif %}
@@ -533,6 +539,9 @@ ${CURRENCY_DEFAULT}
 
 {% endif %}
 <<CENTER>><<BIG>>{{ organization.name|default("OpenEOS")|wordwrap(cols // 2, true, "\\n") }}<</BIG>><</CENTER>>
+{% if organization.legal_name is defined and organization.legal_name %}
+<<CENTER>>{{ organization.legal_name|wordwrap(cols, true, "\\n") }}<</CENTER>>
+{% endif %}
 {% if organization.address is defined and organization.address %}
 <<CENTER>>{{ organization.address|wordwrap(cols, true, "\\n") }}<</CENTER>>
 {% endif %}
@@ -617,6 +626,9 @@ ${CURRENCY_DEFAULT}
 
 {% endif %}
 <<CENTER>><<BIG>>{{ organization.name|default("OpenEOS")|wordwrap(cols // 2, true, "\\n") }}<</BIG>><</CENTER>>
+{% if organization.legal_name is defined and organization.legal_name %}
+<<CENTER>>{{ organization.legal_name|wordwrap(cols, true, "\\n") }}<</CENTER>>
+{% endif %}
 {% if organization.address is defined and organization.address %}
 <<CENTER>>{{ organization.address|wordwrap(cols, true, "\\n") }}<</CENTER>>
 {% endif %}
@@ -842,6 +854,10 @@ const TRAILING_CONTROL =
  */
 export function withTseBlock(source: string): string {
   if (source.includes('tse.client_id')) return source;
+  return insertBeforeTrailingControl(source, TSE_PRINT_BLOCK);
+}
+
+function insertBeforeTrailingControl(source: string, block: string): string {
   const lines = source.split('\n');
   let insertAt = lines.length;
   while (insertAt > 0 && TRAILING_CONTROL.test(lines[insertAt - 1].trim())) {
@@ -849,7 +865,29 @@ export function withTseBlock(source: string): string {
   }
   const head = lines.slice(0, insertAt).join('\n');
   const tail = lines.slice(insertAt).join('\n');
-  return `${head}${head ? '\n' : ''}${TSE_PRINT_BLOCK}${tail}`;
+  return `${head}${head ? '\n' : ''}${block}${tail}`;
+}
+
+/**
+ * Name und Anschrift des leistenden Unternehmers (§ 6 Satz 1 Nr. 1
+ * KassenSichV) fuer eigene Bon-Vorlagen, die die Anschrift nicht drucken.
+ * Kommt ohne `cols` aus (eigene Vorlagen setzen es nicht unbedingt) und
+ * druckt nichts, solange die Organisation keine Anschrift hinterlegt hat.
+ */
+export const ISSUER_PRINT_BLOCK = `{% if organization is defined and organization.address is defined and organization.address %}
+<<CENTER>>{{ organization.legal_name|default(organization.name)|default("") }}<</CENTER>>
+<<CENTER>>{{ organization.address }}<</CENTER>>
+{% endif %}
+`;
+
+/**
+ * Eigene Bon-Vorlage (Designer) um Name und Anschrift ergaenzen, falls sie
+ * die Anschrift nicht selbst druckt — Pflichtangabe wie die TSE-Daten.
+ * Eingefuegt vor Vorschub und Schnitt am Ende (vor dem TSE-Block).
+ */
+export function withIssuerBlock(source: string): string {
+  if (source.includes('organization.address')) return source;
+  return insertBeforeTrailingControl(source, ISSUER_PRINT_BLOCK);
 }
 
 /** `{{ payment_method }}` als reine Ausgabe (nicht in Bedingungen). */
@@ -1328,8 +1366,12 @@ export function agentTemplateMap(
   // Eigene Bons bekommen die TSE-Angaben angehaengt: bei aktiver TSE
   // Pflicht und nicht abwaehlbar (ohne `tse` im Auftrag druckt der Block
   // nichts).
+  // Ebenso Name und Anschrift des Vereins (§ 6 KassenSichV), falls die
+  // eigene Vorlage sie nicht druckt.
   for (const name of TSE_RECEIPT_TEMPLATES) {
-    if (templateMap[name]) templateMap[name] = withTseBlock(templateMap[name]);
+    if (templateMap[name]) {
+      templateMap[name] = withTseBlock(withIssuerBlock(templateMap[name]));
+    }
   }
   for (const [name, source] of Object.entries(BUILTIN_PRINT_TEMPLATES)) {
     if (!templateMap[name]) templateMap[name] = source;
