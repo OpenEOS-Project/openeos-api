@@ -50,6 +50,11 @@ import type {
 import type { OrderEventType } from '../../database/entities/order-event.entity';
 import { StockMovementType } from '../../database/entities/stock-movement.entity';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
+import {
+  formatMoney,
+  orgCurrency,
+  type CurrencyDefinition,
+} from '../../common/currency';
 import { GatewayService } from '../gateway/gateway.service';
 import { isIntegrationEnabled } from '../integrations/integration-catalog';
 import {
@@ -67,6 +72,10 @@ import {
 } from '../print-jobs/order-print.service';
 import { orderTaxTotal } from '../print-jobs/receipt-tax.util';
 import { SumUpApiService } from '../sumup/sumup-api.service';
+import {
+  vatRulesFor,
+  type CountryVatRules,
+} from '../../common/vat/country-vat-rules';
 import type { Operator } from '../waiters/waiter-operator';
 import { WaiterSessionsService } from '../waiters/waiter-sessions.service';
 import type {
@@ -181,6 +190,7 @@ export function recalcOrderTotals(
   order: Order,
   items: OrderItem[],
   vatExempt: boolean | undefined,
+  rules: CountryVatRules,
 ): void {
   let subtotal = 0;
   let pfandTotal = 0;
@@ -207,6 +217,7 @@ export function recalcOrderTotals(
     items,
     discount,
     vatExempt,
+    rules,
     serviceFeeOf(order),
   );
 }
@@ -410,7 +421,7 @@ export class RefundsService {
   ): Promise<CancelOutcome> {
     const reason = refundReasonLabel(dto.reasonCode, dto.reasonText);
     const outcome = await this.dataSource.transaction(async (manager) => {
-      const { order, items, vatExempt } = await this.lockOrder(
+      const { order, items, vatExempt, organization } = await this.lockOrder(
         manager,
         actor.organizationId,
         orderId,
@@ -434,6 +445,7 @@ export class RefundsService {
         actor,
         reason,
         vatExempt,
+        vatRulesFor(organization?.country),
       );
 
       const held = cents(order.paidAmount) - cents(order.refundedAmount || 0);
@@ -480,7 +492,7 @@ export class RefundsService {
     const reason =
       refundReasonLabel(dto.reasonCode, dto.reason) ?? dto.reason ?? null;
     const outcome = await this.dataSource.transaction(async (manager) => {
-      const { order, items, vatExempt } = await this.lockOrder(
+      const { order, items, vatExempt, organization } = await this.lockOrder(
         manager,
         actor.organizationId,
         orderId,
@@ -525,6 +537,7 @@ export class RefundsService {
         actor,
         reason,
         vatExempt,
+        vatRulesFor(organization?.country),
       );
       this.finishOrderState(order, items, cancelled, reason, true);
       await manager.save(order);
@@ -634,6 +647,8 @@ export class RefundsService {
   ): Promise<RefundOutcome> {
     const { order, items, vatExempt, organization, isTestMode } =
       await this.lockOrder(manager, actor.organizationId, orderId);
+    // Laenderregeln (Schweiz: Pfand und Trinkgeld ohne MWST).
+    const vatRules = vatRulesFor(organization?.country);
 
     const payments = await manager.find(Payment, {
       where: { orderId: order.id },
@@ -687,7 +702,8 @@ export class RefundsService {
 
     if (dto.mode === 'amount') {
       refundCents = cents(dto.amount ?? 0);
-      if (refundCents > held) throw this.exceeds(held);
+      if (refundCents > held)
+        throw this.exceeds(held, orgCurrency(organization));
       composition = amountComposition(remaining, refundCents);
     } else if (dto.cancelItems) {
       kind = 'cancellation';
@@ -719,6 +735,7 @@ export class RefundsService {
         actor,
         reason,
         vatExempt,
+        vatRulesFor(organization?.country),
       );
       const after = orderComposition(items, order);
       // Bei `full` geht alles zurueck, was noch gehalten wird (inkl.
@@ -772,7 +789,8 @@ export class RefundsService {
       );
       composition = result.composition;
       refundCents = compositionTotal(composition);
-      if (refundCents > held) throw this.exceeds(held);
+      if (refundCents > held)
+        throw this.exceeds(held, orgCurrency(organization));
       lines = result.lines.map((l) => ({ ...l, cancelled: false }));
       for (const { item, quantity } of selections) {
         item.refundedQuantity = (item.refundedQuantity || 0) + quantity;
@@ -890,11 +908,11 @@ export class RefundsService {
         throw new BadRequestException({
           code: ErrorCodes.VALIDATION_ERROR,
           reason: ErrorReasons.REFUND_EXCEEDS_PAYMENT,
-          message: `Über diese Zahlung sind höchstens ${(max / 100).toFixed(2)} € erstattbar.`,
+          message: `Über diese Zahlung sind höchstens ${formatMoney(max / 100, orgCurrency(organization))} erstattbar.`,
           params: { max: max / 100 },
         });
       }
-      throw this.exceeds(held);
+      throw this.exceeds(held, orgCurrency(organization));
     }
     const byId = new Map(payments.map((p) => [p.id, p]));
     const paymentOf = (bucketId: string) =>
@@ -955,10 +973,12 @@ export class RefundsService {
           });
       number += 1;
       // Trinkgeld an den Verein mindert das Entgelt zum Satz der Ware
-      // (spiegelbildlich zum Bon); TrinkgeldAN (Arbeitnehmer) nicht.
+      // (spiegelbildlich zum Bon); TrinkgeldAN (Arbeitnehmer) nicht. In
+      // der Schweiz ist Trinkgeld nie Entgelt (Laenderregeln).
       const tipShares =
         part.tip > 0 &&
         vatExempt === false &&
+        vatRules.tipsTaxable &&
         (await this.tseSigning?.tipRecipientFor(
           payment.processedByWaiterId,
         )) !== 'employee'
@@ -975,6 +995,7 @@ export class RefundsService {
           : part,
         vatExempt,
         tipShares,
+        vatRules,
       );
       const refund = manager.create(Refund, {
         organizationId: actor.organizationId,
@@ -1224,11 +1245,11 @@ export class RefundsService {
     }
   }
 
-  private exceeds(held: number) {
+  private exceeds(held: number, currency: CurrencyDefinition) {
     return new BadRequestException({
       code: ErrorCodes.VALIDATION_ERROR,
       reason: ErrorReasons.REFUND_EXCEEDS_REFUNDABLE,
-      message: `Erstattbar sind höchstens ${(held / 100).toFixed(2)} €.`,
+      message: `Erstattbar sind höchstens ${formatMoney(held / 100, currency)}.`,
       params: { max: held / 100 },
     });
   }
@@ -1424,6 +1445,7 @@ export class RefundsService {
     actor: RefundActor,
     reason: string | null,
     vatExempt: boolean | undefined,
+    rules: CountryVatRules,
   ): Promise<CancelResult> {
     const lines: CancelLine[] = [];
     const restocked = new Map<string, Product>();
@@ -1513,7 +1535,7 @@ export class RefundsService {
     }
 
     await manager.save(items);
-    recalcOrderTotals(order, items, vatExempt);
+    recalcOrderTotals(order, items, vatExempt, rules);
     const orderCancelled = items.every(
       (i) => i.status === OrderItemStatus.CANCELLED,
     );

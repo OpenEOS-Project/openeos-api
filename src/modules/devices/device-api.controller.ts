@@ -94,6 +94,11 @@ import {
   orderTaxTotal,
 } from '../print-jobs/receipt-tax.util';
 import { serviceFeeOf } from '../refunds/refund-calc';
+import { orgCurrency } from '../../common/currency';
+import {
+  vatRulesFor,
+  type CountryVatRules,
+} from '../../common/vat/country-vat-rules';
 import { assertTestPaymentAllowed } from '../../common/utils/test-payment.util';
 import { PrintJobsService } from '../print-jobs/print-jobs.service';
 import { OrdersService } from '../orders/orders.service';
@@ -243,7 +248,11 @@ export class DeviceApiController {
 
   @DeviceCapability(DeviceCapabilityName.ORGANIZATION)
   @Get('organization')
-  @ApiOperation({ summary: 'Get organization info and settings for device' })
+  @ApiOperation({
+    summary: 'Get organization info and settings for device',
+    description:
+      'Name, Einstellungen und abgeleitete Felder wie jede Organisations-Antwort, dazu die heute wählbaren Steuersätze (`taxRates`), die Währungsdefinition (`currency`) und `capabilities`: was dieser API-Stand kann (`currency`, `tax-rates`, …). Die Kasse nutzt neue Felder und Endpunkte erst, wenn die Fähigkeit dort steht.',
+  })
   async getOrganization(@CurrentDevice() device: Device) {
     const organizationId = requireOrganization(device);
     const organization = await this.organizationRepository.findOne({
@@ -267,8 +276,9 @@ export class DeviceApiController {
         // Abgeleitete Felder wie jede Organisations-Antwort
         // (OrganizationViewService): country, operatingMode,
         // operatingModeLegacy, operatingModeSince, tseActive, cashAllowed,
-        // pricesVisible, tse. Die Kasse richtet Preise, Zahlarten und
-        // Abschluss danach; der Server prueft jede Zahlung trotzdem selbst.
+        // pricesVisible, tse, currency, capabilities, taxRates. Die Kasse
+        // richtet Preise, Zahlarten und Abschluss danach; der Server
+        // prueft jede Zahlung trotzdem selbst.
         ...(await this.organizationView.derived(organization)),
       },
     };
@@ -821,6 +831,9 @@ export class DeviceApiController {
               organization?.settings,
             );
 
+          // Laenderregeln (Schweiz: Pfand und Trinkgeld ohne MWST).
+          const vatRules = vatRulesFor(organization?.country);
+
           const stockChanges: Product[] = [];
           if (createDto.items && createDto.items.length > 0) {
             for (const itemDto of createDto.items) {
@@ -831,12 +844,14 @@ export class DeviceApiController {
                 chargePfand,
                 stockChanges,
                 attribution,
+                vatRules,
               );
             }
             await this.recalculateOrderTotals(
               manager,
               order.id,
               organization?.settings?.vatExempt,
+              vatRules,
             );
           }
 
@@ -1523,7 +1538,7 @@ export class DeviceApiController {
   @ApiOperation({
     summary: 'Initiate SumUp checkout on linked card reader',
     description:
-      'Im Testmodus der Veranstaltung abgelehnt (400 SUMUP_DISABLED_IN_TEST_MODE): Testbestellungen lösen keine echten Kartenzahlungen aus. Status und Abbruch bleiben erreichbar.',
+      'Kassiert in der Währung der Organisation; `currency` im Body ist veraltet und wird ignoriert. Im Testmodus der Veranstaltung abgelehnt (400 SUMUP_DISABLED_IN_TEST_MODE): Testbestellungen lösen keine echten Kartenzahlungen aus. Status und Abbruch bleiben erreichbar.',
   })
   @WithOperator()
   async initiateSumupCheckout(
@@ -1564,11 +1579,14 @@ export class DeviceApiController {
       });
     }
 
+    // Waehrung der Organisation, nie die der Kasse: `body.currency` ist
+    // veraltet und wird ignoriert (aeltere Kassen schicken fest `EUR`).
+    const currency = orgCurrency(organization);
     const result = await this.sumupApiService.initiateCheckout(
       sumupSettings.apiKey,
       sumupSettings.merchantCode,
       readerId,
-      { amount: body.amount, currency: body.currency || 'EUR' },
+      { amount: body.amount, currency: currency.code },
     );
 
     return { data: result };
@@ -2083,6 +2101,8 @@ export class DeviceApiController {
     chargePfand: boolean,
     stockChanges: Product[],
     attribution: Attribution,
+    /** Laenderregeln: in der Schweiz ist Pfand kein Entgelt (Satz 0). */
+    vatRules: CountryVatRules,
   ): Promise<OrderItem> {
     const productRepository = manager.getRepository(Product);
     const orderItemRepository = manager.getRepository(OrderItem);
@@ -2138,7 +2158,7 @@ export class DeviceApiController {
     const pfandTypeId = depositAmount > 0 ? product.pfandTypeId : null;
     // Steuersatz des Pfands festhalten (Teil des Entgelts, Satz der Pfandart).
     const depositTaxRate =
-      depositAmount > 0 ? pfandVatRate(product.pfandType) : null;
+      depositAmount > 0 ? pfandVatRate(product.pfandType, vatRules) : null;
 
     // Determine the next sort order
     const existingItems = await orderItemRepository.count({
@@ -2196,6 +2216,7 @@ export class DeviceApiController {
     manager: EntityManager,
     orderId: string,
     vatExempt: boolean | undefined,
+    vatRules: CountryVatRules,
   ): Promise<void> {
     const order = await manager.findOne(Order, {
       where: { id: orderId },
@@ -2239,6 +2260,7 @@ export class DeviceApiController {
       order.items,
       effectiveDiscount,
       vatExempt,
+      vatRules,
       serviceFeeOf(order),
     );
 

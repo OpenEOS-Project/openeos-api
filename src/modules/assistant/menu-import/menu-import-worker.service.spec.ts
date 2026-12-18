@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
@@ -20,6 +21,8 @@ import { MENU_IMPORT_PDF_UNREADABLE_TEXT } from './menu-import-errors';
 import { IconSuggestionService } from '../icon-suggestion.service';
 import { importDir, storeFiles } from './menu-import-files';
 import { MenuImportWorkerService } from './menu-import-worker.service';
+import { seededTaxRatesService } from '../../tax-rates/testing/seeded-tax-rates';
+import { MENU_EXTRACTION_SYSTEM_PROMPT } from './menu-extraction.schema';
 
 const FIXTURES = join(__dirname, '../../../../test/fixtures/menu');
 const ORG = '7d0c7a52-4f43-4a3e-9f8e-0f2b8f3f1a11';
@@ -35,6 +38,10 @@ function setup(options: {
   supportsPdf?: boolean;
   maxImages?: number | null;
   rasterizer?: PdfRasterizer;
+  /** Organisation des Imports (Standard: deutsch, steuerbefreit). */
+  organization?: Record<string, unknown>;
+  /** Echter TaxRatesService ueber den Saetzen der Migration. */
+  seededTaxRates?: boolean;
 }) {
   const uploadDir = mkdtempSync(join(tmpdir(), 'menu-worker-'));
   const imports = new Map<string, Stored>();
@@ -129,7 +136,9 @@ function setup(options: {
     } as unknown as Repository<Product>,
     {
       findOne: jest.fn(() =>
-        Promise.resolve({ id: ORG, settings: { vatExempt: true } }),
+        Promise.resolve(
+          options.organization ?? { id: ORG, settings: { vatExempt: true } },
+        ),
       ),
     } as unknown as Repository<Organization>,
     provider,
@@ -142,6 +151,7 @@ function setup(options: {
         key === 'UPLOAD_DIR' ? join(uploadDir, 'public') : uploadDir,
     } as unknown as ConfigService,
     inputFiles,
+    options.seededTaxRates ? seededTaxRatesService() : undefined,
   );
   const add = (entry: Partial<MenuImport>): Stored => {
     const stored = {
@@ -260,6 +270,101 @@ describe('MenuImportWorkerService', () => {
       status: 'done',
     });
   });
+
+  it('Swiss org: Swiss prompt, the org rates without 3.8 in the schema, 8.1 kept', async () => {
+    const swiss = {
+      categories: [{ name: 'Getränke', position: 1 }],
+      products: [
+        {
+          name: 'Lager 0,5 l',
+          category: 'Getränke',
+          description: null,
+          price: 6.5,
+          taxRate: 8.1,
+          deposit: null,
+          variants: null,
+          confidence: 'high',
+          note: null,
+        },
+      ],
+      warnings: [],
+    };
+    const ctx = setup({
+      extraction: swiss,
+      organization: {
+        id: ORG,
+        country: 'CH',
+        settings: { vatExempt: false },
+      },
+      seededTaxRates: true,
+    });
+    cleanups.push(ctx.uploadDir);
+    ctx.add({ id: 'import-ch', source: 'text', inputText: 'Lager 6.50' });
+    await ctx.service.process('import-ch');
+    const request = (ctx.extractStructured.mock.calls[0] as unknown[])[0] as {
+      system: string;
+      schema: {
+        properties: {
+          products: { items: { properties: { taxRate: unknown } } };
+        };
+      };
+    };
+    expect(request.system).toContain(
+      'Speisen/alkoholfreie Getränke vor Ort 8.1, reiner Take-away 2.6, Alkohol immer 8.1; 3.8 nie',
+    );
+    expect(request.schema.properties.products.items.properties.taxRate).toEqual(
+      { type: 'number', enum: [8.1, 2.6, 0] },
+    );
+    const stored = ctx.imports.get('import-ch')!;
+    expect(stored.status).toBe('done');
+    expect(stored.suggestion?.products.map((p) => p.taxRate)).toEqual([8.1]);
+  });
+
+  it('German org keeps the German prompt', async () => {
+    const ctx = setup({ extraction });
+    cleanups.push(ctx.uploadDir);
+    ctx.add({ id: 'import-de', source: 'text', inputText: 'Bier 3 €' });
+    await ctx.service.process('import-de');
+    const request = (ctx.extractStructured.mock.calls[0] as unknown[])[0] as {
+      system: string;
+    };
+    expect(request.system).toBe(MENU_EXTRACTION_SYSTEM_PROMPT);
+  });
+
+  /*
+   * Ausser in der Schweiz geht dieselbe Anfrage an das Modell wie vor CHF:
+   * SHA-256 von `JSON.stringify(MENU_EXTRACTION_SCHEMA)` und von
+   * `MENU_EXTRACTION_SYSTEM_PROMPT` auf origin/dev (b65975b).
+   */
+  it.each([
+    ['DE, VAT-liable', { country: 'DE', settings: { vatExempt: false } }],
+    ['AT, VAT-liable', { country: 'AT', settings: { vatExempt: false } }],
+    ['without country', { country: null, settings: { vatExempt: true } }],
+  ])(
+    '%s: schema and prompt byte-identical to dev',
+    async (_label, organization) => {
+      const ctx = setup({
+        extraction,
+        organization: { id: ORG, ...organization },
+        seededTaxRates: true,
+      });
+      cleanups.push(ctx.uploadDir);
+      ctx.add({ id: 'import-dev', source: 'text', inputText: 'Bier 3 €' });
+      await ctx.service.process('import-dev');
+      const request = (ctx.extractStructured.mock.calls[0] as unknown[])[0] as {
+        system: string;
+        schema: unknown;
+      };
+      const sha = (text: string) =>
+        createHash('sha256').update(text).digest('hex');
+      expect(sha(JSON.stringify(request.schema))).toBe(
+        '4b1cadecf11bcb860772bfb55d71e7b64167c603b65516741816b0285db6ff42',
+      );
+      expect(sha(request.system)).toBe(
+        '85f169ceaf2e2ff52c3b70a5c3f00839ca342e94e818ca4f685ceac50fb065db',
+      );
+    },
+  );
 
   it('wraps pasted text as untrusted data and sends no files', async () => {
     const ctx = setup({ extraction });

@@ -104,6 +104,7 @@ export class TokenTypesService {
     const values = await this.validated(organizationId, {
       name: dto.name.trim(),
       value: dto.value,
+      // Ohne Angabe Mehrzweck (in der Schweiz: Wertgutschein).
       kind: dto.kind ?? 'multi_purpose',
       vatRate: dto.vatRate ?? null,
       eventId: dto.eventId ?? null,
@@ -314,14 +315,16 @@ export class TokenTypesService {
       restrictedRates = foundProducts.map((p) => Number(p.taxRate));
     }
     if (input.kind === 'single_purpose') {
+      // Land fuer die Begriffe der Meldungen (CH: Leistungsgutschein).
       const organization = await this.manager.findOne(Organization, {
         where: { id: organizationId },
-        select: { id: true, settings: true },
+        select: { id: true, settings: true, country: true },
       });
       const problem = singlePurposeProblem({
         vatRate: input.vatRate,
         vatExempt: organization?.settings?.vatExempt,
         restrictedRates,
+        country: organization?.country,
       });
       if (problem) {
         throw new BadRequestException({

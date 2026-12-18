@@ -1,3 +1,4 @@
+import { orgCurrency } from '../../common/currency';
 import {
   OPERATING_MODE_SELECT,
   getOperatingMode,
@@ -90,9 +91,7 @@ export class EventsShopPublicController {
     const organization = await this.organizationRepository.findOne({
       where: { id: event.organizationId },
     });
-    const currency =
-      (organization?.settings as { currency?: string } | null)?.currency ||
-      'EUR';
+    const currency = orgCurrency(organization).code;
     const timezone = organization?.settings?.timezone || 'Europe/Berlin';
     const openingHours = event.settings?.shop?.openingHours ?? null;
     const hoursMode = resolveShopHoursMode(
@@ -125,6 +124,13 @@ export class EventsShopPublicController {
           realSalesUntil: phase.realSalesUntil,
         },
         currency,
+        currencyDefinition: orgCurrency(organization),
+        // Land des Vereins (ISO 3166-1 alpha-2, gross; null ohne Angabe).
+        // Der Shop liest es derzeit nicht (Design §6a); bleibt als
+        // allgemeine Angabe fuer landesabhaengige Anzeigen.
+        organizationCountry: organization?.country
+          ? organization.country.toUpperCase()
+          : null,
         shop: {
           hoursMode,
           windows,

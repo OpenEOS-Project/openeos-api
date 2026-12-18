@@ -10,8 +10,12 @@ import {
   pfandSum,
   refundTaxLines,
   scaleComposition,
+  serviceFeeOf,
   subtractComposition,
 } from './refund-calc';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
+
+const DE = vatRulesFor('DE');
 
 function item(
   over: Partial<OrderItem> & { totalPrice: number; quantity: number },
@@ -122,9 +126,9 @@ describe('refund-calc', () => {
 
   it('tax lines are negative and only for taxable orgs', () => {
     const c = orderComposition(items, order);
-    expect(refundTaxLines(c, undefined)).toEqual([]);
-    expect(refundTaxLines(c, true)).toEqual([]);
-    const lines = refundTaxLines(c, false);
+    expect(refundTaxLines(c, undefined, null, DE)).toEqual([]);
+    expect(refundTaxLines(c, true, null, DE)).toEqual([]);
+    const lines = refundTaxLines(c, false, null, DE);
     expect(lines).toEqual([
       { rate: 19, gross: -34.2, tax: -5.46, net: -28.74 },
       { rate: 7, gross: -1.8, tax: -0.12, net: -1.68 },
@@ -226,14 +230,14 @@ describe('refund-calc: Pfand mit Steuersatz (ab 2026-11)', () => {
 
   it('tax lines include the deposit at its rate', () => {
     const c = orderComposition([beer, soup], order);
-    expect(refundTaxLines(c, false)).toEqual([
+    expect(refundTaxLines(c, false, null, DE)).toEqual([
       // 8 + 4 = 12 brutto, 12 * 19 / 119 = 1.92
       { rate: 19, gross: -12, tax: -1.92, net: -10.08 },
       // 5 + 1 = 6 brutto, 6 * 7 / 107 = 0.39
       { rate: 7, gross: -6, tax: -0.39, net: -5.61 },
     ]);
     // Kleinunternehmer: keine MwSt.
-    expect(refundTaxLines(c, true)).toEqual([]);
+    expect(refundTaxLines(c, true, null, DE)).toEqual([]);
   });
 
   it('a discount reduces goods only, the deposit stays whole', () => {
@@ -260,5 +264,46 @@ describe('refund-calc: Pfand mit Steuersatz (ab 2026-11)', () => {
       true,
     );
     expect([...composition.pfand.entries()]).toEqual([[19, 200]]);
+  });
+});
+
+/*
+ * Laenderregeln (Design §4a) und Normalsatz des Landes statt fester 19 %.
+ */
+describe('refund-calc with the country of the organization', () => {
+  it('CH: a tips-only refund carries no VAT, even with tip shares', () => {
+    const c = { goods: new Map(), pfand: new Map(), tip: 300 };
+    expect(
+      refundTaxLines(c, false, new Map([[8.1, 300]]), vatRulesFor('CH')),
+    ).toEqual([]);
+    // DE: Trinkgeld an den Verein mindert das Entgelt.
+    expect(
+      refundTaxLines(c, false, new Map([[19, 300]]), vatRulesFor('DE')),
+    ).toEqual([{ rate: 19, gross: -3, tax: -0.48, net: -2.52 }]);
+  });
+
+  it('CH: a Pfand refund carries no VAT; goods keep theirs', () => {
+    const c = {
+      goods: new Map([[8.1, 500]]),
+      pfand: new Map([[8.1, 200]]),
+      tip: 0,
+    };
+    expect(refundTaxLines(c, false, null, vatRulesFor('CH'))).toEqual([
+      { rate: 8.1, gross: -5, tax: -0.37, net: -4.63 },
+    ]);
+    expect(refundTaxLines(c, false, null, DE)).toEqual([
+      { rate: 8.1, gross: -7, tax: -0.52, net: -6.48 },
+    ]);
+  });
+
+  it('service fee: the stored rate; legacy orders without one stay at 19 %', () => {
+    expect(serviceFeeOf({ serviceFee: 1, serviceFeeTaxRate: 8.1 })).toEqual({
+      amount: 1,
+      rate: 8.1,
+    });
+    expect(serviceFeeOf({ serviceFee: 1, serviceFeeTaxRate: null })).toEqual({
+      amount: 1,
+      rate: 19,
+    });
   });
 });

@@ -64,7 +64,7 @@ import { EmailService } from '../email/email.service';
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { GatewayService } from '../gateway/gateway.service';
 import { orderTaxTotal } from '../print-jobs/receipt-tax.util';
-import { serviceFeeOf, serviceFeeTaxRateFor } from '../refunds/refund-calc';
+import { SERVICE_FEE_TAX_RATE, serviceFeeOf } from '../refunds/refund-calc';
 import { saveOrderWithNumbers } from '../orders/order-numbering';
 import { findTableIdByLabel } from '../tables/table-lookup';
 import { DiningTable } from '../../database/entities/dining-table.entity';
@@ -77,6 +77,9 @@ import { escapeHtml } from '../email/email-template';
 import { assertTestEventOrderLimitNotReached } from '../../common/utils/test-event-order-limit.util';
 import { assertLegalInfoComplete } from '../organizations/legal/legal-settings.util';
 import { TseSigningService } from '../tse/tse-signing.service';
+import { TaxRatesService } from '../tax-rates/tax-rates.service';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
+import { currencyOf, formatMoney, orgCurrency } from '../../common/currency';
 import type { TseReceiptView } from '../tse/tse-view';
 import { withdrawalUrl } from './shop-withdrawal.service';
 import {
@@ -111,6 +114,18 @@ function lineUnitPrice(
     .filter((o) => !o.excluded && o.priceModifier > 0)
     .reduce((acc, o) => acc + Number(o.priceModifier), 0);
   return unit + extras;
+}
+
+/**
+ * Betrag in der Bestellbestaetigung des Shops: Format der Waehrung wie
+ * Kasse und Bon (CHF „CHF 12.35“), Zahl und Zeichen mit U+00A0 wie bisher
+ * `Intl.NumberFormat('de-DE')` — EUR bleibt Byte fuer Byte gleich.
+ */
+export function shopMailAmount(
+  value: number,
+  currencyCode: string | null | undefined,
+): string {
+  return formatMoney(value, currencyOf(currencyCode)).replace(' ', '\u00a0');
 }
 
 @ApiTags('Shop Checkout (Public)')
@@ -148,6 +163,9 @@ export class EventsShopCheckoutController {
     // Cloud-TSE: Kassenbeleg der Online-Zahlung (ohne aktive TSE nichts).
     @Optional()
     private readonly tseSigning?: TseSigningService,
+    // Normalsatz des Landes fuer die Servicegebuehr (ohne: 19 %, Tests).
+    @Optional()
+    private readonly taxRates?: TaxRatesService,
   ) {}
 
   private get eventPhase(): EventPhaseService {
@@ -436,7 +454,7 @@ export class EventsShopCheckoutController {
       }
       sumup = { apiKey, merchantCode };
     }
-    const currency = orgSettings?.currency || 'EUR';
+    const currency = orgCurrency(organization).code;
 
     const productIds = body.items.map((i) => i.productId);
     const products = await this.productRepository.find({
@@ -786,10 +804,7 @@ export class EventsShopCheckoutController {
       ]);
 
       const formatAmount = (value: number) =>
-        new Intl.NumberFormat('de-DE', {
-          style: 'currency',
-          currency: checkout.currency || 'EUR',
-        }).format(value);
+        shopMailAmount(value, checkout.currency);
 
       const rows = checkout.items
         .map((item) => {
@@ -892,6 +907,13 @@ export class EventsShopCheckoutController {
     const total = Number(checkout.totalAmount);
     const fee = Number(checkout.serviceFee || 0);
     const subtotal = Number((total - fee).toFixed(2));
+    // Satz der Servicegebuehr: Normalsatz des Landes der Organisation (heute).
+    const serviceFeeTaxRate =
+      fee > 0
+        ? this.taxRates && organization
+          ? await this.taxRates.countryStandardRate(organization)
+          : SERVICE_FEE_TAX_RATE
+        : null;
     const feeNote =
       fee > 0 ? ` · Servicegebühr: ${fee.toFixed(2)} ${checkout.currency}` : '';
 
@@ -943,8 +965,7 @@ export class EventsShopCheckoutController {
         // Eigene Leistung des Vereins mit eigenem Satz (Bon, Kassenbeleg,
         // DSFinV-K), nicht anteilig in den Waren.
         serviceFee: fee,
-        serviceFeeTaxRate:
-          fee > 0 ? serviceFeeTaxRateFor(organization?.country) : null,
+        serviceFeeTaxRate,
         discountAmount: 0,
         // Wird nach dem Anlegen der Positionen berechnet (unten).
         taxTotal: 0,
@@ -1010,6 +1031,7 @@ export class EventsShopCheckoutController {
       items,
       0,
       organization?.settings?.vatExempt,
+      vatRulesFor(organization?.country),
       serviceFeeOf(order),
     );
     await this.orderRepository.save(order);
