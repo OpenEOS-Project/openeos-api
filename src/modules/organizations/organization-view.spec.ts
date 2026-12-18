@@ -83,7 +83,8 @@ const DERIVED = {
     serialNumber: 'ab'.repeat(32),
     clientId: 'OEOS-05E0C31E9B3A',
   },
-  capabilities: ['currency', 'tax-rates', 'rounding', 'payment-quote'],
+  // Deutschland (EUR): ohne `payment-quote`, kassiert wird wie bisher.
+  capabilities: ['currency', 'tax-rates', 'rounding'],
 };
 
 describe('OrganizationViewService', () => {
@@ -178,31 +179,46 @@ describe('OrganizationViewService currency', () => {
 });
 
 describe('OrganizationViewService capabilities', () => {
-  it('view() and derived() list what this API can do (currency, tax-rates, rounding, payment-quote)', async () => {
+  it('view() and derived() list what this API can do; EUR without payment-quote', async () => {
     const service = new OrganizationViewService();
     const org = germanWithTse();
     const view = await service.view(org);
     const derived = await service.derived(org);
-    expect(view.capabilities).toEqual([
-      'currency',
-      'tax-rates',
-      'rounding',
-      'payment-quote',
-    ]);
-    expect(derived.capabilities).toEqual([
-      'currency',
-      'tax-rates',
-      'rounding',
-      'payment-quote',
-    ]);
+    expect(view.capabilities).toEqual(['currency', 'tax-rates', 'rounding']);
+    expect(derived.capabilities).toEqual(['currency', 'tax-rates', 'rounding']);
     // Jede Antwort eine eigene Liste (nie die Konstante selbst).
     view.capabilities.push('x' as never);
     expect((await service.view(org)).capabilities).toEqual([
       'currency',
       'tax-rates',
       'rounding',
+    ]);
+  });
+
+  it('a CHF organization also gets payment-quote (server-quoted total)', async () => {
+    const service = new OrganizationViewService();
+    const org = {
+      ...germanWithTse(),
+      country: 'CH',
+      settings: { ...germanWithTse().settings, currency: 'CHF' },
+    };
+    expect((await service.view(org)).capabilities).toEqual([
+      'currency',
+      'tax-rates',
+      'rounding',
       'payment-quote',
     ]);
+  });
+
+  it('a German organization with a leftover CHF setting stays on EUR without payment-quote', async () => {
+    const service = new OrganizationViewService();
+    const org = {
+      ...germanWithTse(),
+      settings: { ...germanWithTse().settings, currency: 'CHF' },
+    };
+    expect((await service.view(org)).capabilities).not.toContain(
+      'payment-quote',
+    );
   });
 });
 

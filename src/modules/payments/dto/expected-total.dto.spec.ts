@@ -36,7 +36,7 @@ describe('expectedTotal and the quote input', () => {
     }
   });
 
-  it('the quote takes orders, tip, discount and tokens, nothing payment-specific', async () => {
+  it('the quote takes orders, tip, discount, tokens and the payment method (cash rounds, card exact)', async () => {
     expect(
       await properties(BatchQuoteDto, {
         orderIds: [ORDER_ID],
@@ -49,11 +49,26 @@ describe('expectedTotal and the quote input', () => {
     expect(await properties(BatchQuoteDto, { orderIds: [] })).toEqual([
       'orderIds',
     ]);
+    for (const paymentMethod of ['cash', 'card', 'sumup_terminal']) {
+      expect(
+        await properties(BatchQuoteDto, {
+          orderIds: [ORDER_ID],
+          paymentMethod,
+        }),
+      ).toEqual([]);
+    }
     expect(
       await properties(BatchQuoteDto, {
         orderIds: [ORDER_ID],
-        paymentMethod: 'cash',
+        paymentMethod: 'bitcoin',
       }),
     ).toEqual(['paymentMethod']);
+    // Sonst nichts Zahlungsspezifisches (erhaltenes Bargeld, Kennungen).
+    expect(
+      await properties(BatchQuoteDto, {
+        orderIds: [ORDER_ID],
+        amountReceived: 20,
+      }),
+    ).toEqual(['amountReceived']);
   });
 });

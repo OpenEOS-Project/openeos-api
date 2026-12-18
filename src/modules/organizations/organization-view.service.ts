@@ -17,7 +17,7 @@ import {
 } from '../tax-rates/tax-rates.service';
 import { TseStatusService, type TseSummary } from '../tse/tse-status.service';
 import { withoutHiddenOrganizationFields } from './organization-hidden-fields';
-import { API_CAPABILITIES, type ApiCapability } from './api-capabilities';
+import { capabilitiesFor, type ApiCapability } from './api-capabilities';
 
 /** Was die Ansicht von einer Organisation braucht. */
 export type OrganizationLike = OperatingModeOrg &
@@ -186,14 +186,15 @@ function derivedFields(
   organization: OrganizationLike,
   tse: TseSummary | null,
 ): DerivedFields {
+  const currency = orgCurrency({
+    country: organization.country,
+    settings: organization.settings,
+  });
   return {
     ...operatingModeView(organization),
     tse,
-    currency: orgCurrency({
-      country: organization.country,
-      settings: organization.settings,
-    }),
-    capabilities: [...API_CAPABILITIES],
+    currency,
+    capabilities: capabilitiesFor(currency),
   };
 }
 

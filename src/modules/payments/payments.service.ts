@@ -32,7 +32,7 @@ import { CreatePaymentDto, SplitPaymentDto, QueryPaymentsDto } from './dto';
 import { clientPaymentMetadata } from './payment-metadata';
 import {
   assertTransactionNotBooked,
-  chargedTransactionId,
+  claimedTransactionId,
 } from './payment-transaction';
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { cashReceivedMetadata } from '../print-jobs/receipt-tax.util';
@@ -194,7 +194,7 @@ export class PaymentsService {
     // Transaktion: scheitert etwas, bleibt weder Anspruch noch Zahlung an
     // einer offenen Bestellung zurueck. Ohne ID wie bisher.
     if (
-      chargedTransactionId(
+      claimedTransactionId(
         createDto.paymentMethod,
         createDto.providerTransactionId,
       )

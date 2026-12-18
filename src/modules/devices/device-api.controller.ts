@@ -155,7 +155,7 @@ import {
 import { agentTemplateMap } from '../print-jobs/builtin-templates';
 import {
   assertTransactionNotBooked,
-  chargedTransactionId,
+  claimedTransactionId,
 } from '../payments/payment-transaction';
 import { CurrentOperator, WithOperator } from '../waiters/waiter-session.guard';
 import {
@@ -1224,7 +1224,7 @@ export class DeviceApiController {
   @ApiOperation({
     summary: 'Quote the payable total of open orders (books nothing)',
     description:
-      'Design §3: die Kasse rechnet den Zahlbetrag nicht selbst. Sie fragt ihn hier ab (dieselbe Rechnung wie `POST /device-api/payments/batch`: Rabatt von hinten verteilt, jede Bestellung neu gerundet, Trinkgeld auf die letzte, Wertmarken zuerst), kassiert genau `due` — bei SumUp vor der Buchung am Lesegerät — und schickt ihn als `expectedTotal` mit. Antwort: `{ orders: [{ id, total, roundingAmount }], due, tip, tokenAmount, currency }`. Nichts wird gesperrt oder gespeichert. Fehler wie bei der Sammelzahlung (404, 400 storniert, 409 ORDER_ALREADY_PAID, 400 AMOUNT_NOT_ON_STEP).',
+      'Design §3: die Kasse rechnet den Zahlbetrag nicht selbst. Sie fragt ihn hier ab (dieselbe Rechnung wie `POST /device-api/payments/batch`: Rabatt von hinten verteilt, Trinkgeld auf die letzte, Wertmarken zuerst; nur mit `paymentMethod` `cash`/`test_cash` wird der Geldteil jeder Bestellung auf den Schritt gerundet, Karte und ohne Zahlart exakt), kassiert genau `due` — bei SumUp vor der Buchung am Lesegerät — und schickt ihn als `expectedTotal` mit. Antwort: `{ orders: [{ id, total, roundingAmount }], due, tip, tokenAmount, currency }`. Nichts wird gesperrt oder gespeichert. Fehler wie bei der Sammelzahlung (404, 400 storniert, 409 ORDER_ALREADY_PAID, 400 AMOUNT_NOT_ON_STEP nur bei Bargeld). Angekündigt (`payment-quote`) nur für Organisationen außerhalb von EUR.',
   })
   @WithOperator()
   async quoteOrders(
@@ -1369,7 +1369,7 @@ export class DeviceApiController {
     // Transaktion: scheitert etwas, bleibt weder Anspruch noch Zahlung an
     // einer offenen Bestellung zurueck. Ohne ID wie bisher.
     if (
-      chargedTransactionId(
+      claimedTransactionId(
         createDto.paymentMethod,
         createDto.providerTransactionId,
       )

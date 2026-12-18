@@ -23,7 +23,8 @@ import {
   CHARGED_PAYMENT_METHODS,
   PAYMENT_TRANSACTION_LOCK_NAMESPACE,
   assertTransactionNotBooked,
-  chargedTransactionId,
+  CLAIMED_TRANSACTION_METHODS,
+  claimedTransactionId,
 } from './payment-transaction';
 import { CHARGED_PAYMENT_METHODS as BATCH_CHARGED } from './payments-batch.service';
 import { PaymentsService } from './payments.service';
@@ -121,7 +122,7 @@ function fakeManager(
   return { manager, calls, transaction, inTransaction: () => active };
 }
 
-describe('chargedTransactionId', () => {
+describe('claimedTransactionId', () => {
   it('only card and SumUp terminal carry a charge, one set for batch and the other paths', () => {
     expect([...CHARGED_PAYMENT_METHODS].sort()).toEqual([
       PaymentMethod.CARD,
@@ -130,15 +131,21 @@ describe('chargedTransactionId', () => {
     expect(BATCH_CHARGED).toBe(CHARGED_PAYMENT_METHODS);
   });
 
-  it('trims the id and ignores other methods and empty ids', () => {
-    expect(chargedTransactionId(PaymentMethod.CARD, ' tx-1 ')).toBe('tx-1');
-    expect(chargedTransactionId(PaymentMethod.SUMUP_TERMINAL, 'tx-1')).toBe(
+  it('only SumUp ids are claimed: trims the id and ignores other methods and empty ids', () => {
+    expect([...CLAIMED_TRANSACTION_METHODS]).toEqual([
+      PaymentMethod.SUMUP_TERMINAL,
+    ]);
+    expect(claimedTransactionId(PaymentMethod.SUMUP_TERMINAL, ' tx-1 ')).toBe(
       'tx-1',
     );
-    expect(chargedTransactionId(PaymentMethod.CASH, 'tx-1')).toBeNull();
-    expect(chargedTransactionId(PaymentMethod.TEST_CARD, 'tx-1')).toBeNull();
-    expect(chargedTransactionId(PaymentMethod.CARD, '  ')).toBeNull();
-    expect(chargedTransactionId(PaymentMethod.CARD, undefined)).toBeNull();
+    // Fremdes Kartengeraet: Freitext der Kasse, reine Information.
+    expect(claimedTransactionId(PaymentMethod.CARD, 'tx-1')).toBeNull();
+    expect(claimedTransactionId(PaymentMethod.CASH, 'tx-1')).toBeNull();
+    expect(claimedTransactionId(PaymentMethod.TEST_CARD, 'tx-1')).toBeNull();
+    expect(claimedTransactionId(PaymentMethod.SUMUP_TERMINAL, '  ')).toBeNull();
+    expect(
+      claimedTransactionId(PaymentMethod.SUMUP_TERMINAL, undefined),
+    ).toBeNull();
   });
 });
 
@@ -195,19 +202,19 @@ describe('assertTransactionNotBooked', () => {
       assertTransactionNotBooked(
         manager as never,
         ORG_ID,
-        PaymentMethod.CARD,
+        PaymentMethod.SUMUP_TERMINAL,
         'tx-1',
       ),
     ).rejects.toMatchObject(alreadyBooked);
   });
 
   it('claimed already, even without a stored row (e.g. a device single payment keeps no id): 409', async () => {
-    const { manager } = fakeManager({ claims: [`${ORG_ID}|CARD|tx-1`] });
+    const { manager } = fakeManager({ claims: [`${ORG_ID}|SUMUP|tx-1`] });
     await expect(
       assertTransactionNotBooked(
         manager as never,
         ORG_ID,
-        PaymentMethod.CARD,
+        PaymentMethod.SUMUP_TERMINAL,
         'tx-1',
       ),
     ).rejects.toMatchObject(alreadyBooked);
@@ -232,7 +239,10 @@ describe('assertTransactionNotBooked', () => {
   it.each([
     ['cash', PaymentMethod.CASH, 'tx-1'],
     ['a test card', PaymentMethod.TEST_CARD, 'tx-1'],
-    ['a card without id', PaymentMethod.CARD, undefined],
+    ['a SumUp payment without id', PaymentMethod.SUMUP_TERMINAL, undefined],
+    // Review: IDs eines fremden Kartengeraets (Beleg-/Tracenummer, oft je
+    // Tag neu) sind keine eindeutige Belastung.
+    ['an external card terminal with an id', PaymentMethod.CARD, 'tx-1'],
   ])('nothing to check for %s', async (_label, method, id) => {
     const { manager, calls } = fakeManager({ payments: [{ id: 'p-1' }] });
     await assertTransactionNotBooked(manager as never, ORG_ID, method, id);
@@ -446,7 +456,7 @@ describe.each([
 
     it('a new transaction id is checked under the lock and booked', async () => {
       const s = setup({});
-      await payOf(s)(PaymentMethod.CARD, 'tx-1');
+      await payOf(s)(PaymentMethod.SUMUP_TERMINAL, 'tx-1');
       expect(s.calls[0]).toEqual([
         'query',
         'SELECT pg_advisory_xact_lock($1, hashtext($2))',
@@ -459,6 +469,13 @@ describe.each([
         expect.arrayContaining(['payment', 'order']),
       );
       expect(s.saves.every(([, inside]) => inside)).toBe(true);
+    });
+
+    it('an external card id is information only: booked, nothing looked up', async () => {
+      const s = setup({ payments: [{ id: 'p-0' }] });
+      await payOf(s)(PaymentMethod.CARD, 'tx-1');
+      expect(s.calls).toEqual([]);
+      expect(s.paymentRepository.save).toHaveBeenCalledTimes(1);
     });
 
     it('a card without id is booked as before, nothing looked up', async () => {
@@ -546,14 +563,22 @@ describe('TokenTransactionsService.sell: a booked transaction id is not sold aga
   it.each([
     ['payment', { payments: [{ id: 'p-0' }] }],
     ['token sale', { tokenSales: [{ id: 'tt-0' }] }],
-    ['charge (claim only)', { claims: [`${ORG_ID}|CARD|tx-1`] }],
+    ['charge (claim only)', { claims: [`${ORG_ID}|SUMUP|tx-1`] }],
   ])(
-    'card with the id of a booked %s: 409 before the number is drawn',
+    'SumUp with the id of a booked %s: 409 before the number is drawn',
     async (_kind, booked) => {
       const { sell } = setup(booked);
-      await expect(sell('card', 'tx-1')).rejects.toMatchObject(alreadyBooked);
+      await expect(sell('sumup_terminal', 'tx-1')).rejects.toMatchObject(
+        alreadyBooked,
+      );
     },
   );
+
+  it('an external card id is not looked up', async () => {
+    const { sell, calls, numberLock } = setup({ payments: [{ id: 'p-0' }] });
+    await expect(sell('card', 'tx-1')).rejects.toBe(numberLock);
+    expect(calls).toEqual([]);
+  });
 
   it('a new transaction id passes the check and goes on to the number', async () => {
     const { sell, calls, numberLock } = setup({});

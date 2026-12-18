@@ -240,6 +240,12 @@ Rappen. EUR (step 0.01) never rounds.
   till quotes again. A till without `expectedTotal` books the server amount
   as before. Clients use all of this only when the organization payload
   lists the capability `payment-quote`.
+  **Maintainer decision (2026-12-17): only for organizations outside EUR.**
+  `payment-quote` is listed per organization (`capabilitiesFor`) and only
+  when the currency isn't EUR. EUR organizations (all German ones) keep
+  today's behaviour exactly: an `expectedTotal` they send anyway is
+  ignored (no 409, no review flag), the server amount is booked. The quote
+  takes the `paymentMethod`, so cash comes back rounded and card exact.
 - **Retries are booked once — if they carry an id.** A request carries
   `requestId` (batch payment) or `clientRequestId` (device order); a card
   or SumUp payment also carries its `providerTransactionId`. A retry with
@@ -253,7 +259,7 @@ Rappen. EUR (step 0.01) never rounds.
   (`requestId`, `batchId`, `batchOrderIds`, `batchOrderCount`, `offStep`)
   and the review keys (`totalMismatch`, `reviewRequired`) are server-owned:
   client `metadata` with these keys is stripped on every payment path.
-- **One transaction id, one charge.** A card/SumUp transaction id is
+- **One transaction id, one charge.** A SumUp transaction id is
   booked once per organization, on every path that accepts one: batch
   payment, device order with payment, single payment (device and
   dashboard), dashboard split payment, token sale. A second booking with
@@ -268,23 +274,29 @@ Rappen. EUR (step 0.01) never rounds.
   `payments` has no organization column, and one batch charge writes the
   same id on the payment of every order. Non-unique partial indexes on
   `TRIM(provider_transaction_id)` of `payments` and (with the organization)
-  `token_transactions` serve the lookup.
+  `token_transactions` serve the lookup. Only SumUp ids are claimed
+  (`CLAIMED_TRANSACTION_METHODS`): they're issued by SumUp and globally
+  unique. The id of an external card terminal (`card`) is free text from
+  the till (receipt or trace number, often restarted per day or terminal),
+  so it stays informational and is never checked for uniqueness.
 
 #### Review process for flagged orders
 
 When the till has already charged a card or SumUp and the amount does
-not match what the server computes now, the server books what was charged instead of rejecting it:
+not match what the server computes now, the server books what was
+charged, at most the amount due, instead of rejecting it:
 
 - **Booking.** Money goes to the orders in order. A shortfall stays open on
   the last orders, which are partially paid; the rest is collected like
-  any open amount. An excess is booked as tip of the last order (like a
-  token overpayment); that tip is part of that order's payment and so
-  counts toward the waiter's card-tip payout. This is the current
-  behaviour; whether German organizations should keep it is open for the
-  maintainers (review of #224, finding 4).
+  any open amount. **An excess is never booked** (maintainer decision
+  2026-12-17): the server books the amount due, the difference is stored
+  as `totalMismatch.excess` and a human decides in the review (refund it
+  on the terminal, or book it as a tip). It never flows into the
+  waiter's card-tip payout automatically. Only organizations outside EUR
+  get here at all (see above).
 - **Flag.** Every order of that charge gets `metadata.reviewRequired: true`
-  and `metadata.totalMismatch` (`expected`, `due`, `charged`,
-  batch, payment method, orders), in the booking transaction. Each payment
+  and `metadata.totalMismatch` (`expected`, `due`, `charged`, `booked`,
+  `excess`, batch, payment method, orders), in the booking transaction. Each payment
   of the charge with money carries `totalMismatch` too; a payment of the
   same batch that only records tokens (method `tokens`, amount 0) does not.
   After the commit, best effort (a failure is logged, the booking stays),
@@ -304,9 +316,15 @@ not match what the server computes now, the server books what was charged instea
   `payment_review_resolved` (note as reason), and notifies connected
   clients. An order that is not flagged is returned unchanged.
 - **Money.** Resolving changes no amount. A shortfall is collected like
-  any open amount (cash, card, split); an excess stays booked as tip. A
-  correction beyond that goes through the existing refund and
-  cancellation paths.
+  any open amount (cash, card, split). An excess was not booked: refund it
+  on the terminal, or, if the guest meant it as a tip, record it as tip
+  (follow-up: a dedicated action for that). A correction beyond that goes
+  through the existing refund and cancellation paths.
+- **Not verified with SumUp.** The charged amount is what the till
+  reports; the server doesn't fetch it from the SumUp API yet
+  (`SumUpApiService.getTransactionStatus` could). Since an excess is never
+  booked and a shortfall is flagged, a wrong report can't create money in
+  the books, only a review.
 
 ### 4. VAT rates from the database
 

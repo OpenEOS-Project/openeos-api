@@ -1301,19 +1301,19 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
         integrations: { sumup: { enabled: true } },
       },
     };
-    // Beim Anlegen gerundet: 4,32 → 4,30 und 3,66 → 3,65.
+    // Preise auf dem Schritt (CHF 0.05), Bestellungen exakt angelegt.
     ctx.db.orders.push(
-      order('o1', { subtotal: 4.32, total: 4.3, roundingAmount: -0.02 }),
-      order('o2', { subtotal: 3.66, total: 3.65, roundingAmount: -0.01 }),
+      order('o1', { subtotal: 4.3, total: 4.3 }),
+      order('o2', { subtotal: 3.65, total: 3.65 }),
     );
     ctx.db.items.push(
-      item('i1', 'o1', { totalPrice: 4.32, taxRate: 8.1 }),
-      item('i2', 'o2', { totalPrice: 3.66, taxRate: 8.1 }),
+      item('i1', 'o1', { totalPrice: 4.3, taxRate: 8.1 }),
+      item('i2', 'o2', { totalPrice: 3.65, taxRate: 8.1 }),
     );
     return ctx;
   }
 
-  // Rabatt 0,50 auf o2: 3,66 − 0,50 = 3,16 → 3,15, dann 0,25 Trinkgeld.
+  // Rabatt 0,50 auf o2: 3,65 − 0,50 = 3,15, dann 0,25 Trinkgeld.
   const inputs = {
     orderIds: ['o1', 'o2'],
     discountAmount: 0.5,
@@ -1327,7 +1327,7 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
       ?.reviewRequired === true;
 
   describe('quoteBatch', () => {
-    it('quotes the rounded totals and the payable amount without booking anything', async () => {
+    it('quotes the totals and the payable amount without booking anything', async () => {
       const { db, quote } = swiss();
       const before = JSON.stringify([db.orders, db.items, db.payments]);
 
@@ -1335,8 +1335,8 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
 
       expect(result).toEqual({
         orders: [
-          { id: 'o1', total: 4.3, roundingAmount: -0.02 },
-          { id: 'o2', total: 3.4, roundingAmount: -0.01 },
+          { id: 'o1', total: 4.3, roundingAmount: 0 },
+          { id: 'o2', total: 3.4, roundingAmount: 0 },
         ],
         due: 7.7,
         tip: 0.25,
@@ -1347,11 +1347,42 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
       expect(db.locks).toHaveLength(0);
     });
 
+    /*
+     * Nur Bargeld rundet: dieselbe Abfrage mit Bargeld nennt den gerundeten,
+     * mit Karte (oder ohne Zahlart) den exakten Betrag.
+     */
+    it.each([
+      [PaymentMethod.CASH, 7.7, [0.02, 0.02]],
+      [PaymentMethod.TEST_CASH, 7.7, [0.02, 0.02]],
+      [PaymentMethod.CARD, 7.66, [0, 0]],
+      [PaymentMethod.SUMUP_TERMINAL, 7.66, [0, 0]],
+      [undefined, 7.66, [0, 0]],
+    ] as const)(
+      'off-step legacy orders: %s quotes %s',
+      async (paymentMethod, due, rounding) => {
+        const { db, quote } = swiss();
+        // Alte Preise ausserhalb des Schritts: 4,33 und 3,33. Bar je
+        // Bestellung 4,35 + 3,35; Karte exakt 7,66.
+        Object.assign(byId(db.orders, 'o1'), { subtotal: 4.33, total: 4.33 });
+        Object.assign(byId(db.orders, 'o2'), { subtotal: 3.33, total: 3.33 });
+        byId(db.items, 'i1').totalPrice = 4.33;
+        byId(db.items, 'i2').totalPrice = 3.33;
+
+        const result = await quote({
+          orderIds: ['o1', 'o2'],
+          ...(paymentMethod ? { paymentMethod } : {}),
+        });
+
+        expect(result.due).toBe(due);
+        expect(result.orders.map((o) => o.roundingAmount)).toEqual(rounding);
+      },
+    );
+
     it.each([PaymentMethod.SUMUP_TERMINAL, PaymentMethod.CASH] as const)(
       'the batch then books exactly the quoted amount (%s)',
       async (paymentMethod) => {
         const { db, quote, pay } = swiss();
-        const quoted = await quote(inputs);
+        const quoted = await quote({ ...inputs, paymentMethod });
 
         const result = await pay({
           ...inputs,
@@ -1368,7 +1399,7 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
         ).toEqual(quoted.orders.map((o) => o.total));
         expect(
           quoted.orders.map((o) =>
-            Number(byId(db.orders, o.id).roundingAmount),
+            Number(byId(db.orders, o.id).roundingAmount ?? 0),
           ),
         ).toEqual(quoted.orders.map((o) => o.roundingAmount));
         expect(db.payments.map((p) => p.amount)).toEqual([4.3, 3.4]);
@@ -1378,14 +1409,25 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
       },
     );
 
-    it('rejects what the batch would reject: off-step tip (400), paid orders (409)', async () => {
+    it('rejects what the batch would reject: off-step cash tip (400), paid orders (409); card tip 0.32 is fine', async () => {
       const { db, quote } = swiss();
       await expect(
-        quote({ orderIds: ['o1'], tipAmount: 0.32 }),
+        quote({
+          orderIds: ['o1'],
+          tipAmount: 0.32,
+          paymentMethod: PaymentMethod.CASH,
+        }),
       ).rejects.toMatchObject({
         status: 400,
         response: { code: 'AMOUNT_NOT_ON_STEP' },
       });
+      await expect(
+        quote({
+          orderIds: ['o1'],
+          tipAmount: 0.32,
+          paymentMethod: PaymentMethod.CARD,
+        }),
+      ).resolves.toMatchObject({ due: 4.62 });
       byId(db.orders, 'o1').paymentStatus = PaymentStatus.PAID;
       await expect(quote({ orderIds: ['o1', 'o2'] })).rejects.toBeInstanceOf(
         ConflictException,
@@ -1470,7 +1512,12 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
     ]);
   });
 
-  it('card charged more than due: the excess is booked as tip on the last order, flagged', async () => {
+  /*
+   * Entscheidung 2026-12-17: ein Mehrbetrag wird nie automatisch Trinkgeld
+   * (er floesse in die Trinkgeld-Auszahlung). Gebucht wird der Zahlbetrag,
+   * die Differenz steht an der Markierung, die Pruefung entscheidet.
+   */
+  it('card charged more than due: the server amount is booked, the excess is no tip, flagged for review', async () => {
     const { db, pay } = swiss();
 
     const result = await pay({
@@ -1479,19 +1526,56 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
       expectedTotal: 8,
     });
 
-    expect(result.totalPaid).toBe(8);
-    expect(db.payments.map((p) => p.amount)).toEqual([4.3, 3.7]);
+    expect(result.totalPaid).toBe(7.7);
+    expect(db.payments.map((p) => p.amount)).toEqual([4.3, 3.4]);
     expect(byId(db.orders, 'o2')).toMatchObject({
-      tipAmount: 0.55,
-      total: 3.7,
-      paidAmount: 3.7,
+      tipAmount: 0.25,
+      total: 3.4,
+      paidAmount: 3.4,
       paymentStatus: PaymentStatus.PAID,
       metadata: { reviewRequired: true },
     });
+    expect(byId(db.orders, 'o1')).toMatchObject({
+      metadata: { reviewRequired: true },
+    });
     const last = db.payments.find((p) => p.orderId === 'o2')!;
-    expect(last.tipAmount).toBe(0.55);
-    expect(mismatchOf(last)).toMatchObject({ expected: 8, due: 7.7 });
-    expect(db.audits).toHaveLength(1);
+    expect(last.tipAmount).toBe(0.25);
+    for (const payment of db.payments) {
+      expect(mismatchOf(payment)).toEqual({
+        expected: 8,
+        due: 7.7,
+        charged: 8,
+        booked: 7.7,
+        excess: 0.3,
+      });
+    }
+    expect(db.audits).toEqual([
+      expect.objectContaining({
+        action: 'payment_total_mismatch',
+        details: expect.objectContaining({
+          charged: 8,
+          booked: 7.7,
+          excess: 0.3,
+        }) as unknown,
+      }),
+    ]);
+  });
+
+  it('a SumUp retry of an overcharge replays the first booking (excess still not booked)', async () => {
+    const { db, pay } = swiss();
+    const overcharge = {
+      ...inputs,
+      paymentMethod: PaymentMethod.SUMUP_TERMINAL,
+      providerTransactionId: 'tx-9',
+      requestId: 'req-9',
+      expectedTotal: 8,
+    };
+    await pay(overcharge);
+    const retry = await pay(overcharge);
+
+    expect(retry.replayed).toBe(true);
+    expect(db.payments.map((p) => p.amount)).toEqual([4.3, 3.4]);
+    expect(byId(db.orders, 'o2').tipAmount).toBe(0.25);
   });
 
   it('an old till without expectedTotal books the server amount as today, no flag', async () => {
@@ -1544,14 +1628,13 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
         discountAmount: 0.53,
       });
 
-      // 4,32 − 0,02 (schon gebuchte Rundung) − 0,53 = 3,77, mit Karte
-      // exakt: keine neue Rundung.
+      // 4,30 − 0,53 = 3,77, mit Karte exakt: keine Rundung.
       expect(result.totalPaid).toBe(3.77);
       expect(byId(db.orders, 'o1')).toMatchObject({
         discountAmount: 0.53,
-        roundingAmount: -0.02,
         total: 3.77,
       });
+      expect(Number(byId(db.orders, 'o1').roundingAmount ?? 0)).toBe(0);
       expect(db.orders.some(flagged)).toBe(false);
       expect(db.audits).toHaveLength(0);
     });
@@ -1840,7 +1923,20 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
       await pay({ ...card, requestId: 'checkout-1' });
       await pay({ ...card, requestId: 'checkout-2' });
 
-      expect(db.payments.map((p) => p.amount)).toEqual([4, 4]);
+      // Die zweite Belastung (4,00) trifft nur noch 0,30 offen: gebucht
+      // wird der Rest, der Mehrbetrag 3,70 nie (kein Trinkgeld), Pruefung.
+      expect(db.payments.map((p) => p.amount)).toEqual([4, 0.3]);
+      expect(mismatchOf(db.payments[1])).toMatchObject({
+        charged: 4,
+        due: 0.3,
+        booked: 0.3,
+        excess: 3.7,
+      });
+      expect(byId(db.orders, 'o1')).toMatchObject({
+        tipAmount: 0,
+        paidAmount: 4.3,
+        paymentStatus: PaymentStatus.PAID,
+      });
     });
 
     it('a different transaction id on the partly paid order books normally', async () => {
@@ -2060,16 +2156,25 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
       expect(db.claims).toEqual([]);
     });
 
-    it('card (foreign terminal) with a booked transaction id: 409 as well', async () => {
+    /*
+     * Review: die ID eines fremden Kartengeraets ist Freitext der Kasse
+     * (Beleg-/Tracenummer, oft je Tag neu) und keine eindeutige Belastung.
+     */
+    it('card (foreign terminal) with a reused transaction id: booked, the id is information only', async () => {
       const { db, pay } = swiss();
       const card = { ...tx1, paymentMethod: PaymentMethod.CARD as const };
 
-      await pay({ ...card, expectedTotal: 4 });
-      await expect(
-        pay({ ...card, orderIds: ['o1', 'o2'] }),
-      ).rejects.toMatchObject(alreadyBooked);
+      await pay({ ...card, orderIds: ['o1'] });
+      const second = await pay({ ...card, orderIds: ['o2'] });
 
-      expect(db.payments).toHaveLength(1);
+      expect(second.replayed).toBe(false);
+      expect(
+        db.payments.map((p) => [p.orderId, p.providerTransactionId]),
+      ).toEqual([
+        ['o1', 'tx-1'],
+        ['o2', 'tx-1'],
+      ]);
+      expect(db.claims).toEqual([]);
     });
 
     it('a stale requestId does not get a booked transaction id through (409)', async () => {
@@ -2272,25 +2377,55 @@ describe('PaymentsBatchService — server-quoted total (expectedTotal)', () => {
     });
   });
 
-  it('EUR: a matching expectedTotal books as before; a stale one rejects cash', async () => {
-    const { db, pay } = setup();
-    db.orders.push(order('o1'), order('o2'));
-    db.items.push(item('i1', 'o1'), item('i2', 'o2'));
+  /*
+   * Entscheidung 2026-12-17: EUR-Organisationen (Deutschland) kassieren wie
+   * bisher. `payment-quote` wird dort nicht angekuendigt, ein trotzdem
+   * gesendetes `expectedTotal` zaehlt nicht: keine 409, keine Markierung,
+   * kein Trinkgeld aus einem Mehrbetrag.
+   */
+  describe("EUR organizations keep today's behaviour (expectedTotal is ignored)", () => {
+    // DE ohne TSE kassiert kein Bargeld: fuer Bargeld Oesterreich (EUR).
+    function german(country = 'DE') {
+      const ctx = setup();
+      ctx.db.organization = {
+        ...(ctx.db.organization as object),
+        country,
+      } as typeof ctx.db.organization;
+      ctx.db.orders.push(order('o1'), order('o2'));
+      ctx.db.items.push(item('i1', 'o1'), item('i2', 'o2'));
+      return ctx;
+    }
 
-    await expect(
-      pay({ orderIds: ['o1', 'o2'], expectedTotal: 19.99, amountReceived: 20 }),
-    ).rejects.toMatchObject({
-      response: {
-        code: 'PAYABLE_TOTAL_MISMATCH',
-        message: expect.stringContaining('20,00 €') as unknown,
+    it('cash with a stale expectedTotal books the server amount, no 409', async () => {
+      const { db, pay } = german('AT');
+      const result = await pay({
+        orderIds: ['o1', 'o2'],
+        expectedTotal: 19.99,
+        amountReceived: 20,
+      });
+      expect(result.totalPaid).toBe(20);
+      expect(db.payments.some(mismatchOf)).toBe(false);
+      expect(db.audits).toHaveLength(0);
+    });
+
+    it.each([
+      ['more', 25],
+      ['less', 15],
+    ])(
+      'card reported %s than due: the server amount is booked, no tip, no flag',
+      async (_label, expectedTotal) => {
+        const { db, pay } = german();
+        const result = await pay({
+          orderIds: ['o1', 'o2'],
+          paymentMethod: PaymentMethod.CARD,
+          expectedTotal,
+        });
+        expect(result.totalPaid).toBe(20);
+        expect(db.orders.map((o) => Number(o.tipAmount ?? 0))).toEqual([0, 0]);
+        expect(db.orders.some(flagged)).toBe(false);
+        expect(db.payments.some(mismatchOf)).toBe(false);
+        expect(db.audits).toHaveLength(0);
       },
-    });
-    const result = await pay({
-      orderIds: ['o1', 'o2'],
-      paymentMethod: PaymentMethod.CARD,
-      expectedTotal: 20,
-    });
-    expect(result.totalPaid).toBe(20);
-    expect(db.audits).toHaveLength(0);
+    );
   });
 });

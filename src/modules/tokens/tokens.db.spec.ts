@@ -911,19 +911,27 @@ describeWithDb('Wertmarken against Postgres', () => {
 
   // ------------------------------------------------- Transaktions-ID (409)
 
-  it('a card transaction id is booked once per organization: batch, token sale, claim table', async () => {
+  it('a SumUp transaction id is booked once per organization: batch, token sale, claim table', async () => {
     const w = await world();
     const t = await marke(w);
+    await q(
+      `UPDATE organizations SET settings = settings || '{"integrations":{"sumup":{"enabled":true}}}'::jsonb WHERE id = $1`,
+      [w.orgId],
+    );
     const card = (orderIds: string[], providerTransactionId: string) =>
       batch.payBatch(
         w.orgId,
         w.deviceId,
-        { orderIds, paymentMethod: 'card' as never, providerTransactionId },
+        {
+          orderIds,
+          paymentMethod: 'sumup_terminal' as never,
+          providerTransactionId,
+        },
         attribution(w),
       );
     const sellByCard = (providerTransactionId: string) =>
       txs.sell(w.orgId, {
-        paymentMethod: 'card',
+        paymentMethod: 'sumup_terminal',
         lines: [{ tokenTypeId: t.id, count: 1 }],
         providerTransactionId,
       });
@@ -949,7 +957,7 @@ describeWithDb('Wertmarken against Postgres', () => {
         [[o1, o2]],
       ),
     ).toEqual([{ n: 2 }]);
-    expect(await claims('tx-batch')).toEqual([{ provider: 'CARD' }]);
+    expect(await claims('tx-batch')).toEqual([{ provider: 'SUMUP' }]);
     expect((await card([o1, o2], 'tx-batch')).replayed).toBe(true);
     expect(await claims('tx-batch')).toHaveLength(1);
 
@@ -958,7 +966,7 @@ describeWithDb('Wertmarken against Postgres', () => {
 
     // Markenverkauf zuerst, dann die Bestellung mit derselben ID: 409.
     await sellByCard('tx-sale');
-    expect(await claims('tx-sale')).toEqual([{ provider: 'CARD' }]);
+    expect(await claims('tx-sale')).toEqual([{ provider: 'SUMUP' }]);
     const o3 = await order(w, 1, 0);
     await expect(card([o3], 'tx-sale')).rejects.toMatchObject(alreadyBooked);
 
@@ -966,7 +974,7 @@ describeWithDb('Wertmarken against Postgres', () => {
     const [legacy] = await q<{ id: string }>(
       `INSERT INTO payments (order_id, amount, payment_method, payment_provider,
          provider_transaction_id, status)
-       VALUES ($1, 4, 'card', 'CARD', 'tx-legacy', 'captured') RETURNING id`,
+       VALUES ($1, 4, 'sumup_terminal', 'SUMUP', 'tx-legacy', 'captured') RETURNING id`,
       [o3],
     );
     expect(legacy.id).toEqual(expect.any(String));
@@ -977,7 +985,7 @@ describeWithDb('Wertmarken against Postgres', () => {
     await q(
       `INSERT INTO payments (order_id, amount, payment_method, payment_provider,
          provider_transaction_id, status)
-       VALUES ($1, 4, 'card', 'CARD', ' tx-refunded ', 'refunded')`,
+       VALUES ($1, 4, 'sumup_terminal', 'SUMUP', ' tx-refunded ', 'refunded')`,
       [o3],
     );
     await expect(sellByCard('tx-refunded')).rejects.toMatchObject(
@@ -1006,5 +1014,24 @@ describeWithDb('Wertmarken against Postgres', () => {
       ),
     ).toEqual([{ n: 1 }]);
     expect(await claims('tx-race')).toHaveLength(1);
+
+    // Fremdes Kartengeraet: die ID ist reine Information (Review), auch
+    // dieselbe ID zweimal wird gebucht und nie beansprucht.
+    const cardWithId = (orderIds: string[]) =>
+      batch.payBatch(
+        w.orgId,
+        w.deviceId,
+        {
+          orderIds,
+          paymentMethod: 'card' as never,
+          providerTransactionId: 'trace-0001',
+        },
+        attribution(w),
+      );
+    const o6 = await order(w, 1, 0);
+    const o7 = await order(w, 1, 0);
+    await cardWithId([o6]);
+    expect((await cardWithId([o7])).replayed).toBe(false);
+    expect(await claims('trace-0001')).toEqual([]);
   });
 });

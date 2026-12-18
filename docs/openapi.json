@@ -4243,7 +4243,7 @@
     },
     "/api/device-api/orders/quote": {
       "post": {
-        "description": "Design §3: die Kasse rechnet den Zahlbetrag nicht selbst. Sie fragt ihn hier ab (dieselbe Rechnung wie `POST /device-api/payments/batch`: Rabatt von hinten verteilt, jede Bestellung neu gerundet, Trinkgeld auf die letzte, Wertmarken zuerst), kassiert genau `due` — bei SumUp vor der Buchung am Lesegerät — und schickt ihn als `expectedTotal` mit. Antwort: `{ orders: [{ id, total, roundingAmount }], due, tip, tokenAmount, currency }`. Nichts wird gesperrt oder gespeichert. Fehler wie bei der Sammelzahlung (404, 400 storniert, 409 ORDER_ALREADY_PAID, 400 AMOUNT_NOT_ON_STEP).",
+        "description": "Design §3: die Kasse rechnet den Zahlbetrag nicht selbst. Sie fragt ihn hier ab (dieselbe Rechnung wie `POST /device-api/payments/batch`: Rabatt von hinten verteilt, Trinkgeld auf die letzte, Wertmarken zuerst; nur mit `paymentMethod` `cash`/`test_cash` wird der Geldteil jeder Bestellung auf den Schritt gerundet, Karte und ohne Zahlart exakt), kassiert genau `due` — bei SumUp vor der Buchung am Lesegerät — und schickt ihn als `expectedTotal` mit. Antwort: `{ orders: [{ id, total, roundingAmount }], due, tip, tokenAmount, currency }`. Nichts wird gesperrt oder gespeichert. Fehler wie bei der Sammelzahlung (404, 400 storniert, 409 ORDER_ALREADY_PAID, 400 AMOUNT_NOT_ON_STEP nur bei Bargeld). Angekündigt (`payment-quote`) nur für Organisationen außerhalb von EUR.",
         "operationId": "deviceApi_quoteOrders",
         "parameters": [
           {
@@ -25019,7 +25019,7 @@
           "providerTransactionId": {
             "type": "string",
             "example": "TX-12345",
-            "description": "Transaktions-ID des Zahlungsanbieters (z. B. SumUp), an jeder Zahlung gespeichert. Bei `card`/`sumup_terminal` steht eine ID für genau eine Belastung und wird je Organisation nur einmal gebucht: dieselbe ID noch einmal für dieselben Bestellungen (oder einen Teil davon) ist eine Wiederholung — nichts wird neu gebucht (`replayed: true`); für andere, weitere oder neue Bestellungen kommt 409 PAYMENT_TRANSACTION_ALREADY_BOOKED (params.providerTransactionId), und nichts wird gebucht oder angelegt."
+            "description": "Transaktions-ID des Zahlungsanbieters (z. B. SumUp), an jeder Zahlung gespeichert. Bei `sumup_terminal` steht eine ID für genau eine Belastung und wird je Organisation nur einmal gebucht: dieselbe ID noch einmal für dieselben Bestellungen (oder einen Teil davon) ist eine Wiederholung — nichts wird neu gebucht (`replayed: true`); für andere, weitere oder neue Bestellungen kommt 409 PAYMENT_TRANSACTION_ALREADY_BOOKED (params.providerTransactionId), und nichts wird gebucht oder angelegt. Bei `card` (fremdes Kartengerät) ist die ID reine Information und wird nicht auf Eindeutigkeit geprüft."
           },
           "metadata": {
             "type": "object",
@@ -25030,7 +25030,7 @@
           "expectedTotal": {
             "type": "number",
             "example": 12.3,
-            "description": "Der kassierte Betrag, wie ihn `POST /device-api/orders/quote` als `due` genannt hat (Geld in der Zahlart inkl. Trinkgeld, ohne Marken). Weicht der Zahlbetrag ab: bei Bar und anderen Zahlarten ohne geflossenes Geld 409 PAYABLE_TOTAL_MISMATCH (params.due); bei `card`/`sumup_terminal` (schon belastet) wird der kassierte Betrag gebucht — Mehrbetrag als Trinkgeld auf die letzte Bestellung, Minderbetrag bleibt offen — und die Bestellungen werden zur Prüfung markiert. Ohne Angabe (ältere Kasse): wie bisher."
+            "description": "Der kassierte Betrag, wie ihn `POST /device-api/orders/quote` als `due` genannt hat (Geld in der Zahlart inkl. Trinkgeld, ohne Marken). Weicht der Zahlbetrag ab: bei Bar und anderen Zahlarten ohne geflossenes Geld 409 PAYABLE_TOTAL_MISMATCH (params.due); bei `card`/`sumup_terminal` (schon belastet) wird höchstens der Zahlbetrag gebucht — ein Minderbetrag bleibt offen, ein Mehrbetrag wird nicht gebucht (kein Trinkgeld, steht als `totalMismatch.excess`) — und die Bestellungen werden zur Prüfung markiert (`reviewRequired`), die Prüfung entscheidet. Ohne Angabe (ältere Kasse) und in EUR-Organisationen (dort gibt es `payment-quote` nicht, die Angabe zählt nicht): wie bisher."
           },
           "discountAmount": {
             "type": "number",
@@ -25176,6 +25176,19 @@
             "type": "number",
             "example": 4.5,
             "description": "Eingetippter Rabatt (wie bei der Sammelzahlung verteilt)"
+          },
+          "paymentMethod": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "card",
+              "sumup_terminal",
+              "tokens",
+              "test_cash",
+              "test_card"
+            ],
+            "example": "cash",
+            "description": "Zahlart, mit der kassiert wird. Nur Bargeld (`cash`, `test_cash`) rundet auf den Schritt der Währung (CHF 0.05), Trinkgeld und Rabatt müssen dann auf dem Schritt liegen (400 AMOUNT_NOT_ON_STEP). Karte, SumUp und ohne Angabe: auf den Rappen genau."
           }
         },
         "required": [
@@ -25605,7 +25618,7 @@
           "providerTransactionId": {
             "type": "string",
             "example": "TX-12345",
-            "description": "Transaktions-ID des Zahlungsanbieters (z. B. SumUp), an jeder Zahlung gespeichert. Bei `card`/`sumup_terminal` steht eine ID für genau eine Belastung und wird je Organisation nur einmal gebucht: dieselbe ID noch einmal für dieselben Bestellungen (oder einen Teil davon) ist eine Wiederholung — nichts wird neu gebucht (`replayed: true`); für andere, weitere oder neue Bestellungen kommt 409 PAYMENT_TRANSACTION_ALREADY_BOOKED (params.providerTransactionId), und nichts wird gebucht oder angelegt."
+            "description": "Transaktions-ID des Zahlungsanbieters (z. B. SumUp), an jeder Zahlung gespeichert. Bei `sumup_terminal` steht eine ID für genau eine Belastung und wird je Organisation nur einmal gebucht: dieselbe ID noch einmal für dieselben Bestellungen (oder einen Teil davon) ist eine Wiederholung — nichts wird neu gebucht (`replayed: true`); für andere, weitere oder neue Bestellungen kommt 409 PAYMENT_TRANSACTION_ALREADY_BOOKED (params.providerTransactionId), und nichts wird gebucht oder angelegt. Bei `card` (fremdes Kartengerät) ist die ID reine Information und wird nicht auf Eindeutigkeit geprüft."
           },
           "metadata": {
             "type": "object",
@@ -25626,7 +25639,7 @@
           "expectedTotal": {
             "type": "number",
             "example": 12.3,
-            "description": "Der kassierte Betrag, wie ihn `POST /device-api/orders/quote` als `due` genannt hat (Geld in der Zahlart inkl. Trinkgeld, ohne Marken). Weicht der Zahlbetrag ab: bei Bar und anderen Zahlarten ohne geflossenes Geld 409 PAYABLE_TOTAL_MISMATCH (params.due); bei `card`/`sumup_terminal` (schon belastet) wird der kassierte Betrag gebucht — Mehrbetrag als Trinkgeld auf die letzte Bestellung, Minderbetrag bleibt offen — und die Bestellungen werden zur Prüfung markiert. Ohne Angabe (ältere Kasse): wie bisher."
+            "description": "Der kassierte Betrag, wie ihn `POST /device-api/orders/quote` als `due` genannt hat (Geld in der Zahlart inkl. Trinkgeld, ohne Marken). Weicht der Zahlbetrag ab: bei Bar und anderen Zahlarten ohne geflossenes Geld 409 PAYABLE_TOTAL_MISMATCH (params.due); bei `card`/`sumup_terminal` (schon belastet) wird höchstens der Zahlbetrag gebucht — ein Minderbetrag bleibt offen, ein Mehrbetrag wird nicht gebucht (kein Trinkgeld, steht als `totalMismatch.excess`) — und die Bestellungen werden zur Prüfung markiert (`reviewRequired`), die Prüfung entscheidet. Ohne Angabe (ältere Kasse) und in EUR-Organisationen (dort gibt es `payment-quote` nicht, die Angabe zählt nicht): wie bisher."
           },
           "requestId": {
             "type": "string",

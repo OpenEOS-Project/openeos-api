@@ -84,12 +84,14 @@ import { clientPaymentMetadata } from './payment-metadata';
 import {
   CHARGED_PAYMENT_METHODS,
   claimTransaction,
+  claimedTransactionId,
   lockAndFindBookedTransaction,
   providerForMethod,
   transactionAlreadyBookedError,
   transactionIdOf,
 } from './payment-transaction';
 import { NO_ATTRIBUTION, type Attribution } from '../waiters/waiter-operator';
+import { paymentQuoteEnabled } from '../organizations/api-capabilities';
 
 export { CHARGED_PAYMENT_METHODS } from './payment-transaction';
 
@@ -499,42 +501,27 @@ export function computeBatch(
 }
 
 /**
- * Schon belastete Karte, deren Betrag nicht zum Zahlbetrag passt: gebucht
- * wird, was belastet wurde (Zahlung = Kartenumsatz = Beleg). Das Geld geht
- * der Reihe nach auf die Bestellungen; ein Minderbetrag bleibt bei den
- * letzten offen (teilweise bezahlt), ein Mehrbetrag wird Trinkgeld der
- * letzten Bestellung (wie die Marken-Ueberzahlung), so bleibt bezahlt =
- * Summe. Aendert `money`, `due` und die letzte Bestellung; liefert je
- * Bestellung den offen gebliebenen Betrag in Cent und den Mehrbetrag.
+ * Schon belastete Karte mit weniger als dem Zahlbetrag: gebucht wird, was
+ * belastet wurde. Das Geld geht der Reihe nach auf die Bestellungen, der
+ * Minderbetrag bleibt bei den letzten offen (teilweise bezahlt). Aendert
+ * `money`; liefert je Bestellung den offen gebliebenen Betrag in Cent.
+ *
+ * Ein Mehrbetrag wird nie gebucht (auch nicht als Trinkgeld): gebucht wird
+ * der Zahlbetrag, die Differenz steht in `totalMismatch.excess` und die
+ * Pruefung entscheidet (erstatten oder als Trinkgeld nachtragen).
  */
-function bookChargedAmount(
-  orders: Order[],
-  computed: Pick<BatchComputation, 'due' | 'money' | 'adjusted'>,
+function bookShortCharge(
+  computed: Pick<BatchComputation, 'money'>,
   chargedCents: number,
-): { shortCents: number[]; excessCents: number } {
-  const { due, money, adjusted } = computed;
+): number[] {
+  const { money } = computed;
   let remaining = chargedCents;
-  const shortCents = money.map((amount, i) => {
+  return money.map((amount, i) => {
     const take = Math.min(cents(amount), remaining);
     remaining -= take;
     money[i] = take / 100;
     return cents(amount) - take;
   });
-  const excessCents = remaining;
-  if (excessCents > 0) {
-    const lastIndex = orders.length - 1;
-    const last = orders[lastIndex];
-    last.tipAmount = round2(Number(last.tipAmount || 0) + excessCents / 100);
-    last.total = round2(Number(last.total) + excessCents / 100);
-    due[lastIndex] = round2(due[lastIndex] + excessCents / 100);
-    money[lastIndex] = round2(money[lastIndex] + excessCents / 100);
-    adjusted.set(last.id, {
-      ...(adjusted.get(last.id) ?? {}),
-      tipAmount: last.tipAmount,
-      total: last.total,
-    });
-  }
-  return { shortCents, excessCents };
 }
 
 /** 409: `expectedTotal` passt nicht (mehr) zum Zahlbetrag. */
@@ -564,17 +551,21 @@ export interface BatchQuote {
 }
 
 /**
- * Belastete Karte mit abweichendem Betrag bzw. Eingaben ausserhalb des
- * Schritts: gebucht und zur Pruefung markiert. Steht als
+ * Belastete Karte, deren Betrag (`expectedTotal`) nicht zum Zahlbetrag des
+ * Servers passt: gebucht und zur Pruefung markiert. Steht als
  * `metadata.totalMismatch` an Zahlungen und Bestellungen.
  */
 export interface TotalMismatch {
-  /** `expectedTotal` der Kasse (null: ohne Angabe). */
-  expected: number | null;
+  /** `expectedTotal` der Kasse. */
+  expected: number;
   /** Zahlbetrag laut Server. */
   due: number;
-  /** Gebucht (= belastet). */
+  /** Laut Kasse belastet (= `expected`). */
   charged: number;
+  /** Gebucht: belastet, hoechstens der Zahlbetrag. */
+  booked: number;
+  /** Mehr belastet als geschuldet, nicht gebucht (Pruefung entscheidet). */
+  excess: number;
 }
 
 /** Fuer den Protokolleintrag nach dem Commit (`afterCommit`). */
@@ -611,7 +602,7 @@ interface BookedElsewhere {
  *    Zahlart, Transaktions-IDs gleich (oder auf einer Seite keine), und
  *    `expectedTotal` (falls gesendet) gleich dem gebuchten Geldbetrag.
  *    Sonst ist es eine neue Belastung und wird gebucht;
- * 2. Karte/SumUp mit Transaktions-ID: dieselbe ID (Leerzeichen zaehlen
+ * 2. SumUp mit Transaktions-ID: dieselbe ID (Leerzeichen zaehlen
  *    nicht) irgendwo in der Organisation (`sameTransaction`). Eine ID ist
  *    genau eine Belastung: deckt ihre Buchung die Anfrage ab, ist es eine
  *    Wiederholung — sonst wird nichts gebucht (`bookedElsewhere`), egal ob
@@ -628,7 +619,10 @@ function findBookedById(
   requestId: string | undefined,
   requestedOrderIds: string[],
 ): BookedCharge | BookedElsewhere | null {
-  const transactionId = transactionIdOf(dto.providerTransactionId);
+  const transactionId = claimedTransactionId(
+    dto.paymentMethod,
+    dto.providerTransactionId,
+  );
   const coversRequest = (payments: Payment[]) => {
     const booked = new Set<string>();
     for (const p of payments) {
@@ -655,7 +649,19 @@ function findBookedById(
       captured.filter((p) => p.metadata?.requestId === requestId),
     )) {
       const money = payments.filter((p) => Number(p.amount) > 0);
-      const bookedCents = money.reduce((sum, p) => sum + cents(p.amount), 0);
+      // Belastet: gebucht, ausser bei markiertem Mehrbetrag (nicht gebucht,
+      // steht als `totalMismatch.charged` an jeder Zahlung).
+      const flaggedCharge = money
+        .map(
+          (p) =>
+            (p.metadata?.totalMismatch as { charged?: unknown } | undefined)
+              ?.charged,
+        )
+        .find((charged): charged is number => typeof charged === 'number');
+      const bookedCents =
+        flaggedCharge !== undefined
+          ? cents(flaggedCharge)
+          : money.reduce((sum, p) => sum + cents(p.amount), 0);
       const consistent =
         money.every((p) => p.paymentMethod === dto.paymentMethod) &&
         money.every((p) => {
@@ -669,7 +675,7 @@ function findBookedById(
       }
     }
   }
-  if (CHARGED_PAYMENT_METHODS.has(dto.paymentMethod) && transactionId) {
+  if (transactionId) {
     // Zahlungen der angefragten Bestellungen (auch aeltere, ungekuerzt
     // gespeicherte IDs) und die der uebrigen Organisation, jede einmal.
     const withId = new Map<string, Payment>();
@@ -850,7 +856,7 @@ export class PaymentsBatchService {
    * Ergebnis ist der gebuchte Stand (`replayed`), im Verlauf steht
    * `payment_repeat_ignored`.
    *
-   * Karte/SumUp: ist die Transaktions-ID in der Organisation schon gebucht
+   * SumUp: ist die Transaktions-ID in der Organisation schon gebucht
    * und deckt diese Buchung die Anfrage nicht ab (andere, weitere oder neue
    * Bestellungen), wirft `settle` 409 PAYMENT_TRANSACTION_ALREADY_BOOKED
    * und bucht nichts — der Aufrufer rollt seine Transaktion zurueck (beim
@@ -895,6 +901,12 @@ export class PaymentsBatchService {
     }
     if (!tokensOnly) assertCashAllowed(organization, dto.paymentMethod);
     const currency = orgCurrency(organization);
+    // Zahlbetrag vom Server (`expectedTotal`, Design §3) nur ausserhalb von
+    // EUR: in EUR bleibt alles wie bisher, ein mitgeschicktes
+    // `expectedTotal` zaehlt nicht.
+    if (!paymentQuoteEnabled(currency) && dto.expectedTotal !== undefined) {
+      dto = { ...dto, expectedTotal: undefined };
+    }
     const charged = CHARGED_PAYMENT_METHODS.has(dto.paymentMethod);
     // Nur Bargeld in 0.05-Schritten (CHF, Design §3), vor jeder Buchung:
     // erhaltenes Bargeld, Trinkgeld, eingetippter Rabatt. Karte und andere
@@ -940,13 +952,14 @@ export class PaymentsBatchService {
     // Schon gebucht (Rueckfall der Kasse, Zeitueberschreitung): dieselbe
     // Belastung nie ein zweites Mal buchen. Erkannt nur an einer Kennung —
     // `requestId` bzw. `clientRequestId` oder dieselbe Transaktions-ID von
-    // Karte/SumUp —, nie am Betrag: ohne Kennung ist jede Anfrage eine neue
+    // SumUp —, nie am Betrag: ohne Kennung ist jede Anfrage eine neue
     // Belastung. Kennungen vor „schon bezahlt“, damit auch eine
     // Sammelzahlung, deren erste Bestellung voll bezahlt ist, den gebuchten
     // Stand bekommt statt 409.
-    const transactionId = charged
-      ? transactionIdOf(dto.providerTransactionId)
-      : null;
+    const transactionId = claimedTransactionId(
+      dto.paymentMethod,
+      dto.providerTransactionId,
+    );
     const captured =
       options.requestId || transactionId
         ? await manager.find(Payment, {
@@ -956,7 +969,7 @@ export class PaymentsBatchService {
             },
           })
         : [];
-    // Karte/SumUp mit Transaktions-ID: die ID in der ganzen Organisation
+    // SumUp mit Transaktions-ID: die ID in der ganzen Organisation
     // suchen (nie darueber hinaus), nicht nur an den angefragten
     // Bestellungen — sonst liesse sich eine gebuchte Belastung fuer andere
     // (auch neue) Bestellungen noch einmal buchen. Unter einer Sperre je
@@ -1029,7 +1042,7 @@ export class PaymentsBatchService {
     });
     const { adjusted, due, money, tokens } = computed;
     const totalDue = computed.totalDue;
-    let tip = computed.tip;
+    const tip = computed.tip;
     if (tokensOnly && tokens.moneyDueCents > 0) {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
@@ -1065,19 +1078,22 @@ export class PaymentsBatchService {
       });
     }
 
+    // Belastet laut Kasse gegen den Zahlbetrag des Servers: weniger wird
+    // gebucht wie belastet (Rest offen), mehr nie — gebucht wird der
+    // Zahlbetrag, der Mehrbetrag wird kein Trinkgeld. Beides zur Pruefung.
     const mismatch: TotalMismatch | null =
       charged && totalMismatch
         ? {
-            expected: expected ?? null,
+            expected: round2(expected),
             due: totalDue,
             charged: round2(expected),
+            booked: Math.min(cents(expected), cents(totalDue)) / 100,
+            excess: Math.max(0, cents(expected) - cents(totalDue)) / 100,
           }
         : null;
     let shortCents = orders.map(() => 0);
-    if (mismatch && totalMismatch) {
-      const booked = bookChargedAmount(orders, computed, cents(expected));
-      shortCents = booked.shortCents;
-      tip = round2(tip + booked.excessCents / 100);
+    if (mismatch && cents(mismatch.charged) < cents(totalDue)) {
+      shortCents = bookShortCharge(computed, cents(mismatch.charged));
     }
 
     // Zahlungen nur fuer Bestellungen mit Restbetrag. `amount` ist das
@@ -1242,7 +1258,7 @@ export class PaymentsBatchService {
     );
     if (mismatch) {
       this.logger.warn(
-        `Device ${deviceId} batch ${batchId}: ${dto.paymentMethod} booked as charged ${mismatch.charged.toFixed(2)}, server due ${mismatch.due.toFixed(2)} — flagged for review`,
+        `Device ${deviceId} batch ${batchId}: ${dto.paymentMethod} charged ${mismatch.charged.toFixed(2)}, server due ${mismatch.due.toFixed(2)}, booked ${mismatch.booked.toFixed(2)} — flagged for review`,
       );
     }
 
@@ -1357,7 +1373,11 @@ export class PaymentsBatchService {
     const tenders = mergeTenders(dto.tokens);
     if (tenders.length > 0) assertTokensAllowed(organization);
     const currency = orgCurrency(organization);
-    assertFieldsOnStep(dto, ['tipAmount', 'discountAmount'], currency);
+    // Wie die Buchung: nur Bargeld rundet und braucht Eingaben auf dem
+    // Schritt (CHF 0.05), Karte und ohne Zahlart exakt.
+    if (roundsToCashStep(dto.paymentMethod)) {
+      assertFieldsOnStep(dto, ['tipAmount', 'discountAmount'], currency);
+    }
 
     const orders = await this.findBatchOrders(
       manager,
@@ -1493,6 +1513,8 @@ export class PaymentsBatchService {
               expected: review.expected,
               due: review.due,
               charged: review.charged,
+              booked: review.booked,
+              excess: review.excess,
             },
           }),
         ),

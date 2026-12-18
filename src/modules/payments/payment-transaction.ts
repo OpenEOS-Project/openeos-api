@@ -10,12 +10,13 @@ import {
 import { TokenTransaction } from '../../database/entities/token-transaction.entity';
 
 /*
- * Eine Transaktions-ID einer Karten-/SumUp-Zahlung steht fuer genau eine
+ * Eine Transaktions-ID einer SumUp-Zahlung steht fuer genau eine
  * Belastung und wird je Organisation nur einmal gebucht (Design §3).
- * Gilt fuer jede Buchung, die eine solche ID
- * mitbringt: Sammelzahlung und Bestellung mit Zahlung (`settle`, dort mit
- * Erkennung von Wiederholungen), Einzel- und Teilzahlung (Kasse und
- * Verwaltung) und Markenverkauf per Karte/SumUp.
+ * Gilt fuer jede Buchung, die eine solche ID mitbringt: Sammelzahlung und
+ * Bestellung mit Zahlung (`settle`, dort mit Erkennung von
+ * Wiederholungen), Einzel- und Teilzahlung (Kasse und Verwaltung) und
+ * Markenverkauf per SumUp. IDs eines fremden Kartengeraets bleiben reine
+ * Information (`CLAIMED_TRANSACTION_METHODS`).
  */
 
 /**
@@ -62,14 +63,24 @@ export const transactionIdOf = (
 ): string | null => value?.trim() || null;
 
 /**
- * Transaktions-ID, die eine Belastung belegt: nur bei Karte/SumUp, sonst
- * (Bar, Testzahlung, ohne ID) null.
+ * Zahlarten, deren Transaktions-ID je Organisation nur einmal gebucht wird:
+ * nur SumUp (vom Anbieter vergebene, weltweit eindeutige Codes). Die ID
+ * eines fremden Kartengeraets (`card`) ist Freitext der Kasse (Beleg- oder
+ * Tracenummer, oft je Tag/Geraet neu) und bleibt reine Information.
  */
-export function chargedTransactionId(
+export const CLAIMED_TRANSACTION_METHODS: ReadonlySet<PaymentMethod> = new Set([
+  PaymentMethod.SUMUP_TERMINAL,
+]);
+
+/**
+ * Transaktions-ID, die eine Belastung eindeutig belegt: nur bei SumUp,
+ * sonst (Bar, fremdes Kartengeraet, Testzahlung, ohne ID) null.
+ */
+export function claimedTransactionId(
   paymentMethod: string,
   providerTransactionId: string | null | undefined,
 ): string | null {
-  return CHARGED_PAYMENT_METHODS.has(paymentMethod as PaymentMethod)
+  return CLAIMED_TRANSACTION_METHODS.has(paymentMethod as PaymentMethod)
     ? transactionIdOf(providerTransactionId)
     : null;
 }
@@ -185,7 +196,7 @@ export async function claimTransaction(
 
 /**
  * Buchung ohne Erkennung von Wiederholungen (Einzel-, Teilzahlung,
- * Markenverkauf): Karte/SumUp mit Transaktions-ID nur, wenn die ID in der
+ * Markenverkauf): SumUp mit Transaktions-ID nur, wenn die ID in der
  * Organisation noch nirgends gebucht ist — sonst 409
  * PAYMENT_TRANSACTION_ALREADY_BOOKED und nichts wird gebucht. Beansprucht
  * die Belastung danach (`claimTransaction`). Innerhalb der Transaktion der
@@ -198,7 +209,7 @@ export async function assertTransactionNotBooked(
   paymentMethod: string,
   providerTransactionId: string | null | undefined,
 ): Promise<void> {
-  const transactionId = chargedTransactionId(
+  const transactionId = claimedTransactionId(
     paymentMethod,
     providerTransactionId,
   );
