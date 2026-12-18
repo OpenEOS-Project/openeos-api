@@ -16,6 +16,27 @@ import type { ChangelogEintrag } from './changelog.types';
  */
 export const CHANGELOG: ChangelogEintrag[] = [
   // ---------------------------------------------------------------------
+  // Newsletter-Themen (nach Release 2.0)
+  // RELEASE-DATUM: '2027-01-01' ist ein Platzhalter. Vor dem Merge bzw.
+  // der Promotion auf den tatsaechlichen Release-Tag setzen (JJJJ-MM-TT).
+  // ---------------------------------------------------------------------
+  {
+    datum: '2027-01-01',
+    art: 'verbessert',
+    titel: {
+      de: 'Newsletter: du wählst die Themen',
+      en: 'Newsletter: you choose the topics',
+    },
+    kurz: {
+      de: 'Statt eines Schalters wählst du jetzt einzeln: neue Funktionen, Tipps & Ratgeber, Saison-Erinnerungen. Alles freiwillig, jederzeit abbestellbar.',
+      en: 'Instead of one switch you now pick separately: new features, tips & guides, seasonal reminders. All optional, unsubscribe any time.',
+    },
+    text: {
+      de: 'Unter Einstellungen → Konto wählst du jetzt einzeln, welche E-Mails von uns du bekommen möchtest: „Neue Funktionen & Releases“, „Tipps & Ratgeber“ (neue Ratgeber-Artikel und Anleitungen) und „Saison-Erinnerungen“ (etwa vor der Festsaison oder zum Jahresende). Nichts davon ist vorausgewählt. Hattest du bisher „Neuigkeiten zu OpenEOS“ angehakt, gilt das weiter für „Neue Funktionen & Releases“ – für die anderen Themen fragen wir dich nicht automatisch mit an. Hast du dich noch nie entschieden, fragen wir einmal freundlich auf dem Dashboard; „Nicht jetzt“ reicht, dann kommt der Hinweis nicht wieder. Jede Mail hat einen Abmeldelink, mit dem du einzelne Themen oder alles abbestellst. Pflichtmitteilungen zu deinem Konto, zur Abrechnung, zur Sicherheit, zur TSE und zu Änderungen der Rechtstexte sind kein Newsletter und kommen weiterhin. Ohne Konto kannst du dich auf openeos.de/newsletter anmelden; dort bestätigst du die Anmeldung per Link aus einer E-Mail.',
+      en: 'Under Settings → Account you now choose separately which emails from us you want: “New features & releases”, “Tips & guides” (new guide articles and how-tos) and “Seasonal reminders” (e.g. before the festival season or at year end). None of them is preselected. If you had ticked “OpenEOS news” before, that still counts for “New features & releases” – we do not sign you up for the other topics automatically. If you never decided, we ask once on the dashboard; “Not now” is enough and the hint will not come back. Every email has an unsubscribe link for single topics or everything. Mandatory messages about your account, billing, security, the TSE and changes to the legal texts are not a newsletter and keep coming. Without an account you can sign up at openeos.de/newsletter; you confirm the signup via a link in an email.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // Release 2.0 (2026-12-18)
   // ---------------------------------------------------------------------
   {
@@ -1720,6 +1741,8 @@ export const CHANGELOG: ChangelogEintrag[] = [
  * Eintrag ohne Version da.
  */
 export const RELEASES: Record<string, string> = {
+  // RELEASE-DATUM/VERSION: Platzhalter fuer das Release nach 2.0 (Newsletter-Themen).
+  '2027-01-01': '2.1',
   '2026-12-18': '2.0',
   '2026-11-19': '1.8',
   '2026-10-29': '1.7',

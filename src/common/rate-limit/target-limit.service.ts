@@ -104,6 +104,10 @@ export const TARGET_LIMITS = {
   contactSender: { limit: 3, windowMs: 60 * 60 * 1000 },
   /** Kontaktformular: Benachrichtigungen insgesamt. */
   contactTotal: { limit: 60, windowMs: 60 * 60 * 1000 },
+  /** Newsletter-Bestaetigung von der Website: je Adresse. */
+  newsletterSignup: { limit: 3, windowMs: 24 * 60 * 60 * 1000 },
+  /** Newsletter-Bestaetigungen insgesamt (Schutz vor Massenanmeldungen). */
+  newsletterSignupTotal: { limit: 200, windowMs: 60 * 60 * 1000 },
   /** Neue Einladung: je Adresse. */
   invitation: { limit: 5, windowMs: 24 * 60 * 60 * 1000 },
   /** Einladung erneut senden: je Einladung. */

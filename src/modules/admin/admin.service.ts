@@ -24,7 +24,13 @@ import {
   Printer,
   Device,
   DiscoveredPrinter,
+  NewsletterTopicConsent,
 } from '../../database/entities';
+import {
+  isTopicSubscribed,
+  normalizeTopics,
+  type NewsletterTopic,
+} from '../newsletter/newsletter-topics';
 import { AdminAction } from '../../database/entities/admin-audit-log.entity';
 import { InvoiceStatus } from '../../database/entities/invoice.entity';
 import {
@@ -382,9 +388,32 @@ export class AdminService {
       .take(limit)
       .getMany();
 
-    const data = rohdaten.map(redigiereAdminUser);
+    const topics = await this.newsletterTopicsOf(rohdaten.map((u) => u.id));
+    const data = rohdaten.map((u) =>
+      redigiereAdminUser(u, topics.get(u.id) ?? []),
+    );
 
     return { data, total, page, limit };
+  }
+
+  /** Abonnierte Newsletter-Themen je Benutzer (fuer die Admin-Listen). */
+  private async newsletterTopicsOf(
+    userIds: string[],
+  ): Promise<Map<string, NewsletterTopic[]>> {
+    const result = new Map<string, NewsletterTopic[]>();
+    if (userIds.length === 0) return result;
+    const rows = await this.userRepository.manager.find(
+      NewsletterTopicConsent,
+      { where: { userId: In(userIds) } },
+    );
+    for (const row of rows) {
+      if (!row.userId || !isTopicSubscribed(row)) continue;
+      result.set(row.userId, [...(result.get(row.userId) ?? []), row.topic]);
+    }
+    for (const [id, topics] of result) {
+      result.set(id, normalizeTopics(topics));
+    }
+    return result;
   }
 
   async getUser(userId: string): Promise<RedigierterAdminUser> {
@@ -401,7 +430,10 @@ export class AdminService {
       });
     }
 
-    return redigiereAdminUser(user);
+    return redigiereAdminUser(
+      user,
+      (await this.newsletterTopicsOf([user.id])).get(user.id) ?? [],
+    );
   }
 
   /**
@@ -449,7 +481,10 @@ export class AdminService {
       userAgent,
     );
 
-    return redigiereAdminUser(user);
+    return redigiereAdminUser(
+      user,
+      (await this.newsletterTopicsOf([user.id])).get(user.id) ?? [],
+    );
   }
 
   async unlockUser(
