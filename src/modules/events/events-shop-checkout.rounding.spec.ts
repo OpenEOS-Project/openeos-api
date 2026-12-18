@@ -89,17 +89,17 @@ const body = {
 };
 
 describe('EventsShopCheckoutController.createCheckout — rounding', () => {
-  it('CHF: SumUp charges the total rounded to 0.05 (12.33 → 12.35)', async () => {
+  it('CHF: SumUp charges the exact total (12.33) — online payments are never rounded, only cash is', async () => {
     const { controller, shopCheckoutRepository, sumupApi } =
       checkoutSetup('CHF');
     await controller.createCheckout(EVENT_ID, body);
     expect(sumupApi.createOnlineCheckout).toHaveBeenCalledWith(
       'k',
       'M1',
-      expect.objectContaining({ amount: 12.35, currency: 'CHF' }),
+      expect.objectContaining({ amount: 12.33, currency: 'CHF' }),
     );
     expect(shopCheckoutRepository.create).toHaveBeenCalledWith(
-      expect.objectContaining({ totalAmount: '12.35' }),
+      expect.objectContaining({ totalAmount: '12.33' }),
     );
   });
 

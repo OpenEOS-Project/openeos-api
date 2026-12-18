@@ -2,8 +2,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
  * `orders.rounding_amount`: Rundungszeile der Bestellung (Design §3).
- * CHF-Bestellungen werden vor dem Trinkgeld auf 0.05 gerundet; die
- * Differenz steht hier und ist Teil von `total`. EUR (Schritt 0,01) hat
+ * Bar bezahlte CHF-Bestellungen werden auf 0.05 gerundet (Karte und
+ * online exakt); die Differenz steht hier und ist Teil von `total`. EUR (Schritt 0,01) hat
  * immer 0 — Bestand bekommt den Standardwert.
  */
 export class AddOrderRoundingAmount1845040000000 implements MigrationInterface {

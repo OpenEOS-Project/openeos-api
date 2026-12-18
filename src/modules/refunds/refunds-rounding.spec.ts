@@ -280,9 +280,9 @@ describe('Refunds by item with 5-Rappen rounding', () => {
   });
 });
 
-describe('Cancelling the unpaid rest after rounded split parts', () => {
-  it('CHF 4.33 + 4.33 paid by item, the unpaid 3.69 cancelled: no refund required', async () => {
-    // 4.33 + 4.33 + 3.69 = 12.35 (keine Rundung).
+describe('Cancelling the unpaid rest after rounded cash split parts', () => {
+  it('CHF 4.33 + 4.33 paid in cash by item (4.35 each), the unpaid 3.69 cancelled: no refund required', async () => {
+    // 4.33 + 4.33 + 3.69 = 12.35, exakt angelegt.
     const items = [
       orderItem('item-1', 4.33, { status: OrderItemStatus.PENDING }),
       orderItem('item-2', 4.33, { status: OrderItemStatus.PENDING }),
@@ -304,14 +304,20 @@ describe('Cancelling the unpaid rest after rounded split parts', () => {
         [{ orderItemId: id, quantity: 1 }],
         Number(item.unitPrice),
         CURRENCIES.CHF,
+        PaymentMethod.CASH,
       );
+      expect(plan.amount).toBe(4.35);
+      // Wie der Server: Rundung des baren Teils an der Bestellung.
+      order.roundingAmount =
+        (cents(order.roundingAmount) + plan.roundingCents) / 100;
+      order.total = (cents(order.total) + plan.roundingCents) / 100;
       item.paidQuantity = 1;
       order.paidAmount =
         (cents(order.paidAmount) + Math.round(plan.amount * 100)) / 100;
       state.payments.push(cashPayment(`payment-${id}`, plan.amount));
     }
-    // Nie mehr als der gerundete Wert der bezahlten Positionen (8.66 → 8.65).
-    expect(cents(order.paidAmount)).toBeLessThanOrEqual(865);
+    expect(cents(order.paidAmount)).toBe(870);
+    expect(cents(order.roundingAmount)).toBe(4);
 
     const { service, actor } = setup(state);
     const outcome = await service.cancelItems(actor, 'order-1', {
@@ -319,8 +325,9 @@ describe('Cancelling the unpaid rest after rounded split parts', () => {
       reasonCode: 'other',
     } as never);
 
-    expect(cents(outcome.order.total)).toBe(865);
-    expect(cents(outcome.order.paidAmount)).toBe(865);
+    // Die gebuchte Rundung der Barteile bleibt: 8.66 + 0.04 = 8.70.
+    expect(cents(outcome.order.total)).toBe(870);
+    expect(cents(outcome.order.paidAmount)).toBe(870);
     expect(outcome.order.paymentStatus).toBe(PaymentStatus.PAID);
   });
 });
@@ -478,5 +485,28 @@ describe('Free refund amount in 0.05 steps (CHF)', () => {
     await refundAmount(state, 2.32);
     expect(state.refunds).toHaveLength(1);
     expect(cents(state.order.refundedAmount)).toBe(232);
+  });
+
+  it('CHF paid by card: 2.32 is refunded exactly (only cash is rounded)', async () => {
+    const state = paid('CHF');
+    state.payments = [
+      {
+        ...cashPayment('payment-1', Number(state.order.total)),
+        paymentMethod: PaymentMethod.CARD,
+        paymentProvider: PaymentProvider.CARD,
+      } as Payment,
+    ];
+    await refundAmount(state, 2.32);
+    expect(state.refunds).toHaveLength(1);
+    expect(cents(state.order.refundedAmount)).toBe(232);
+  });
+
+  it('CHF cash: the whole amount still held is refundable even off the step', async () => {
+    // Bar 8.00 bezahlt, 0.02 schon (aelterer Stand) erstattet: 7.98 offen.
+    const state = paid('CHF');
+    state.order.refundedAmount = 0.02;
+    await refundAmount(state, 7.98);
+    expect(state.refunds).toHaveLength(1);
+    expect(cents(state.order.refundedAmount)).toBe(800);
   });
 });

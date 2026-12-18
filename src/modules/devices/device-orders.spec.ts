@@ -839,11 +839,15 @@ describe('DeviceApiController.createOrder — CHF Eingaben in 0.05-Schritten', (
     ['tipAmount', { tipAmount: 0.52 }],
     ['discountAmount', { discountAmount: 0.53 }],
   ])(
-    'rejects %s off the step before anything is created',
+    'with a cash payment: rejects %s off the step before anything is created',
     async (field, extra) => {
       const { db, controller, device, response } = setupController(swiss);
       await expect(
-        controller.createOrder(device, dto(extra), response() as never),
+        controller.createOrder(
+          device,
+          dto({ ...extra, payment: { paymentMethod: PaymentMethod.CASH } }),
+          response() as never,
+        ),
       ).rejects.toMatchObject({
         status: HttpStatus.BAD_REQUEST,
         response: {
@@ -855,6 +859,17 @@ describe('DeviceApiController.createOrder — CHF Eingaben in 0.05-Schritten', (
       expect(db.products[0].stockQuantity).toBe(10);
     },
   );
+
+  it('without a payment: tip 0.52 is accepted (exact until a cash payment rounds)', async () => {
+    const { db, controller, device, response } = setupController(swiss);
+    const { data } = await controller.createOrder(
+      device,
+      dto({ tipAmount: 0.52 }),
+      response() as never,
+    );
+    expect(data).toMatchObject({ tipAmount: 0.52 });
+    expect(db.orders).toHaveLength(1);
+  });
 
   it('accepts a tip of 0.50', async () => {
     const { controller, device, response } = setupController(swiss);

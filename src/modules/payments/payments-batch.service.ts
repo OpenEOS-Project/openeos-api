@@ -68,7 +68,11 @@ import {
   type TokenOrderInput,
 } from '../tokens/token-rules';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
-import { applyRoundingDelta } from '../orders/order-totals';
+import {
+  addOrderRounding,
+  cashRoundingCents,
+  roundsToCashStep,
+} from '../orders/order-totals';
 import { BatchPaymentDto } from './dto/batch-payment.dto';
 import { NO_ATTRIBUTION, type Attribution } from '../waiters/waiter-operator';
 
@@ -230,7 +234,13 @@ export const CHARGED_PAYMENT_METHODS: ReadonlySet<PaymentMethod> = new Set([
 export type BatchComputeInput = Pick<
   BatchPaymentDto,
   'discountAmount' | 'discountReason' | 'tipAmount' | 'tokenExcessAsTip'
->;
+> & {
+  /**
+   * Zahlart des Geldes: nur Bargeld rundet auf den Schritt der Waehrung
+   * (CHF 0.05), alles andere wird exakt kassiert. Ohne Angabe exakt.
+   */
+  paymentMethod?: BatchPaymentDto['paymentMethod'];
+};
 
 /** Was `computeBatch` ausser den Bestellungen braucht (schon geladen). */
 export interface BatchComputeContext {
@@ -370,10 +380,12 @@ function allocateTenders(input: {
 /**
  * Die Rechnung einer Sammelzahlung, ohne etwas zu speichern (Design §3):
  *
- * 1. Rabatt von hinten verteilen, jede betroffene Bestellung neu runden
- *    (CHF 0.05, vor dem Trinkgeld) und ihre Steuer neu rechnen.
+ * 1. Rabatt von hinten verteilen und die Steuer der betroffenen
+ *    Bestellungen neu rechnen.
  * 2. Trinkgeld auf die letzte Bestellung.
  * 3. Wertmarken zuerst, den Rest kassiert die Zahlart.
+ * 4. Nur Bargeld (CHF): den Geldteil jeder Bestellung auf 0.05 runden,
+ *    die Differenz wird ihre Rundung. Karte und andere Zahlarten exakt.
  *
  * Aendert die uebergebenen Bestellungen im Speicher (Rabatt, Rundung,
  * Trinkgeld, Summe, Steuer); gespeichert wird nur, was der Aufrufer
@@ -406,14 +418,9 @@ export function computeBatch(
         order.discountReason,
         dto.discountReason,
       );
-      // Wie bisher: der Rabatt mindert die Summe. Danach die Rundung
-      // nachziehen (CHF 0.05, vor dem Trinkgeld): jede Summe liegt auf dem
-      // Schritt, ihre Summe ist der Betrag der Sammelzahlung (Design §3).
-      // Nur die Differenz der Rundung aendert `total` — EUR (Rundung 0)
-      // bleibt genau wie bisher, auch wenn `total` nicht aus den Teilen
-      // entsteht (aeltere oder importierte Bestellungen).
+      // Wie bisher: der Rabatt mindert die Summe. Gerundet wird erst
+      // unten, und nur bei Bargeld (Design §3).
       order.total = round2(Number(order.total) - applied[i]);
-      applyRoundingDelta(order, currency);
       order.taxTotal = orderTaxTotal(
         itemsOf(order.id),
         order.discountAmount,
@@ -425,7 +432,6 @@ export function computeBatch(
       adjusted.set(order.id, {
         discountAmount: order.discountAmount,
         discountReason: order.discountReason,
-        roundingAmount: order.roundingAmount,
         total: order.total,
         taxTotal: order.taxTotal,
       });
@@ -467,6 +473,32 @@ export function computeBatch(
       Math.max(0, cents(due[i]) - (tokens.totalByOrder.get(o.id) ?? 0)) / 100,
     ),
   );
+  // Bargeld (CHF): je Bestellung den Geldteil nach den Marken auf den
+  // Schritt runden; die Differenz ist die Rundung der Bestellung (in ihrer
+  // Summe und Steuer). Karte und alles andere: exakt, keine Rundung. EUR
+  // (Schritt 0,01): nie eine Rundung.
+  orders.forEach((order, i) => {
+    if (money[i] <= 0) return;
+    const delta = cashRoundingCents(money[i], currency, dto.paymentMethod);
+    if (delta === 0) return;
+    addOrderRounding(order, delta);
+    due[i] = round2(due[i] + delta / 100);
+    money[i] = round2(money[i] + delta / 100);
+    order.taxTotal = orderTaxTotal(
+      itemsOf(order.id),
+      order.discountAmount,
+      organization?.settings?.vatExempt,
+      vatRulesFor(organization?.country),
+      serviceFeeOf(order),
+      order.roundingAmount,
+    );
+    adjusted.set(order.id, {
+      ...(adjusted.get(order.id) ?? {}),
+      roundingAmount: order.roundingAmount,
+      total: order.total,
+      taxTotal: order.taxTotal,
+    });
+  });
   const totalDue = round2(money.reduce((sum, amount) => sum + amount, 0));
   const tip = round2(Number(dto.tipAmount ?? 0) + tokens.tipAddedCents / 100);
 
@@ -577,13 +609,10 @@ export class PaymentsBatchService {
     }
     if (!tokensOnly) assertCashAllowed(organization, dto.paymentMethod);
     const currency = orgCurrency(organization);
-    // Eingaben an der Kasse in 0.05-Schritten (CHF, Design §3), vor jeder
-    // Buchung: erhaltenes Bargeld, Trinkgeld, eingetippter Rabatt. Schon
-    // belastete Karten nie ablehnen: Trinkgeld/Rabatt ausserhalb des
-    // Schritts werden gebucht wie belastet (Rabatt neu gerundet wie immer)
-    // — so bleiben Beleg, Kartenumsatz und Summe gleich. Erhaltenes
-    // Bargeld zaehlt bei Karte nicht.
-    if (!CHARGED_PAYMENT_METHODS.has(dto.paymentMethod)) {
+    // Nur Bargeld in 0.05-Schritten (CHF, Design §3), vor jeder Buchung:
+    // erhaltenes Bargeld, Trinkgeld, eingetippter Rabatt. Karte und andere
+    // Zahlarten rechnen auf den Rappen genau.
+    if (roundsToCashStep(dto.paymentMethod)) {
       assertFieldsOnStep(
         dto,
         ['amountReceived', 'tipAmount', 'discountAmount'],

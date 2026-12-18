@@ -100,7 +100,11 @@ import {
   orgCurrency,
   type CurrencyDefinition,
 } from '../../common/currency';
-import { applyOrderRounding } from '../orders/order-totals';
+import { applyOrderTotal, roundsToCashStep } from '../orders/order-totals';
+import {
+  bookOrderRounding,
+  checkSinglePayment,
+} from '../payments/cash-rounding';
 import {
   vatRulesFor,
   type CountryVatRules,
@@ -122,7 +126,6 @@ import {
 } from '../../common/utils/sumup-test-mode.util';
 import { resolveOrderingMode } from '../../common/utils/ordering-mode';
 import {
-  CHARGED_PAYMENT_METHODS,
   PaymentsBatchService,
   type SettledBatch,
 } from '../payments/payments-batch.service';
@@ -871,7 +874,6 @@ export class DeviceApiController {
               order.id,
               organization?.settings?.vatExempt,
               vatRules,
-              orgCurrency(organization),
             );
           }
 
@@ -1213,15 +1215,17 @@ export class DeviceApiController {
     assertTestPaymentAllowed(createDto.paymentMethod, [order]);
 
     const remainingAmount = Number(order.total) - Number(order.paidAmount);
-    // CHF: freier Teilbetrag und erhaltenes Bargeld in 0.05-Schritten —
-    // auch der Rest: die Teilung nach Positionen rundet ihre Teile, jeder
-    // offene Betrag liegt auf dem Schritt.
-    const currency = await this.currencyOf(organizationId);
-    assertOnStep(createDto.amount, currency, 'amount');
-    if (createDto.amountReceived !== undefined) {
-      assertOnStep(createDto.amountReceived, currency, 'amountReceived');
-    }
-    if (createDto.amount > remainingAmount + 0.01) {
+    // Nur Bargeld (CHF) in 0.05-Schritten; begleicht es den Rest gerundet
+    // (Rest 7.33 → bar 7.35), wird die Differenz Rundung der Bestellung.
+    // Karte und andere Zahlarten: exakt, auch ein Rest wie 7.33.
+    const { organization: roundingOrg, currency } =
+      await this.currencyContext(organizationId);
+    const roundingCents = checkSinglePayment(
+      createDto,
+      remainingAmount,
+      currency,
+    );
+    if (createDto.amount > remainingAmount + roundingCents / 100 + 0.01) {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
         reason: ErrorReasons.PAYMENT_EXCEEDS_REMAINING,
@@ -1256,6 +1260,8 @@ export class DeviceApiController {
 
     await this.paymentRepository.save(payment);
 
+    // Rundung der Barzahlung an der Bestellung (Summe und Steuer).
+    bookOrderRounding(order, roundingCents, order.items, roundingOrg);
     // Update order paid amount
     order.paidAmount = Number(order.paidAmount) + createDto.amount;
     await this.updateOrderPaymentStatus(order);
@@ -1348,9 +1354,14 @@ export class DeviceApiController {
       createDto.paymentMethod,
     );
     const provider = this.getProviderForMethod(createDto.paymentMethod);
-    // CHF: Teile auf 0.05 gerundet, erhaltenes Bargeld ebenso.
-    const currency = await this.currencyOf(organizationId);
-    if (createDto.amountReceived !== undefined) {
+    // CHF: bare Teile auf 0.05 gerundet, erhaltenes Bargeld ebenso; Karte
+    // exakt.
+    const { organization: roundingOrg, currency } =
+      await this.currencyContext(organizationId);
+    if (
+      createDto.amountReceived !== undefined &&
+      roundsToCashStep(createDto.paymentMethod)
+    ) {
       assertOnStep(createDto.amountReceived, currency, 'amountReceived');
     }
 
@@ -1396,6 +1407,7 @@ export class DeviceApiController {
           createDto.items,
           createDto.amount,
           currency,
+          createDto.paymentMethod,
         );
         await this.assertSumUpAllowedForOrder(locked, createDto.paymentMethod);
 
@@ -1430,6 +1442,13 @@ export class DeviceApiController {
           await items.save(item);
         }
 
+        // Rundung des baren Teils an der Bestellung (Summe und Steuer).
+        bookOrderRounding(
+          locked,
+          plan.roundingCents,
+          locked.items,
+          roundingOrg,
+        );
         locked.paidAmount = Number(locked.paidAmount) + plan.amount;
         locked.paymentStatus = paymentStatusFor(locked);
         const fullyPaid = locked.paymentStatus === PaymentStatus.PAID;
@@ -1615,10 +1634,8 @@ export class DeviceApiController {
 
     // Waehrung der Organisation, nie die der Kasse: `body.currency` ist
     // veraltet und wird ignoriert (aeltere Kassen schicken fest `EUR`).
-    // Der Betrag liegt auf dem Schritt der Waehrung (CHF 0.05), bevor die
-    // Karte belastet wird.
+    // Karten werden auf den Rappen genau belastet (nur Bargeld rundet).
     const currency = orgCurrency(organization);
-    assertOnStep(body.amount, currency, 'amount');
     const result = await this.sumupApiService.initiateCheckout(
       sumupSettings.apiKey,
       sumupSettings.merchantCode,
@@ -2254,7 +2271,6 @@ export class DeviceApiController {
     orderId: string,
     vatExempt: boolean | undefined,
     vatRules: CountryVatRules,
-    currency: CurrencyDefinition,
   ): Promise<void> {
     const order = await manager.findOne(Order, {
       where: { id: orderId },
@@ -2285,8 +2301,8 @@ export class DeviceApiController {
       subtotal,
     );
     order.discountAmount = effectiveDiscount;
-    // CHF vor dem Trinkgeld auf 0.05 gerundet (Rundungszeile, Design §3).
-    applyOrderRounding(order, currency);
+    // Exakt; gerundet wird erst, wenn bar kassiert wird (Design §3).
+    applyOrderTotal(order);
 
     // Wie in OrdersService.recalculateOrderTotals: enthaltene Steuer,
     // dieselbe Rechnung wie auf dem Bon.
@@ -2356,25 +2372,33 @@ export class DeviceApiController {
   private async currencyOf(
     organizationId: string,
   ): Promise<CurrencyDefinition> {
-    return orgCurrency(
-      await this.organizationRepository.findOne({
-        where: { id: organizationId },
-        select: { id: true, settings: true, country: true },
-      }),
-    );
+    return (await this.currencyContext(organizationId)).currency;
+  }
+
+  /** Organisation (Land, Einstellungen) und ihre Waehrung. */
+  private async currencyContext(organizationId: string): Promise<{
+    organization: Organization | null;
+    currency: CurrencyDefinition;
+  }> {
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+      select: { id: true, settings: true, country: true },
+    });
+    return { organization, currency: orgCurrency(organization) };
   }
 
   /**
-   * CHF: Trinkgeld und Rabatt einer neuen Bestellung in 0.05-Schritten —
-   * 400 AMOUNT_NOT_ON_STEP, solange kein Geld geflossen ist. Eine schon
-   * belastete Karte (`CHARGED_PAYMENT_METHODS`) wird nie abgelehnt.
+   * CHF: Trinkgeld und Rabatt einer neuen Bestellung, die gleich bar
+   * bezahlt wird, in 0.05-Schritten — 400 AMOUNT_NOT_ON_STEP, bevor Geld
+   * fliesst. Ohne Zahlung oder mit Karte: exakt, keine Pruefung.
    */
   private async assertOrderInputsOnStep(
     organizationId: string,
     dto: Pick<CreateDeviceOrderDto, 'tipAmount' | 'discountAmount' | 'payment'>,
   ): Promise<void> {
     if (!dto.tipAmount && !dto.discountAmount) return;
-    if (dto.payment && CHARGED_PAYMENT_METHODS.has(dto.payment.paymentMethod)) {
+    // Nur bar bezahlt rundet (CHF 0.05); ohne Zahlung oder mit Karte exakt.
+    if (!dto.payment || !roundsToCashStep(dto.payment.paymentMethod)) {
       return;
     }
     assertFieldsOnStep(

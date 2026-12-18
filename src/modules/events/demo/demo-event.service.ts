@@ -73,7 +73,11 @@ import {
   allocateOrderNumbers,
 } from '../../orders/order-numbering';
 import { orderStatusFromItems } from '../../orders/order-status';
-import { applyOrderRounding } from '../../orders/order-totals';
+import {
+  applyOrderRounding,
+  currencyForPayment,
+  exactCurrency,
+} from '../../orders/order-totals';
 import { OrganizationsService } from '../../organizations/organizations.service';
 import { orderTaxTotal } from '../../print-jobs/receipt-tax.util';
 import { PinCredentialsService } from '../../waiters/pin-credentials.service';
@@ -960,7 +964,18 @@ export class DemoEventService {
         serviceFee: 0,
         tipAmount: 0,
       } as Partial<Order>);
-      applyOrderRounding(totals, currency);
+      // Nur bar bezahlte Demo-Bestellungen runden (CHF 0.05, Design §3).
+      applyOrderRounding(
+        totals,
+        paid
+          ? currencyForPayment(
+              currency,
+              plan.payment === 'test_card'
+                ? PaymentMethod.TEST_CARD
+                : PaymentMethod.TEST_CASH,
+            )
+          : exactCurrency(currency),
+      );
       const total = Number(totals.total);
       const roundingAmount = Number(totals.roundingAmount);
       const taxTotal = orderTaxTotal(

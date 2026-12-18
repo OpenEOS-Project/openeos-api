@@ -9,10 +9,17 @@ import { DeviceApiController } from '../devices/device-api.controller';
 import { buildReceiptTax, orderTaxTotal } from '../print-jobs/receipt-tax.util';
 import { recalcOrderTotals } from '../refunds/refunds.service';
 import {
+  addOrderRounding,
   applyOrderRounding,
-  applyRoundingDelta,
+  applyOrderTotal,
+  cashRoundingCents,
+  cashSettlementRoundingCents,
+  currencyForPayment,
   payableBeforeRounding,
+  roundsToCashStep,
 } from './order-totals';
+import { PaymentMethod } from '../../database/entities/payment.entity';
+import vectors from '../../common/currency/rounding-vectors.json';
 import { OrdersService } from './orders.service';
 
 jest.mock('uuid', () => ({
@@ -120,55 +127,81 @@ describe('applyOrderRounding', () => {
   });
 });
 
-describe('applyRoundingDelta', () => {
-  it('EUR: leaves a drifted total exactly as the caller set it', () => {
-    // total passt nicht zu den Teilen (aeltere/importierte Bestellung).
-    const o = order({ subtotal: 9, discountAmount: 1, total: 9.3 });
-    applyRoundingDelta(o, EUR);
-    expect(o.roundingAmount).toBe(0);
-    expect(o.total).toBe(9.3);
+describe('cash-only rounding (Design §3: only cash is rounded to 0.05)', () => {
+  it('only cash and test cash round to the step', () => {
+    expect(roundsToCashStep(PaymentMethod.CASH)).toBe(true);
+    expect(roundsToCashStep(PaymentMethod.TEST_CASH)).toBe(true);
+    for (const method of [
+      PaymentMethod.CARD,
+      PaymentMethod.SUMUP_TERMINAL,
+      PaymentMethod.SUMUP_ONLINE,
+      PaymentMethod.TEST_CARD,
+      PaymentMethod.TOKENS,
+      undefined,
+      null,
+    ]) {
+      expect(roundsToCashStep(method)).toBe(false);
+      expect(currencyForPayment(CHF, method).roundingStep).toBe(0.01);
+    }
+    expect(currencyForPayment(CHF, PaymentMethod.CASH)).toBe(CHF);
+    expect(currencyForPayment(CURRENCIES.EUR, PaymentMethod.CARD)).toBe(
+      CURRENCIES.EUR,
+    );
   });
 
-  it('CHF: moves total by the change of the rounding only', () => {
-    // Vorher 4.32 → 4.30 (Rundung −0.02); Rabatt 0.50 → 3.82 → 3.80.
-    const o = order({
-      subtotal: 4.32,
-      discountAmount: 0.5,
-      roundingAmount: -0.02,
-      total: 3.8,
-    });
-    applyRoundingDelta(o, CHF);
-    expect(o.roundingAmount).toBe(-0.02);
-    expect(o.total).toBe(3.8);
+  it.each(vectors.cashDue)(
+    'cash due for remaining %p at step %p is %p (shared vector)',
+    (remaining, step, cash) => {
+      const currency = { ...CHF, roundingStep: step };
+      const delta = cashRoundingCents(remaining, currency, PaymentMethod.CASH);
+      expect(Math.round(remaining * 100) + delta).toBe(Math.round(cash * 100));
+      // Karte: immer exakt.
+      expect(cashRoundingCents(remaining, currency, PaymentMethod.CARD)).toBe(
+        0,
+      );
+    },
+  );
 
-    // 3.66 − 0.53 = 3.13 → 3.15 (Rundung +0.02), vorher −0.01.
-    const p = order({
-      subtotal: 3.66,
-      discountAmount: 0.53,
-      roundingAmount: -0.01,
-      total: 3.12,
-    });
-    applyRoundingDelta(p, CHF);
-    expect(p.roundingAmount).toBe(0.02);
-    expect(p.total).toBe(3.15);
+  it('a single cash payment settles with rounding only when it brings the rounded rest', () => {
+    expect(
+      cashSettlementRoundingCents(7.35, 7.33, CHF, PaymentMethod.CASH),
+    ).toBe(2);
+    expect(
+      cashSettlementRoundingCents(7.3, 7.32, CHF, PaymentMethod.CASH),
+    ).toBe(-2);
+    // Barer Teilbetrag: keine Rundung.
+    expect(cashSettlementRoundingCents(5, 7.33, CHF, PaymentMethod.CASH)).toBe(
+      0,
+    );
+    // Karte zahlt den Rest exakt.
+    expect(
+      cashSettlementRoundingCents(7.33, 7.33, CHF, PaymentMethod.CARD),
+    ).toBe(0);
+    expect(
+      cashSettlementRoundingCents(
+        7.33,
+        7.33,
+        CURRENCIES.EUR,
+        PaymentMethod.CASH,
+      ),
+    ).toBe(0);
   });
 
-  it('CHF: equals applyOrderRounding when total is built from the parts', () => {
-    const parts = {
-      subtotal: 12.33,
-      discountAmount: 0.4,
-      pfandTotal: 2,
-      tipAmount: 1,
-    };
-    const full = order(parts);
-    applyOrderRounding(full, CHF);
-    // Gleiche Bestellung, total mit der alten Rundung fortgeschrieben.
-    const delta = order({ ...parts, roundingAmount: 0.02, total: 14.95 });
-    applyRoundingDelta(delta, CHF);
-    expect(delta).toMatchObject({
-      roundingAmount: full.roundingAmount,
-      total: full.total,
-    });
+  it('addOrderRounding moves rounding and total by the same cents', () => {
+    const o = { roundingAmount: 0, total: 7.33 } as Order;
+    addOrderRounding(o, 2);
+    expect(o).toMatchObject({ roundingAmount: 0.02, total: 7.35 });
+    addOrderRounding(o, -3);
+    expect(o).toMatchObject({ roundingAmount: -0.01, total: 7.32 });
+  });
+
+  it('applyOrderTotal keeps a booked cash rounding and never rounds on its own', () => {
+    const o = swissOrder({ tipAmount: 1, subtotal: 12.32 });
+    applyOrderTotal(o);
+    expect(o).toMatchObject({ roundingAmount: 0, total: 13.32 });
+    o.roundingAmount = -0.02;
+    applyOrderTotal(o);
+    expect(o).toMatchObject({ roundingAmount: -0.02, total: 13.3 });
   });
 });
 
@@ -276,22 +309,23 @@ function swissOrder(extra: Partial<Order> = {}): Order {
 }
 
 describe('OrdersService.recalculateOrderTotals (CHF)', () => {
-  it('stores the rounding line and a total on the 0.05 step', async () => {
+  it('new orders stay exact: no rounding before a cash payment (card is charged to the Rappen)', async () => {
     const self = swissSelf(swissOrder({ tipAmount: 1 }));
     await recalcOf(OrdersService.prototype).call(self, 'order-1');
     const saved = self.saved[0];
     expect(saved.subtotal).toBe(12.32);
-    expect(saved.roundingAmount).toBe(-0.02);
-    expect(saved.total).toBe(13.3);
-    // VAT of the rounding at 8,1 %: 8,62 → 0,65; 3,68 @ 2,6 → 0,09.
+    expect(saved.roundingAmount).toBe(0);
+    expect(saved.total).toBe(13.32);
+    // 8,64 @ 8,1 % → 0,65; 3,68 @ 2,6 → 0,09.
     expect(saved.taxTotal).toBe(0.74);
   });
 
-  it('cancelling an item on a partly paid order re-rounds; open balance on step and ≥ 0', async () => {
-    // 12,32 → 12,30 (Rundung −0,02), 4,30 schon bezahlt; Position 3
-    // (3,68, unbezahlt) wird an der Kasse storniert.
+  it('keeps the rounding a cash part already booked when an unpaid item is cancelled', async () => {
+    // 4,32 bar bezahlt als 4,30 (Rundung −0,02); Position 3 (3,68,
+    // unbezahlt) wird an der Kasse storniert.
     const current = swissOrder({
       paidAmount: 4.3,
+      roundingAmount: -0.02,
       paymentStatus: PaymentStatus.PARTLY_PAID,
     } as Partial<Order>);
     current.items[0].paidQuantity = 1;
@@ -301,18 +335,15 @@ describe('OrdersService.recalculateOrderTotals (CHF)', () => {
     await recalcOf(OrdersService.prototype).call(self, 'order-1');
 
     const saved = self.saved[0];
-    // 8,64 → 8,65
-    expect(saved.roundingAmount).toBe(0.01);
-    expect(saved.total).toBe(8.65);
+    expect(saved.roundingAmount).toBe(-0.02);
+    expect(saved.total).toBe(8.62);
     const open = Math.round((saved.total - saved.paidAmount) * 100) / 100;
-    expect(open).toBe(4.35);
-    expect(isOnStep(open, CHF.roundingStep)).toBe(true);
-    expect(open).toBeGreaterThanOrEqual(0);
+    expect(open).toBe(4.32);
   });
 });
 
 describe('DeviceApiController.recalculateOrderTotals (CHF)', () => {
-  it('rounds with the currency passed in from the order creation', async () => {
+  it('stays exact until a cash payment rounds', async () => {
     const self = swissSelf(swissOrder());
     const manager = {
       findOne: self.orderRepository.findOne,
@@ -324,9 +355,8 @@ describe('DeviceApiController.recalculateOrderTotals (CHF)', () => {
       'order-1',
       false,
       vatRulesFor('CH'),
-      CHF,
     );
-    expect(self.saved[0]).toMatchObject({ roundingAmount: -0.02, total: 12.3 });
+    expect(self.saved[0]).toMatchObject({ roundingAmount: 0, total: 12.32 });
     expect(self.saved[0].taxTotal).toBe(0.74);
   });
 
@@ -342,14 +372,13 @@ describe('DeviceApiController.recalculateOrderTotals (CHF)', () => {
       'order-1',
       false,
       DE_VAT_RULES,
-      EUR,
     );
     expect(self.saved[0]).toMatchObject({ roundingAmount: 0, total: 12.32 });
   });
 });
 
 describe('recalcOrderTotals after a cancellation (refunds.service)', () => {
-  it('partly paid CHF order, item cancelled → re-rounded, open balance on step and ≥ 0', () => {
+  it('cash-paid CHF order refunded in cash: re-rounded, open balance on step and ≥ 0', () => {
     const o = swissOrder({ paidAmount: 4.3 } as Partial<Order>);
     const items = o.items;
     items[0].paidQuantity = 1;
@@ -368,9 +397,22 @@ describe('recalcOrderTotals after a cancellation (refunds.service)', () => {
     expect(o.taxTotal).toBe(0.65);
   });
 
+  it('without a cash refund (null): exact, a booked rounding stays', () => {
+    const o = swissOrder({ roundingAmount: 0.03 } as Partial<Order>);
+    o.items[2].status = OrderItemStatus.CANCELLED;
+    recalcOrderTotals(o, o.items, false, vatRulesFor('CH'), null);
+    expect(o).toMatchObject({ roundingAmount: 0.03, total: 8.67 });
+    // Alles storniert: keine Rundung mehr.
+    for (const item of o.items) item.status = OrderItemStatus.CANCELLED;
+    recalcOrderTotals(o, o.items, false, vatRulesFor('CH'), null);
+    expect(o).toMatchObject({ roundingAmount: 0, total: 0 });
+  });
+
   it('EUR: totals as before, rounding 0', () => {
     const o = swissOrder();
     recalcOrderTotals(o, o.items, false, DE_VAT_RULES, CURRENCIES.EUR);
+    expect(o).toMatchObject({ roundingAmount: 0, total: 12.32 });
+    recalcOrderTotals(o, o.items, false, DE_VAT_RULES, null);
     expect(o).toMatchObject({ roundingAmount: 0, total: 12.32 });
   });
 });

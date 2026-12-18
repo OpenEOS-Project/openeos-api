@@ -69,8 +69,7 @@ import {
 } from '../refunds/order-history.service';
 import { HISTORY_PAYMENT_FILTERS } from '../refunds/dto/refund.dto';
 import { orderTaxTotal } from '../print-jobs/receipt-tax.util';
-import { assertFieldsOnStep, orgCurrency } from '../../common/currency';
-import { applyOrderRounding } from './order-totals';
+import { applyOrderTotal } from './order-totals';
 import {
   DE_VAT_RULES,
   vatRulesFor,
@@ -158,7 +157,6 @@ export class OrdersService {
     user: User,
   ): Promise<Order> {
     await this.checkMembership(organizationId, user.id);
-    await this.assertInputsOnStep(organizationId, createDto);
 
     // Validate event if provided
     let plannedTest = false;
@@ -501,7 +499,6 @@ export class OrdersService {
     if (Number(updateDto.tipAmount || 0) > 0) {
       assertPaymentsAllowed(await this.modeOrganization(organizationId));
     }
-    await this.assertInputsOnStep(organizationId, updateDto);
 
     Object.assign(order, updateDto);
     await this.orderRepository.save(order);
@@ -1268,22 +1265,6 @@ export class OrdersService {
     );
   }
 
-  /**
-   * CHF: Trinkgeld und Rabatt in 0.05-Schritten (Design §3). Das
-   * Trinkgeld kommt nach der Rundung auf die Summe.
-   */
-  private async assertInputsOnStep(
-    organizationId: string,
-    dto: { tipAmount?: number; discountAmount?: number },
-  ): Promise<void> {
-    if (!dto.tipAmount && !dto.discountAmount) return;
-    assertFieldsOnStep(
-      dto,
-      ['tipAmount', 'discountAmount'],
-      orgCurrency(await this.modeOrganization(organizationId)),
-    );
-  }
-
   /** Organisation mit allem, was die Betriebsart braucht. */
   private async modeOrganization(
     organizationId: string,
@@ -1895,9 +1876,9 @@ export class OrdersService {
       where: { id: order.organizationId },
       select: ['id', 'settings', 'country'],
     });
-    // Die Servicegebuehr (Shop) bleibt Teil der Bestellung; CHF wird vor
-    // dem Trinkgeld auf 0.05 gerundet (Rundungszeile, Design §3).
-    applyOrderRounding(order, orgCurrency(organization));
+    // Die Servicegebuehr (Shop) bleibt Teil der Bestellung. Exakt; gerundet
+    // wird erst, wenn bar kassiert wird (Design §3).
+    applyOrderTotal(order);
     order.taxTotal = orderTaxTotal(
       order.items,
       effectiveDiscount,

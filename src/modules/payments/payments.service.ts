@@ -39,6 +39,8 @@ import {
 import { closedWithoutPaymentError } from '../orders/close-without-payment';
 import { assertMayManageOrders } from '../orders/order-permissions';
 import { planSplitPayment } from './split-payment';
+import { bookOrderRounding, checkSinglePayment } from './cash-rounding';
+import { roundsToCashStep } from '../orders/order-totals';
 import { assertOnStep, orgCurrency } from '../../common/currency';
 import { assertPaymentsAllowed } from '../../common/utils/operating-mode.util';
 import { assertIntegrationEnabled } from '../integrations/integration-catalog';
@@ -108,19 +110,23 @@ export class PaymentsService {
     assertTestPaymentAllowed(createDto.paymentMethod, [order]);
 
     const remainingAmount = Number(order.total) - Number(order.paidAmount);
-    // CHF: freier Teilbetrag und erhaltenes Bargeld in 0.05-Schritten.
-    const currency = orgCurrency(
-      await this.organizationRepository.findOne({
-        where: { id: organizationId },
-        select: { id: true, settings: true, country: true },
-      }),
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+      select: { id: true, settings: true, country: true },
+    });
+    const currency = orgCurrency(organization);
+    // Nur Bargeld (CHF) in 0.05-Schritten; begleicht es den Rest gerundet
+    // (Rest 7.33 → bar 7.35), wird die Differenz Rundung der Bestellung.
+    // Karte und andere Zahlarten: exakt.
+    const roundingCents = checkSinglePayment(
+      createDto,
+      remainingAmount,
+      currency,
     );
-    // Auch der Rest: die Teilung nach Positionen rundet ihre Teile.
-    assertOnStep(createDto.amount, currency, 'amount');
-    if (createDto.amountReceived !== undefined) {
-      assertOnStep(createDto.amountReceived, currency, 'amountReceived');
-    }
-    if (createDto.amount > remainingAmount) {
+    if (
+      Math.round(createDto.amount * 100) >
+      Math.round(remainingAmount * 100) + roundingCents
+    ) {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
         reason: ErrorReasons.PAYMENT_EXCEEDS_REMAINING,
@@ -155,6 +161,8 @@ export class PaymentsService {
 
     await this.paymentRepository.save(payment);
 
+    // Rundung der Barzahlung an der Bestellung (Summe und Steuer).
+    bookOrderRounding(order, roundingCents, order.items, organization);
     // Update order paid amount
     order.paidAmount = Number(order.paidAmount) + createDto.amount;
     await this.updateOrderPaymentStatus(order);
@@ -214,14 +222,17 @@ export class PaymentsService {
       organizationId,
       splitDto.paymentMethod,
     );
-    // CHF: Teile auf 0.05 gerundet, erhaltenes Bargeld ebenso.
-    const currency = orgCurrency(
-      await this.organizationRepository.findOne({
-        where: { id: organizationId },
-        select: { id: true, settings: true, country: true },
-      }),
-    );
-    if (splitDto.amountReceived !== undefined) {
+    // CHF: bare Teile auf 0.05 gerundet, erhaltenes Bargeld ebenso; Karte
+    // exakt.
+    const organization = await this.organizationRepository.findOne({
+      where: { id: organizationId },
+      select: { id: true, settings: true, country: true },
+    });
+    const currency = orgCurrency(organization);
+    if (
+      splitDto.amountReceived !== undefined &&
+      roundsToCashStep(splitDto.paymentMethod)
+    ) {
       assertOnStep(splitDto.amountReceived, currency, 'amountReceived');
     }
 
@@ -259,6 +270,7 @@ export class PaymentsService {
           splitDto.items,
           splitDto.amount,
           currency,
+          splitDto.paymentMethod,
         );
 
         const payments = manager.getRepository(Payment);
@@ -297,6 +309,13 @@ export class PaymentsService {
           await items.save(item);
         }
 
+        // Rundung des baren Teils an der Bestellung (Summe und Steuer).
+        bookOrderRounding(
+          current,
+          plan.roundingCents,
+          current.items,
+          organization,
+        );
         current.paidAmount = Number(current.paidAmount) + plan.amount;
         setPaymentStatus(current);
         await orders.save(current);

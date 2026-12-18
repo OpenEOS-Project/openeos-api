@@ -73,12 +73,7 @@ import { assertLegalInfoComplete } from '../organizations/legal/legal-settings.u
 import { TseSigningService } from '../tse/tse-signing.service';
 import { TaxRatesService } from '../tax-rates/tax-rates.service';
 import { vatRulesFor } from '../../common/vat/country-vat-rules';
-import {
-  currencyOf,
-  formatMoney,
-  orgCurrency,
-  roundToStep,
-} from '../../common/currency';
+import { currencyOf, formatMoney, orgCurrency } from '../../common/currency';
 import { payableBeforeRounding } from '../orders/order-totals';
 import type { TseReceiptView } from '../tse/tse-view';
 import { withdrawalUrl } from './shop-withdrawal.service';
@@ -491,17 +486,14 @@ export class EventsShopCheckoutController {
     const rawFee = event.settings?.shop?.serviceFee;
     const serviceFee =
       typeof rawFee === 'number' && rawFee > 0 ? Number(rawFee.toFixed(2)) : 0;
-    // Belastet wird der gerundete Betrag (CHF 0.05, Design §3); die
-    // Bestellung traegt die Differenz als Rundungszeile.
-    const totalAmount = roundToStep(
-      payableBeforeRounding({
-        subtotal: itemsTotal,
-        discountAmount: 0,
-        pfandTotal: 0,
-        serviceFee,
-      }),
-      orgCurrency(organization).roundingStep,
-    );
+    // Belastet wird der exakte Betrag: online wird nie gerundet, auch in
+    // CHF nicht (nur Bargeld rundet auf 0.05, Design §3).
+    const totalAmount = payableBeforeRounding({
+      subtotal: itemsTotal,
+      discountAmount: 0,
+      pfandTotal: 0,
+      serviceFee,
+    });
 
     const fulfillmentType =
       body.fulfillmentType === ShopCheckoutFulfillment.TABLE_SERVICE
@@ -830,9 +822,9 @@ export class EventsShopCheckoutController {
       ? await this.categoryRepository.find({ where: { id: In(categoryIds) } })
       : [];
 
-    // `total` ist der bei SumUp belastete Betrag (gerundet, Design §3); die
-    // Rundung ist seine Differenz zu Ware + Gebuehr (gleiche Rechnung wie in
-    // createCheckout). Checkouts von vor der Rundung ergeben 0.
+    // `total` ist der bei SumUp belastete Betrag (exakt, Design §3); die
+    // Rundung ist seine Differenz zu Ware + Gebuehr und damit 0 — nur
+    // Checkouts, die schon gerundet angelegt wurden, ergeben etwas anderes.
     const total = Number(checkout.totalAmount);
     const fee = Number(checkout.serviceFee || 0);
     const subtotal = payableBeforeRounding({

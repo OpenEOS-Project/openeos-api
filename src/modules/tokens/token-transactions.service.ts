@@ -236,11 +236,15 @@ export class TokenTransactionsService {
     } else if (paymentMethod === 'sumup_terminal') {
       assertIntegrationEnabled(organization?.settings, 'sumup');
     }
-    // CHF: erhaltenes Bargeld in 0.05-Schritten (Design §3).
+    // CHF: erhaltenes Bargeld in 0.05-Schritten (Design §3), nur bar.
     const amountReceived = sale
       ? (dto as CreateTokenSaleDto).amountReceived
       : undefined;
-    if (amountReceived !== undefined && amountReceived !== null) {
+    if (
+      paymentMethod === 'cash' &&
+      amountReceived !== undefined &&
+      amountReceived !== null
+    ) {
       assertOnStep(amountReceived, currency, 'amountReceived');
     }
 

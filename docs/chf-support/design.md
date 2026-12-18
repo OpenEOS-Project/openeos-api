@@ -25,7 +25,9 @@ while seeing €. That inconsistency is fixed as part of this work.
 1. All money shown to users, customers and on paper uses the org currency,
    formatted the way that currency is written (`CHF 1'234.50`; EUR stays
    exactly as today).
-2. Every CHF total is a multiple of 0.05, for every payment method.
+2. Cash in CHF is settled in multiples of 0.05 (Swiss practice); card,
+   SumUp and online payments are charged exactly (maintainer decision
+   2026-12-18).
 3. VAT rates come from the database per country with validity dates;
    Swiss rates (8.1 / 2.6 / 0) available for VAT-registered CH orgs.
 4. A currency is one definition in the API; web and printer agent need no
@@ -74,10 +76,10 @@ while seeing €. That inconsistency is fixed as part of this work.
 by OpenEOS). Rejected: per-org free entry (wrong rates end up on receipts),
 and country defaults + per-org overrides (most work, same risk).
 
-**Where the 5-Rappen difference is booked** (proposed: rounding line on the
-order). Rejected: rounding only cash payments with the difference on the
-payment — the proposal is that *all* CHF totals are rounded regardless of
-payment method, so the order total itself must be rounded.
+**Where the 5-Rappen difference is booked**: rounding line on the order
+(`rounding_amount`). Originally proposed for every payment method; the
+maintainers decided (2026-12-18) that only cash is rounded, so the line is
+written when a cash payment settles money of the order (§3).
 
 ## Design
 
@@ -166,73 +168,64 @@ customers is the **org currency**.
 
 ### 3. 5-Rappen rounding
 
-- New column `orders.rounding_amount decimal(10,2) default 0`.
-  Rounding applies to the payable amount *before tip*; `orders.total` keeps
-  its current meaning in code (it includes the tip and is adjusted in
-  `payments-batch.service.ts`), the builder adds `rounding_amount` wherever
-  that total is built or adjusted. Rounding = round-half-up of the pre-rounding total to the
-  currency `roundingStep` (12.32 → 12.30, 12.33 → 12.35, 12.325 → 12.35).
-  The builder should route all order-total computation (device orders,
-  dashboard orders, online/shop orders, adjustments after discounts) through
-  one function that applies this.
-- **Applies to every payment method**: cash, SumUp card, Stripe shop, token
-  sales. Charged amount = rounded total.
+**Maintainer decision (2026-12-18): only cash is rounded.** Swiss practice:
+cash is rounded to 0.05, card and online payments are charged to the
+Rappen. EUR (step 0.01) never rounds.
+
+- New column `orders.rounding_amount decimal(10,2) default 0`. Orders are
+  created **exact** (`applyOrderTotal`: `total` = payable + booked
+  rounding + tip, no new rounding) — device orders, dashboard orders,
+  QR/online orders and shop checkouts alike. The shop charges SumUp the
+  exact amount.
+- Rounding is booked only when **cash** (`cash`, `test_cash`) settles
+  money of an order: the difference between the cash taken and the amount
+  owed goes to `rounding_amount` and `total` (`addOrderRounding`,
+  `payments/cash-rounding.ts`), and `taxTotal` is recomputed. Round half
+  away from zero (12.32 → 12.30, 12.33 → 12.35, 12.325 → 12.35).
+  - Batch payment / order with payment: per order, the money part after
+    tokens is rounded (`computeBatch`); the cash due is the sum of the
+    rounded parts. Card: exact.
+  - Single payment: a cash amount equal to the rounded rest settles the
+    order with rounding (rest 7.33 → cash 7.35, rest 7.32 → cash 7.30).
+    Other cash amounts must be on the step and ≤ the rest. Card pays any
+    Rappen amount ≤ the rest. An open amount that doesn't end in 0.05 is
+    therefore always payable.
+  - Split by items: the exact part is the item sum of the selection. Cash
+    pays it rounded to the step and books the difference as rounding; card
+    pays the item sum. Parts of different methods always add up (paid =
+    items + booked rounding). Contract vectors: `splitParts` and `cashDue`
+    in `src/common/currency/rounding-vectors.json`.
+  - A 2-Rappen cash rest (0.02 → 0.00) is rounded away; the order is
+    settled without a payment row.
+- **Inputs at the till** (amount received, tip, cashier discount, free cash
+  amounts) must be on the step only for cash (400 `AMOUNT_NOT_ON_STEP`
+  before money moves). Card, SumUp reader checkouts and token sales by card
+  accept any Rappen amount.
 - **VAT of the rounding line**: allocated to the order's largest VAT share,
   the same rule `refund-calc.ts` already uses for discount rounding
   differences. ESTV has no rule on this (research Q10); VAT is due on the
-  amount actually received (Art. 24 Abs. 1), and VAT is computed once per
-  rate per receipt with the rounding stored as its own component, so the
-  allocation can be changed later if a Treuhänder prefers another split. Receipt tax lines (`receipt-tax.util.ts`), VAT report and
-  reports include it accordingly.
-- **Receipts** print a line `Rundung  0.02` when non-zero (API templates,
-  agent built-ins, PDF receipt, web order detail).
-- **Price validation** (CHF, i.e. step > 0.01): product prices, variant
-  prices, Pfand amounts, token unit values, flat service fees, fixed
-  discount vouchers must be multiples of the step. Validated in the API
-  (authoritative) and in the web forms. There are no percentage discounts or fees
-  in sales today; the only free input is the cashier-typed discount at the
-  till, which is also validated to the step. Rounding is therefore mostly a
-  safety net (legacy prices, partial refunds, future features), not a
-  common receipt line.
-- **Payments**: amount received, quick-pick amounts, tips and free-amount
-  split parts must be multiples of the step for CHF (POS input steps by
-  0.05). Multi-order batches: each order is rounded on its own, so the sum
-  is too (including the batch discount that is spread back over orders).
-  **Proposed (2026-12-07): rounding stays per order.** A table paying several
-  open orders together pays the sum of the rounded orders (20.92 + 3.42 →
-  20.90 + 3.40 = 24.30, not 24.34 → 24.35). Each order is its own receipt,
-  so the figures a guest sees always match; the till, quote and receipts
-  agree. Swiss retail usually rounds once per payment instead; doing that
-  would need the rounding stored per payment (partial payments, refunds of
-  one order out of a batch, quote) and is left as a possible follow-up.
-- **Split by items** (`payments/split-payment.ts`, changed during
-  implementation): cumulative floor — a part that doesn't settle the order
-  is floor(P_after) − floor(P_before), where P is the value of all paid
-  items so far; the part that settles takes the remainder. This keeps the
-  paid amount ≤ the re-rounded total after a cancellation; parts can
-  differ from their item sum by a few Rappen. Contract vectors:
-  `cumulativeSplit` in `src/common/currency/rounding-vectors.json`. The
-  parts always add up to the rounded total. Payments only partition the order total; VAT stays computed at
-  order level (rounding to the largest share), so VAT reports are
-  unaffected by how a bill was split.
-- **The till computes totals itself** (`device/pos/hooks/use-pos-checkout.ts`,
-  `checkoutTotals`) and charges SumUp *before* creating the order. It must
-  not compute the payable amount on its own: the API quotes the payable
-  total (new endpoint or field on the existing batch preview) and the till
-  charges exactly that. The batch payment DTO carries `expectedTotal`. If
-  the server total differs *after* a card was charged, the payment is
-  booked as charged and flagged for review (audit log + dashboard hint),
-  never rejected — a paid guest must never end up with an unsavable order.
-  Cash may still be rejected before money changes hands. Identical rounding
-  test vectors in API and web.
-- **Refunds**: amounts refunded are rounded to the step; the last refund of
-  an order absorbs the remainder so the order nets out exactly (extend the
-  existing "last part takes the rounding" logic in `refund-calc.ts` /
-  `refunds.service.ts:919`).
-- **Existing data** (my call): validation applies on create/update only;
-  existing non-conforming CHF prices keep working because totals are
-  rounded anyway.
-- **Reports/cashbook** show the summed rounding as its own figure.
+  amount actually received (Art. 24 Abs. 1). Receipt tax lines
+  (`receipt-tax.util.ts`), VAT report and reports include it.
+- **Receipts** print a line `Rundung  0.02` only when `rounding_amount` is
+  non-zero — i.e. only for cash-settled orders (API templates, agent
+  built-ins, PDF receipt, web order detail).
+- **Price validation** (CHF): product prices, variant prices, Pfand
+  amounts, token unit values, flat service fees and fixed discount
+  vouchers must be multiples of the step, so cash rounding stays rare.
+- **Refunds**: orders paid with cash are refunded on the step (cash is paid
+  out), and a cancellation with refund re-rounds the order; a free refund
+  amount equal to what is still held is always accepted. Orders without a
+  cash payment are refunded exactly. A cancellation without refund keeps
+  the rounding already booked.
+- **Reports/cashbook** show the summed rounding as its own figure. The
+  cashbook counts each order's rounding once, in the period and on the
+  device of its last cash payment.
+- **Known limit**: an order paid partly in cash and partly by card and then
+  refunded in cash can need a manual correction of a few Rappen; with
+  prices on the step this needs off-step legacy prices.
+- **The till** must not compute the payable amount for a card on its own
+  (part C): the API quotes it (`POST /device-api/orders/quote`, with the
+  payment method so cash comes back rounded).
 
 ### 4. VAT rates from the database
 
@@ -440,9 +433,9 @@ currency/country mapping):
 
 - The public shop endpoint (`events-shop-public.controller.ts`) sends the
   descriptor, not only the code. `lib/format.ts` (hardcoded `de-DE`) uses
-  it. Product prices are already step-valid; the shop shows the
-  server-quoted total, and `events-shop-checkout.controller.ts` (SumUp
-  Online Checkout) charges the rounded server total.
+  it. Online payments are never rounded: the shop shows the exact total
+  and `events-shop-checkout.controller.ts` (SumUp Online Checkout) charges
+  it to the Rappen.
 - No TWINT badge in the shop (dropped 2026-12-07): SumUp Online Checkout
   does not offer TWINT yet. The public shop endpoint's `organizationCountry`
   field stays (generic, unused by the shop for now).
@@ -486,8 +479,8 @@ cashbook's expected cash — booking TWINT as cash is not an option.)
   for country DE, so TSE, DSFinV-K and the cashless positive list
   (`CASHLESS_PAYMENT_METHODS`) stay untouched. For non-DE orgs it counts
   as non-cash in every operating mode.
-- **Behaves like manual card**: no change/amount received, rounded like
-  every CHF total, never in the cash drawer, the cashbook's expected cash
+- **Behaves like manual card**: no change/amount received, not rounded
+  (only cash is), never in the cash drawer, the cashbook's expected cash
   or the waiter's cash to hand over; reports and waiter settlements show
   it as its own non-cash line. Refunds of an external payment are booked
   back as external (confirmed by hand). Not offered in the online shop.
@@ -557,9 +550,8 @@ rounding switch.
 
 - "A third currency by one definition" holds for display and step; it
   assumes 2 minor units in arithmetic (`cents()` helpers), tax-inclusive
-  prices (USD markets are usually tax-exclusive) and rounding on all
-  payment methods (most countries round cash only). A third currency may
-  need these generalized.
+  prices (USD markets are usually tax-exclusive) and rounding of cash
+  only. A third currency may need these generalized.
 - Liechtenstein (CHF, Swiss VAT) would be the natural next country
   mapping; not included.
 - Swiss food VAT depends on take-away (2.6 %) vs on-site (8.1 %; any
@@ -586,5 +578,5 @@ rounding switch.
 - Check production data for orgs with currency other than EUR/CHF before
   tightening validation; map them or add a registry entry.
 - Test strategy; at minimum: EUR golden outputs unchanged (receipts,
-  DSFinV-K exports), CHF rounding cases (all payment methods, splits,
+  DSFinV-K exports), CHF rounding cases (cash vs. card, splits,
   batches, partial refunds), VAT validity boundaries.

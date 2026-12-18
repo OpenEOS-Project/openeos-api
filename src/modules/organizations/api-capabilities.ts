@@ -10,9 +10,10 @@
  *   und Formate je Waehrung.
  * - `tax-rates`: `GET /organizations/:id/tax-rates` (auch `?scope=country`).
  * - `rounding`: Rundung auf den Schritt der Waehrung (CHF 0.05) durch den
- *   Server: `roundingAmount` an der Bestellung (in `total` enthalten),
- *   400 AMOUNT_NOT_ON_STEP fuer Betraege ausserhalb des Schritts,
- *   Rundungszeile auf Bon, Bericht und Export.
+ *   Server, nur bei Bargeld (Karte, SumUp, online exakt): `roundingAmount`
+ *   an der Bestellung (in `total` enthalten, entsteht erst mit der
+ *   Barzahlung), 400 AMOUNT_NOT_ON_STEP fuer Barbetraege ausserhalb des
+ *   Schritts, Rundungszeile auf Bon, Bericht und Export.
  *
  * Nur ergaenzen, nie umbenennen: Clients pruefen auf den Namen.
  */
