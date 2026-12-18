@@ -11,8 +11,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * nicht benutzt, deshalb geht `ADD VALUE` in ihrer Transaktion). `down`
  * laesst den Enum-Wert stehen — Postgres kann ihn nicht entfernen.
  */
-export class AddEventBillingBreakdown1844900000000 implements MigrationInterface {
-  name = 'AddEventBillingBreakdown1844900000000';
+export class AddEventBillingBreakdown1846100000000 implements MigrationInterface {
+  name = 'AddEventBillingBreakdown1846100000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(
