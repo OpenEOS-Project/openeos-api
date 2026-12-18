@@ -215,6 +215,22 @@ export const CHANGELOG: ChangelogEintrag[] = [
     },
   },
   {
+    datum: '2026-12-18',
+    art: 'verbessert',
+    titel: {
+      de: 'Belege mit Anschrift deines Vereins',
+      en: 'Receipts with your club’s address',
+    },
+    kurz: {
+      de: 'Bon, digitaler Beleg und PDF zeigen jetzt die Anschrift aus deinen Stammdaten – wie es die Kassensicherungsverordnung verlangt.',
+      en: 'Printed, digital and PDF receipts now show the address from your master data, as the German cash register rules require.',
+    },
+    text: {
+      de: 'Bon, digitaler Beleg und PDF nehmen Name und Anschrift jetzt aus deinen Stammdaten (§ 6 KassenSichV). Weicht der offizielle Name vom Anzeigenamen ab, steht er zusätzlich darauf. Eigene Bon-Vorlagen ohne Anschrift bekommen sie automatisch, im Vorlagen-Designer gibt es dafür das neue Feld „Offizieller Name“. Außerdem: Läuft gerade eine Veranstaltung mit Cloud-TSE, fragt das Deaktivieren der TSE noch einmal ausdrücklich nach, weil dann sofort kein Bargeld mehr geht. Der Export-Knopf heißt jetzt „TSE-Export (ZIP mit TAR)“, und die Kassenmeldung wird nach einem Fehler nur noch erneut gesendet, wenn sich deine Angaben ändern.',
+      en: 'Printed, digital and PDF receipts now take name and address from your master data (§ 6 KassenSichV). If the official name differs from the display name, it is printed as well. Custom receipt templates without an address get it automatically; the template designer has a new “Official name” field. Also: while an event with the Cloud-TSE is running, deactivating the TSE asks once more, because cash stops working immediately. The export button is now called “TSE export (ZIP with TAR)”, and a failed Kassenmeldung is only resent when your details change.',
+    },
+  },
+  {
     datum: '2026-11-19',
     art: 'neu',
     titel: {
