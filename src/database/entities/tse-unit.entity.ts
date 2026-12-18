@@ -3,11 +3,11 @@ import { BaseEntity } from './base.entity';
 import { Organization } from './organization.entity';
 
 /**
- * Zustand einer Cloud-TSE (tse-swissbit-plan.md §7/§8):
- * - `creating`: bei Swissbit angelegt bzw. in Anlage, Client noch nicht registriert
+ * Zustand einer Cloud-TSE (Cloud-TSE-Plan §7/§8):
+ * - `creating`: beim Anbieter angelegt bzw. in Anlage, Client noch nicht registriert
  * - `active`: signiert (genau ein Client `OEOS-<kurz-id>`)
  * - `failed`: Anlage gescheitert (es gibt keine nutzbare TSE)
- * - `deactivated`: endgueltig ausser Betrieb (Swissbit `disableSecureElement`)
+ * - `deactivated`: endgueltig ausser Betrieb (beim Anbieter abgeschaltet)
  */
 export const TSE_UNIT_STATES = [
   'creating',
@@ -25,7 +25,7 @@ export type TseUnitTrigger = 'manual' | 'auto' | 'super_admin';
  * `creating`/`active` (Teilindex), abgeloeste bleiben fuer die
  * Aufbewahrung (10 Jahre) stehen.
  *
- * Das Access Token gibt Swissbit nur einmal heraus; es liegt
+ * Das Access Token gibt der Anbieter nur einmal heraus; es liegt
  * AES-256-GCM-verschluesselt in `access_token_enc` (TseCryptoService).
  */
 @Entity('tse_units')
@@ -38,6 +38,7 @@ export class TseUnit extends BaseEntity {
   @JoinColumn({ name: 'organization_id' })
   organization?: Organization;
 
+  /** Kurzname des Anbieters (Health des Plugins); Default historisch. */
   @Column({ type: 'varchar', length: 20, default: 'swissbit' })
   provider: string;
 

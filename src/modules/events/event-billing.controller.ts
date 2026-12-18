@@ -76,6 +76,8 @@ export class EventBillingController {
   @Get('events/:eventId/billing')
   @ApiOperation({
     summary: 'Preis, Rabatt und Freischaltungsstatus einer Veranstaltung',
+    description:
+      '`masterData`: Pflichtangaben vor dem Kauf (`missing`, `missingWithTse`), Stand des Auftrags zur Übermittlung (`mandate`) und `kassenmeldung.automatic` – ob OpenEOS die Mitteilung nach § 146a Abs. 4 AO auf diesem Server automatisch übermittelt. Ohne automatische Kassenmeldung wird der Auftrag nicht verlangt; der Verein meldet selbst in „Mein ELSTER“.',
   })
   async getBillingInfo(
     @Param('organizationId', ParseUUIDPipe) organizationId: string,
@@ -150,7 +152,7 @@ export class EventBillingController {
       '(`unlockedWithoutPayment: true`, `checkoutUrl` = Erfolgsseite der App, `priceCharged` 0). ' +
       'Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` ' +
       '(`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). ' +
-      'Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut).',
+      'Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut) – nur mit automatischer Kassenmeldung (`masterData.kassenmeldung.automatic`), sonst wird der Auftrag nicht verlangt.',
   })
   @ApiBody({ type: CreateEventCheckoutDto, required: false })
   async createCheckout(

@@ -3,10 +3,10 @@ import { Logger } from '@nestjs/common';
 import { OrderItemStatus } from '../../database/entities/order-item.entity';
 import type { TseTransaction } from '../../database/entities/tse-transaction.entity';
 import {
-  SwissbitTimeoutError,
-  SwissbitUnavailableError,
-  SwissbitRequestError,
-} from './swissbit/swissbit.errors';
+  TseProviderTimeoutError,
+  TseProviderUnavailableError,
+  TseProviderRequestError,
+} from './provider/tse-provider.errors';
 import { TseSigningService } from './tse-signing.service';
 import {
   TSE_FAILED_NOTICE,
@@ -205,7 +205,7 @@ function setup(
       ),
     } as never,
     units as never,
-    { client } as never,
+    client as never,
     outages as never,
     {
       settings: {
@@ -310,7 +310,7 @@ describe('TseSigningService — Kassenbeleg einer Zahlung', () => {
     const { service, rows, outages, client } = setup({
       start: () =>
         Promise.reject(
-          new SwissbitUnavailableError({
+          new TseProviderUnavailableError({
             operation: 'startTransaction',
             status: 503,
             errorCode: 'E_MAINTENANCE_IN_PROGRESS',
@@ -320,7 +320,7 @@ describe('TseSigningService — Kassenbeleg einer Zahlung', () => {
         ),
     });
     const view = await service.signPayment('pay-1');
-    // Ein zweiter Versuch, weil Swissbit sicher nichts verarbeitet hat.
+    // Ein zweiter Versuch, weil der Anbieter sicher nichts verarbeitet hat.
     expect(client.startTransaction).toHaveBeenCalledTimes(2);
     expect(client.finishTransaction).not.toHaveBeenCalled();
     expect(view).toMatchObject({
@@ -350,7 +350,7 @@ describe('TseSigningService — Kassenbeleg einer Zahlung', () => {
     const { service, client, rows } = setup({
       finish: () =>
         Promise.reject(
-          new SwissbitTimeoutError({
+          new TseProviderTimeoutError({
             operation: 'finishTransaction',
             status: null,
             errorCode: 'E_TIMEOUT',
@@ -400,7 +400,7 @@ describe('TseSigningService — Kassenbeleg einer Zahlung', () => {
     const { service, outages, units } = setup({
       start: () =>
         Promise.reject(
-          new SwissbitRequestError({
+          new TseProviderRequestError({
             operation: 'startTransaction',
             status: 400,
             errorCode: 'E_TSE_DISABLED',

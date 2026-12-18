@@ -12,7 +12,10 @@ import { TseConfig, type TseAvailability } from './tse.config';
 import { TseExportService } from './tse-export.service';
 import { TseOutageService } from './tse-outage.service';
 import { TseSigningService } from './tse-signing.service';
-import { TseUnitService } from './tse-unit.service';
+import {
+  TseUnitService,
+  isPlatformWideCreationError,
+} from './tse-unit.service';
 import type { TseReceiptView } from './tse-view';
 import type { TsePostponement } from './tse-monthly-cycle.service';
 import {
@@ -190,6 +193,38 @@ export function unitView(unit: TseUnit) {
   };
 }
 
+/** Fehlerklasse statt Anbietercode fuer Vereins-Admins (`lastError.code`). */
+export const TSE_OPERATOR_ERROR = 'TSE_OPERATOR_ERROR';
+export const TSE_PROVIDER_ERROR = 'TSE_PROVIDER_ERROR';
+
+/**
+ * Fuer Vereins-Admins ohne Anbieter-Interna: statt Fehlercode, Rohtext und
+ * Request-ID nur die Fehlerklasse (`TSE_OPERATOR_ERROR`: Guthaben/Zugang
+ * des Betreibers, sonst `TSE_PROVIDER_ERROR`) und der Zeitpunkt. Details
+ * stehen im Protokoll und fuer Super-Admins in der Antwort.
+ */
+export function clubUnitView(
+  view: ReturnType<typeof unitView>,
+): ReturnType<typeof unitView> {
+  if (!view.lastError) return view;
+  return {
+    ...view,
+    lastError: {
+      code: isPlatformWideCreationError(view.lastError.code)
+        ? TSE_OPERATOR_ERROR
+        : TSE_PROVIDER_ERROR,
+      message: null,
+      at: view.lastError.at,
+    },
+  };
+}
+
+/** `unitView`, fuer Nicht-Super-Admins ohne Anbieter-Interna. */
+export function unitViewFor(unit: TseUnit, user: Pick<User, 'isSuperAdmin'>) {
+  const view = unitView(unit);
+  return user.isSuperAdmin ? view : clubUnitView(view);
+}
+
 /**
  * Antworten fuer Verwaltung, Kasse und Organisations-Endpunkte.
  * Enthaelt nie das Access Token.
@@ -318,7 +353,9 @@ export class TseStatusService {
       lifecycle: this.config.lifecycle,
       country: organization.country ?? null,
       eligibility: eligibilityView,
-      unit: unit ? { ...unitView(unit), lifecycleOutlook: outlook } : null,
+      unit: unit
+        ? { ...unitViewFor(unit, user), lifecycleOutlook: outlook }
+        : null,
       live: info
         ? {
             fetchedAt: live?.fetchedAt ?? null,
@@ -341,7 +378,12 @@ export class TseStatusService {
             softwareVersion: info.softwareVersion,
           }
         : null,
-      liveError: live?.error ?? null,
+      // Anbietercode nur fuer Super-Admins.
+      liveError: live?.error
+        ? user.isSuperAdmin
+          ? live.error
+          : TSE_PROVIDER_ERROR
+        : null,
       outage: outage
         ? {
             since: outage.startedAt.toISOString(),
@@ -354,7 +396,7 @@ export class TseStatusService {
         lastDownloadedAt: lastExport?.downloadedAt?.toISOString() ?? null,
         pending: await this.exports.pendingCount(organizationId),
       },
-      history: history.map(unitView),
+      history: history.map((u) => unitViewFor(u, user)),
     };
   }
 
@@ -406,7 +448,8 @@ export class TseStatusService {
       startedAt: o.startedAt.toISOString(),
       endedAt: o.endedAt ? o.endedAt.toISOString() : null,
       reason: o.reason,
-      lastErrorMessage: o.lastErrorMessage,
+      // Rohtext des Anbieters (mit Request-ID) nur fuer Super-Admins.
+      lastErrorMessage: user.isSuperAdmin ? o.lastErrorMessage : null,
       failedCount: o.failedCount,
     }));
   }

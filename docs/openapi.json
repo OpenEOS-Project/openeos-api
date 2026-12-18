@@ -1127,7 +1127,7 @@
     },
     "/api/organizations/{id}/tse": {
       "get": {
-        "description": "Zustand der Cloud-TSE: Verfügbarkeit auf diesem Server (`available`; feiner `availability`: `available`, `coming_soon` = gehostet und angekündigt über `TSE_COMING_SOON`, `not_configured`), Integration, Voraussetzungen (`eligibility`: bezahlte Veranstaltung, Monat), TSE (`unit`), Live-Status von Swissbit (Speicher, Signaturen im Monat, Produkt, Zertifikat; 60 s zwischengespeichert), offener Ausfall, Zähler der letzten 30 Tage, Exporte und Verlauf aller TSEs.",
+        "description": "Zustand der Cloud-TSE: Verfügbarkeit auf diesem Server (`available`; feiner `availability`: `available`, `coming_soon` = gehostet und angekündigt über `TSE_COMING_SOON`, `not_configured`), Integration, Voraussetzungen (`eligibility`: bezahlte Veranstaltung, Monat), TSE (`unit`), Live-Status des TSE-Anbieters (Speicher, Signaturen im Monat, Produkt, Zertifikat; 60 s zwischengespeichert), offener Ausfall, Zähler der letzten 30 Tage, Exporte und Verlauf aller TSEs.",
         "operationId": "tse_getStatus",
         "parameters": [
           {
@@ -1197,7 +1197,7 @@
     },
     "/api/organizations/{id}/tse/deactivate": {
       "post": {
-        "description": "Nimmt die TSE endgültig außer Betrieb (Swissbit `disableSecureElement`). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.",
+        "description": "Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED); läuft gerade eine Veranstaltung mit Cloud-TSE, zusätzlich `confirmRunningEvent: true` (sonst 409 TSE_DEACTIVATION_EVENT_RUNNING, `params.events` und `params.eventNames`). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.",
         "operationId": "tse_deactivate",
         "parameters": [
           {
@@ -1555,7 +1555,7 @@
     },
     "/api/admin/tse/usage": {
       "get": {
-        "description": "Nutzungsbericht der Swissbit Billing API für den Credit Token der Plattform: angelegte, aktive (berechnete) und deaktivierte TSEs des Monats, je TSE mit Organisation.",
+        "description": "Nutzungsbericht des TSE-Anbieters für das Konto der Plattform: angelegte, aktive (berechnete) und deaktivierte TSEs des Monats, je TSE mit Organisation. `available: false`, wenn der Anbieter keinen Bericht liefert (Fähigkeit `usage_report`).",
         "operationId": "tseAdmin_usage",
         "parameters": [
           {
@@ -1587,7 +1587,7 @@
             "JWT-auth": []
           }
         ],
-        "summary": "Swissbit usage report for a month (super admin)",
+        "summary": "Cloud-TSE usage report for a month (super admin)",
         "tags": [
           "Admin"
         ]
@@ -1595,7 +1595,7 @@
     },
     "/api/legal/versions": {
       "get": {
-        "description": "Aktuelle Fassungen (Datum der „Stand“-Zeile) mit Links auf die Website, die Archiv-Adresse der Fassung und das PDF. `enabled` ist bei eigenständigem Betrieb false — dort gelten die Texte von LUXCODE nicht. `platform`: Impressum und Datenschutz des Plattformbetreibers für öffentliche Seiten ohne Verein (z. B. Startseite des Shops); `null` = nicht anzeigen. `tseConditions`: Einsatzbedingungen der Cloud-TSE (Umgebungsschutzkonzept; `url`, `text`), nur wenn die Cloud-TSE verfügbar ist, sonst `null`.",
+        "description": "Aktuelle Fassungen (Datum der „Stand“-Zeile) mit Links auf die Website, die Archiv-Adresse der Fassung und das PDF. `enabled` ist bei eigenständigem Betrieb false — dort gelten die Texte von LUXCODE by Lukas Lukic-Spitznagel nicht. `platform`: Impressum und Datenschutz des Plattformbetreibers für öffentliche Seiten ohne Verein (z. B. Startseite des Shops); `null` = nicht anzeigen. `tseConditions`: Einsatzbedingungen der Cloud-TSE (Umgebungsschutzkonzept; `url`, `text`), nur wenn die Cloud-TSE verfügbar ist, sonst `null`.",
         "operationId": "legal_getVersions",
         "parameters": [],
         "responses": {
@@ -1714,7 +1714,7 @@
     },
     "/api/organizations/{id}/legal/elster": {
       "get": {
-        "description": "Angaben für die Mitteilung nach § 146a Abs. 4 AO: Software, Hersteller, Version, Seriennummer der Kasse (`OEOS-…`), Betriebsstätten (Anschrift der Organisation und abweichende Festorte der Veranstaltungen, je mit Veranstaltungen und TSEs), Steuernummer (auch im 13-stelligen ELSTER-Format mit Bundesland und Finanzamtsnummer), W-IdNr., Auftrag zur Übermittlung, fehlende Angaben (`missing`) und je Cloud-TSE Seriennummer, Zertifizierungs-ID, Zertifikat, Inbetriebnahme und Außerbetriebnahme.",
+        "description": "Angaben für die Mitteilung nach § 146a Abs. 4 AO: Software, Hersteller, Version, Seriennummer der Kasse (`OEOS-…`), Betriebsstätten (Anschrift der Organisation und abweichende Festorte der Veranstaltungen, je mit Veranstaltungen und TSEs), Steuernummer (auch im 13-stelligen ELSTER-Format mit Bundesland und Finanzamtsnummer), W-IdNr., Auftrag zur Übermittlung (mit `automatic`: automatische Kassenmeldung eingerichtet), fehlende Angaben (`missing`) und je Cloud-TSE Seriennummer, Zertifizierungs-ID, Zertifikat, Inbetriebnahme und Außerbetriebnahme.",
         "operationId": "legalElster_get",
         "parameters": [
           {
@@ -1746,7 +1746,7 @@
     },
     "/api/organizations/{id}/legal/tax-notification-mandate": {
       "get": {
-        "description": "Stand des Auftrags an OpenEOS, die Mitteilung über elektronische Aufzeichnungssysteme zu übermitteln: `status` (`none` | `granted` | `revoked`), aktueller Text mit Fassung (`version`, `text`) und Verlauf (wer, wann, Fassung, Kontext).",
+        "description": "Stand des Auftrags an LUXCODE by Lukas Lukic-Spitznagel (Betreiber von OpenEOS), die Mitteilung über elektronische Aufzeichnungssysteme zu übermitteln: `status` (`none` | `granted` | `revoked`), aktueller Text mit Fassung (`version`, `text`), Verlauf (wer, wann, Fassung, Kontext) und `automatic` – ob die automatische Kassenmeldung auf diesem Server eingerichtet ist (sonst meldet der Verein selbst in „Mein ELSTER“).",
         "operationId": "legalElster_mandate",
         "parameters": [
           {
@@ -9585,6 +9585,30 @@
         ]
       }
     },
+    "/api/public/shop/table-codes/{code}": {
+      "get": {
+        "operationId": "eventsShopPublic_resolveTableCode",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Resolve a table QR code to its shop event and table",
+        "tags": [
+          "Shop (Public)"
+        ]
+      }
+    },
     "/api/public/shop/{eventId}/categories": {
       "get": {
         "operationId": "eventsShopPublic_getCategories",
@@ -9835,6 +9859,7 @@
     },
     "/api/organizations/{organizationId}/events/{eventId}/billing": {
       "get": {
+        "description": "`masterData`: Pflichtangaben vor dem Kauf (`missing`, `missingWithTse`), Stand des Auftrags zur Übermittlung (`mandate`) und `kassenmeldung.automatic` – ob OpenEOS die Mitteilung nach § 146a Abs. 4 AO auf diesem Server automatisch übermittelt. Ohne automatische Kassenmeldung wird der Auftrag nicht verlangt; der Verein meldet selbst in „Mein ELSTER“.",
         "operationId": "eventBilling_getBillingInfo",
         "parameters": [
           {
@@ -9960,7 +9985,7 @@
     },
     "/api/organizations/{organizationId}/events/{eventId}/checkout": {
       "post": {
-        "description": "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Monatsdeckel: ist nichts zu zahlen (alles im Deckel, unter 0,50 €), wird ohne Zahlungsseite freigeschaltet (`unlockedWithoutPayment: true`, `checkoutUrl` = Erfolgsseite der App, `priceCharged` 0). Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut).",
+        "description": "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Monatsdeckel: ist nichts zu zahlen (alles im Deckel, unter 0,50 €), wird ohne Zahlungsseite freigeschaltet (`unlockedWithoutPayment: true`, `checkoutUrl` = Erfolgsseite der App, `priceCharged` 0). Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut) – nur mit automatischer Kassenmeldung (`masterData.kassenmeldung.automatic`), sonst wird der Auftrag nicht verlangt.",
         "operationId": "eventBilling_createCheckout",
         "parameters": [
           {
@@ -19558,6 +19583,329 @@
         ]
       }
     },
+    "/api/organizations/{id}/tax-office-notifications": {
+      "get": {
+        "description": "Mitteilungen über elektronische Aufzeichnungssysteme (§ 146a Abs. 4 AO): `mode` (`automatic` mit Plugin, sonst `manual` = selbst melden), Verfügbarkeit und Testbetrieb des Plugins, Auftrag (`mandate`), Rechtsform, fehlende Angaben, Hinweise des Plugins mit Kenntnisnahme, Soll-Stand je Betriebsstätte (`planned`, mit Vorschau der Angaben) und Verlauf (`notifications`: geplant/gesperrt/übermittelt/fehlgeschlagen, Frist, Transferticket, Übertragungsprotokoll).",
+        "operationId": "taxOfficeNotifications_overview",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "de",
+                "en"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Kassenmeldung overview (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/attention": {
+      "get": {
+        "description": "Für den Hinweis im Dashboard: Wie viele Mitteilungen warten auf Angaben des Vereins (`waiting`), was fehlt (`missing`: `legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `legalForm`, `notices` = Datenschutzhinweise der Steuerverwaltung), früheste Frist (`dueAt`) und die Seite zum Nachtragen (`path`). Ohne automatische Kassenmeldung immer `waiting: 0`. Gesperrt mangels Auftrag zählt nicht – dann meldet der Verein selbst.",
+        "operationId": "taxOfficeNotifications_attention",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Notifications waiting for data from the organization (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/notices/acknowledge": {
+      "post": {
+        "description": "Bestätigt die Kenntnisnahme der Hinweise (z. B. Datenschutz-Informationen der Steuerverwaltung) in der angezeigten Fassung. Gespeichert werden Benutzer, Zeitpunkt, IP-Adresse, Browser, Fassung und Prüfsumme. 400 `TAX_OFFICE_NOTICE_OUTDATED`, wenn sich der Text geändert hat.",
+        "operationId": "taxOfficeNotifications_acknowledge",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcknowledgeNoticesDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Acknowledge the plugin notices (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/legal-form": {
+      "put": {
+        "operationId": "taxOfficeNotifications_legalForm",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegalFormDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Set the legal form used in the notification (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/validate": {
+      "post": {
+        "description": "Prüft den Soll-Stand je Betriebsstätte beim Plugin, ohne etwas zu übermitteln.",
+        "operationId": "taxOfficeNotifications_validate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Check the planned notifications with the plugin (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/preview": {
+      "get": {
+        "operationId": "taxOfficeNotifications_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "establishment",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Print preview (PDF) of a planned notification (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/{notificationId}/retry": {
+      "post": {
+        "operationId": "taxOfficeNotifications_retry",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "notificationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Submit a blocked or failed notification again (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tax-office-notifications/{notificationId}/receipt": {
+      "get": {
+        "operationId": "taxOfficeNotifications_receipt",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "notificationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Transmission protocol (PDF) of a submitted notification (admins)",
+        "tags": [
+          "Tax office notifications"
+        ]
+      }
+    },
+    "/api/admin/tax-office-notifications": {
+      "get": {
+        "description": "Plugin-Zustand (`/v1/health`) und alle nicht übermittelten Mitteilungen aller Organisationen mit Frist (`overdue`), Fehler und Sperrgrund.",
+        "operationId": "taxOfficeNotificationsAdmin_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Open, failed and overdue Kassenmeldungen (super admin)",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
     "/api/organizations/{id}/dsfinvk": {
       "get": {
         "description": "Export nach DSFinV-K 2.4 für Kassen-Nachschau (§ 146b AO) und Außenprüfung: 20 CSV-Dateien, `index.xml` und `gdpdu-01-09-2004.dtd` als ZIP. Zeitraum nach Geschäftstagen (`from`/`to`, 6–6 Uhr) oder Z-Nummern (`zFrom`/`zTo`). Enthält nur abgeschlossene Tage — für den laufenden Tag vorher `POST …/dsfinvk/closings`. Header `X-Checksum-SHA256`. Fehler: 400 DSFINVK_RANGE_INVALID, 404 DSFINVK_NO_CLOSINGS.",
@@ -23568,6 +23916,10 @@
             "type": "boolean",
             "description": "Muss `true` sein: das Deaktivieren ist endgültig."
           },
+          "confirmRunningEvent": {
+            "type": "boolean",
+            "description": "Zweite Bestätigung, wenn gerade eine Veranstaltung mit Cloud-TSE läuft (Bargeld ist danach sofort gesperrt). Ohne sie 409 TSE_DEACTIVATION_EVENT_RUNNING mit `params.events` und `params.eventNames`."
+          },
           "reason": {
             "type": "string",
             "description": "Grund (Protokoll, Verfahrensdokumentation)"
@@ -27144,10 +27496,15 @@
             "example": "550e8400-e29b-41d4-a716-446655440000",
             "description": "ID des zugehörigen Events"
           },
+          "tableId": {
+            "type": "string",
+            "example": "550e8400-e29b-41d4-a716-446655440000",
+            "description": "Tisch aus Verwaltung → Tische (für Tisch-QR-Codes). Gesetzt, gilt seine Bezeichnung als Tischnummer."
+          },
           "tableNumber": {
             "type": "string",
             "example": "T5",
-            "description": "Tischnummer (für Tisch-QR-Codes)"
+            "description": "Tischnummer (für Tisch-QR-Codes ohne `tableId`; passt sie zu einem Tisch, wird er verknüpft)"
           },
           "name": {
             "type": "string",
@@ -27165,7 +27522,14 @@
           "count": {
             "type": "number",
             "example": 10,
-            "description": "Anzahl der zu erstellenden QR-Codes"
+            "description": "Anzahl der zu erstellenden QR-Codes (nummeriert, ohne `tableIds`)"
+          },
+          "tableIds": {
+            "description": "Je ein Tisch-QR-Code für diese Tische (Verwaltung → Tische). Tische, die schon einen aktiven Code für dieselbe Veranstaltung haben, werden übersprungen.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "type": {
             "type": "string",
@@ -27194,7 +27558,6 @@
           }
         },
         "required": [
-          "count",
           "type"
         ]
       },
@@ -28883,6 +29246,68 @@
         "required": [
           "categories",
           "products"
+        ]
+      },
+      "NoticeAcknowledgementItemDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "tax-administration-privacy"
+          },
+          "version": {
+            "type": "string",
+            "example": "2021-07-01",
+            "description": "Angezeigte Fassung"
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ]
+      },
+      "AcknowledgeNoticesDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoticeAcknowledgementItemDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "LegalFormDto": {
+        "type": "object",
+        "properties": {
+          "legalForm": {
+            "type": "string",
+            "enum": [
+              "registered_association",
+              "unregistered_association",
+              "foundation",
+              "gmbh",
+              "ggmbh",
+              "ug",
+              "ag",
+              "cooperative",
+              "gbr",
+              "ohg",
+              "kg",
+              "gmbh_co_kg",
+              "public_body",
+              "religious_body",
+              "municipality",
+              "other_private_legal_person"
+            ],
+            "example": "registered_association"
+          }
+        },
+        "required": [
+          "legalForm"
         ]
       },
       "ChangeVatStatusDto": {

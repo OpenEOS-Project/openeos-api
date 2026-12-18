@@ -15,6 +15,221 @@ import type { ChangelogEintrag } from './changelog.types';
  * Neueste zuerst. Datum im Format JJJJ-MM-TT.
  */
 export const CHANGELOG: ChangelogEintrag[] = [
+  // ---------------------------------------------------------------------
+  // Release 2.0 (2026-12-18)
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-18',
+    art: 'neu',
+    titel: {
+      de: 'Die Cloud-TSE ist da: Bargeld in Deutschland',
+      en: 'The Cloud-TSE is here: cash in Germany',
+    },
+    kurz: {
+      de: 'Nimm beim Kauf einer Veranstaltung die Cloud-TSE dazu – dann kassierst du in Deutschland auch bar, ohne Hardware und ohne Aufpreis.',
+      en: 'Add the Cloud-TSE when you buy an event – then you can take cash in Germany too, without hardware and at no extra charge.',
+    },
+    text: {
+      de: 'Ab sofort gibt es die zertifizierte Cloud-TSE, die eine Kasse für Bargeld in Deutschland braucht. Du brauchst keine Hardware: Alle Geräte deiner Organisation sind Eingabegeräte einer gemeinsamen Kasse. Beim Kauf einer Veranstaltung in „Alle Funktionen“ fragt der Bezahldialog „Mit Cloud-TSE (Bargeld rechtssicher)?“. Mit „Ja“ richtet OpenEOS die TSE rechtzeitig vor dem Verkaufsstart selbst ein; ab dann nehmen deine Kassen Bargeld an, signieren jeden Vorgang und drucken die TSE-Angaben mit QR-Code auf den Bon. Wertmarken und die abgesicherte Kellnerabrechnung gehen damit auch. Die TSE läuft für den Monat deiner Veranstaltung und wird danach abgemeldet; steht deine nächste bezahlte Veranstaltung in den nächsten drei Monaten an, bleibt sie einfach aktiv. Stornierst du die Freischaltung und braucht keine andere Veranstaltung die TSE, meldet OpenEOS sie gleich wieder ab. Die Cloud-TSE ist im Preis der Veranstaltung enthalten. Du brauchst dafür die Steuernummer deines Vereins (die USt-IdNr. ersetzt sie nicht); fehlt sie, fragt der Bezahldialog danach. Im Testmodus wird als Training signiert, und auf der Seite „Cloud-TSE“ findest du Vorgänge, Exporte und den DSFinV-K-Export für die Kassen-Nachschau.',
+      en: 'The certified Cloud-TSE that a till needs for cash in Germany is now available. You need no hardware: all devices of your organization are input devices of one shared till. When you buy an event in “Alle Funktionen” (all features), the payment dialog asks “Mit Cloud-TSE (Bargeld rechtssicher)?” (with Cloud-TSE?). With “Ja” OpenEOS sets up the TSE on its own in time before sales start; from then on your tills accept cash, sign every transaction and print the TSE details with a QR code on the receipt. Tokens and secured server settlements work with it too. The TSE runs for the month of your event and is deregistered afterwards; if your next paid event is within the next three months, it simply stays active. If you cancel the activation and no other event needs the TSE, OpenEOS deregisters it right away. The Cloud-TSE is included in the event price. You need your club’s tax number (the VAT ID does not replace it); if it is missing, the payment dialog asks for it. In test mode transactions are signed as training, and the “Cloud-TSE” page shows transactions, exports and the DSFinV-K export for a cash inspection.',
+    },
+  },
+  // KASSENMELDUNG: Text gilt nur, wenn die Kassenmeldung in Produktion an
+  // ist (KASSENMELDUNG_PLUGIN_URL/_SECRET gesetzt, ELSTER_MODE=production).
+  // Bleibt sie zum Release aus, diesen Eintrag vor der Promotion durch den
+  // Alternativtext in server-ops/RELEASE-2.0.md ersetzen oder entfernen.
+  {
+    datum: '2026-12-18',
+    art: 'neu',
+    titel: {
+      de: 'Kassenmeldung ans Finanzamt: wir melden für dich',
+      en: 'Notifying the tax office: we do it for you',
+    },
+    kurz: {
+      de: 'Mit Cloud-TSE übermittelt LUXCODE by Lukas Lukic-Spitznagel (Betreiber von OpenEOS) die Mitteilung über deine Kasse (§ 146a Abs. 4 AO) in deinem Auftrag über ELSTER ans Finanzamt – mit Transferticket als Nachweis.',
+      en: 'With the Cloud-TSE, LUXCODE by Lukas Lukic-Spitznagel (operator of OpenEOS) submits the notification about your till (§ 146a (4) AO) to the tax office via ELSTER on your behalf – with a transfer ticket as proof.',
+    },
+    text: {
+      de: 'Wer eine Kasse mit TSE einsetzt, muss das dem Finanzamt mitteilen – je Betriebsstätte, mit Anmeldung, Änderungen und Abmeldung. Das übernimmt jetzt LUXCODE by Lukas Lukic-Spitznagel, der Betreiber von OpenEOS, in deinem Auftrag über die offizielle ELSTER-Schnittstelle, ohne Zusatzkosten. Beim ersten Kauf mit Cloud-TSE erteilst du dafür mit einem Häkchen den Auftrag, trägst Steuernummer, Bundesland und, falls das Fest woanders stattfindet, den Festort ein, wählst die Rechtsform deines Vereins und bestätigst einmal die Datenschutz-Hinweise der Steuerverwaltung. Fehlt später doch etwas, erinnern wir dich im Dashboard und per Mail. Danach meldet OpenEOS deine Kasse, sobald sie mit der Cloud-TSE in Betrieb geht, schickt Korrekturen, wenn sich etwas ändert, und meldet sie ab, wenn du sie nicht mehr nutzt. Auf derselben Seite siehst du, was gemeldet wird, den Stand jeder Mitteilung mit Transferticket und Finanzamt und lädst das Übertragungsprotokoll als PDF für deine Unterlagen herunter. Den Auftrag kannst du unter Einstellungen → Organisation → Steuerangaben jederzeit widerrufen; dann meldest du selbst in Mein ELSTER.',
+      en: 'Anyone using a till with a TSE has to notify the tax office – per establishment, with registration, changes and deregistration. LUXCODE by Lukas Lukic-Spitznagel, the operator of OpenEOS, now does this on your behalf through the official ELSTER interface, at no extra cost. On your first purchase with the Cloud-TSE you give the mandate with a tick, enter your tax number, federal state and, if the event takes place elsewhere, the venue, choose your club’s legal form and confirm the tax authority’s privacy notices once. If something is still missing later, we remind you on the dashboard and by email. OpenEOS then registers your till as soon as it goes live with the Cloud-TSE, sends corrections when something changes and deregisters it when you stop using it. The same page shows what is reported, the status of every notification with transfer ticket and tax office, and lets you download the transmission protocol as a PDF for your records. You can revoke the mandate at any time under Settings → Organization → Tax details; then you notify the tax office yourself in Mein ELSTER.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'neu',
+    titel: {
+      de: 'Ein QR-Code für jeden Tisch',
+      en: 'A QR code for every table',
+    },
+    kurz: {
+      de: 'Jeder Tisch bekommt seinen eigenen QR-Code. Gäste scannen ihn und bestellen direkt an ihren Tisch – ohne Tischnummer abzutippen.',
+      en: 'Every table gets its own QR code. Guests scan it and order straight to their table – without typing a table number.',
+    },
+    text: {
+      de: 'Unter „Tische“ → „QR-Codes“ erstellst du die Codes für einzelne oder alle Tische und druckst sie als Tischkarten (A4, vier pro Seite). Scannt ein Gast den Code, öffnet sich der Shop deiner Veranstaltung mit seinem Tisch – fest eingestellt und geprüft. Die Bestellung kommt als „QR-Bestellung“ an, die Tischnummer steht auf dem Bon. Unter „Drucker“ → „Bon-Workflows“ kannst du Bestellungen aus Shop und QR-Codes auf einen eigenen Drucker schicken, und pro Veranstaltung legst du mit „An den Tisch“ fest, ob der Shop an den Tisch liefert.',
+      en: 'Under “Tables” → “QR codes” you create codes for single or all tables and print them as table cards (A4, four per page). When a guest scans a code, your event’s shop opens with their table set and checked. The order arrives as a “QR order” and the table number is on the ticket. Under “Printers” → “Receipt workflows” you can send shop and QR orders to a printer of their own, and per event the “To the table” switch decides whether the shop delivers to tables.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'neu',
+    titel: {
+      de: 'Demo-Veranstaltung mit Beispieldaten',
+      en: 'Demo event with sample data',
+    },
+    kurz: {
+      de: 'Mit einem Klick bekommst du ein fertiges Sommerfest mit Karte, Tischen, Bedienungen und Testbestellungen zum Ausprobieren.',
+      en: 'With one click you get a ready-made summer party with menu, tables, servers and test orders to try things out.',
+    },
+    text: {
+      de: 'Neu angemeldet und erst mal schauen? Mit „Mit Beispieldaten ausprobieren“ legt OpenEOS die Demo-Veranstaltung „Sommerfest Musterverein“ an: Kategorien und Produkte mit Optionen, Becherpfand, eine Küchenstation, zehn Tische, zwei Bedienungen mit PIN, einen Helferplan und Testbestellungen der letzten Stunden. Eine Anleitung führt dich in sechs Schritten durch Kasse, Küchenanzeige, Bestellen per Handy, Tische, Helferplan und Statistik. Die Demo läuft im Testmodus – kein echtes Geld, keine TSE, nichts zählt in Umsatz oder Abrechnung. Läuft gerade eine echte Veranstaltung, bleibt die Demo pausiert. Gefällt dir die Karte, übernimmst du sie als Vorlage; nach 30 Tagen wird die Demo automatisch gelöscht.',
+      en: 'Just signed up and want to look around first? “Mit Beispieldaten ausprobieren” (try with sample data) creates the demo event “Sommerfest Musterverein”: categories and products with options, cup deposit, a kitchen station, ten tables, two servers with PINs, a helper plan and test orders from the last few hours. A guide takes you through the till, kitchen display, ordering by phone, tables, helper plan and statistics in six steps. The demo runs in test mode – no real money, no TSE, nothing counts in revenue or settlements. If a real event is running, the demo stays paused. If you like the menu, use it as a template; the demo is deleted automatically after 30 days.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'neu',
+    titel: {
+      de: 'Karte übernehmen, Veranstaltung duplizieren, Produkte als CSV',
+      en: 'Reuse a menu, duplicate events, products as CSV',
+    },
+    kurz: {
+      de: 'Neue Veranstaltungen übernehmen Karte, Kategorien und Standorte aus einer früheren, „Veranstaltung duplizieren“ kopiert fast alles, und Produkte exportierst du als CSV.',
+      en: 'New events take over menu, categories and stations from an earlier one, “Duplicate event” copies almost everything, and you export products as CSV.',
+    },
+    text: {
+      de: 'Beim Anlegen einer Veranstaltung wählst du unter „Übernehmen aus“ eine frühere Veranstaltung, und Karte, Kategorien und Standorte sind sofort da. Auf der Produktseite holst du mit „Aus Veranstaltung übernehmen“ gezielt einzelne Produkte; was es schon gibt, wird übersprungen. „Veranstaltung duplizieren“ im Menü einer Veranstaltung kopiert Karte, Einstellungen, Schichtpläne als Entwurf sowie Bedienungen (mit neuen PINs) und Wertmarken, die nur für diese Veranstaltung gelten. Freischaltung, TSE, Bestellungen und Abrechnungen bleiben bei der alten. Mit „Als CSV exportieren“ bekommst du deine Produkte als Tabelle, die der Import wieder einliest – jetzt mit Steuersatz, Aufpreisen und Optionsgruppen. Zum Übernehmen reicht das Recht „Produkte“.',
+      en: 'When you create an event, pick an earlier one under “Übernehmen aus” (take over from), and menu, categories and stations are there right away. On the products page, “Aus Veranstaltung übernehmen” (take over from event) fetches selected products; existing ones are skipped. “Veranstaltung duplizieren” (duplicate event) in an event’s menu copies menu, settings, shift plans as drafts as well as servers (with new PINs) and tokens that only apply to this event. Activation, TSE, orders and settlements stay with the old one. “Als CSV exportieren” (export as CSV) gives you your products as a spreadsheet that the import reads back – now with VAT rate, surcharges and option groups. The “Products” permission is enough to take over a menu.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'neu',
+    titel: {
+      de: 'Testzahlung im Shop',
+      en: 'Test payment in the shop',
+    },
+    kurz: {
+      de: 'Im Testmodus schließen Gäste eine Shop-Bestellung mit einer Testzahlung ab – ganz ohne SumUp.',
+      en: 'In test mode guests complete a shop order with a test payment – no SumUp needed.',
+    },
+    text: {
+      de: 'Solange deine Veranstaltung im Testmodus ist, bezahlt man im Online-Shop mit einer Testzahlung statt über SumUp. So probierst du den ganzen Ablauf aus: Bestellung, Küchenbon, Anzeige an der Station und Bestätigungsseite. Die Bestellung ist eine Testbestellung, zählt zum Testlimit und wird beim Verkaufsstart gelöscht; signiert wird nichts, und eine Bestätigungsmail gibt es nicht. Bei echten Veranstaltungen ist die Testzahlung gesperrt. Shop-Bestellungen behalten außerdem abgewählte Zutaten („ohne Zwiebeln“), sodass Küchenbon und Anzeige sie zeigen.',
+      en: 'While your event is in test mode, the online shop takes a test payment instead of SumUp. This lets you try the whole flow: order, kitchen ticket, station display and confirmation page. The order is a test order, counts towards the test limit and is deleted when sales start; nothing is signed and no confirmation e-mail is sent. For live events the test payment is blocked. Shop orders now also keep removed ingredients (“ohne Zwiebeln”, without onions), so kitchen tickets and displays show them.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'verbessert',
+    titel: {
+      de: 'Warnung, wenn Bons nicht gedruckt werden',
+      en: 'Warning when tickets are not printed',
+    },
+    kurz: {
+      de: 'Kasse und Verwaltung zeigen, wenn ein Drucker offline ist oder Bons warten; wartende Bons kommen automatisch, sobald der Drucker wieder läuft.',
+      en: 'Till and admin show when a printer is offline or tickets are waiting; waiting tickets print automatically once the printer is back.',
+    },
+    text: {
+      de: 'Kommt ein Bon nicht aus dem Drucker, merkst du es jetzt sofort. An der Kasse steht zum Beispiel „2 Bons warten“ oder „Kein Druck auf Theke“; ein Tipp darauf öffnet den Verlauf, wo du Bons nachdruckst. In der Verwaltung sagt die Warnung, woran es liegt: Drucker-Agent nicht verbunden, Drucker nicht erreichbar oder Bons noch nicht gedruckt – mit Link zu den Druckern. Wartende Bons schickt OpenEOS automatisch erneut, sobald alles wieder läuft. Mit dem Drucker-Agenten ab Version 0.3 wird jeder Bon dabei nur einmal gedruckt.',
+      en: 'If a ticket does not come out of the printer, you now notice right away. The till shows e.g. “2 Bons warten” (2 tickets waiting) or “Kein Druck auf Theke” (no printing at the bar); tapping it opens the history, where you reprint tickets. In the admin area the warning says what is wrong: printer agent not connected, printer not reachable or tickets not printed yet – with a link to the printers. OpenEOS resends waiting tickets automatically once everything works again. With the printer agent from version 0.3 every ticket is printed only once.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'verbessert',
+    titel: {
+      de: 'Steuersätze für Österreich, Schweiz, Niederlande und weitere Länder',
+      en: 'VAT rates for Austria, Switzerland, the Netherlands and more',
+    },
+    kurz: {
+      de: 'Organisationen außerhalb Deutschlands wählen jetzt die Steuersätze ihres Landes – auch für Pfand, Import und Servicegebühr.',
+      en: 'Organizations outside Germany now choose their country’s VAT rates – also for deposits, import and the service fee.',
+    },
+    text: {
+      de: 'Bisher kannte OpenEOS nur die deutschen Steuersätze; in anderen Ländern blieb nur 0 %. Jetzt gibt es die Normal- und ermäßigten Sätze für Österreich, die Schweiz, die Niederlande, Belgien, Frankreich, Italien, Spanien, Luxemburg, Dänemark, Schweden, Finnland, Polen, Tschechien, die Slowakei, Slowenien, Ungarn, Bulgarien, Estland und Litauen. Pfand, CSV- und Speisekarten-Import, die Demo und die Servicegebühr im Shop richten sich nach dem Land deiner Organisation. Steuerbefreite Organisationen außerhalb Deutschlands bekommen auf dem Bon einen neutralen Hinweis statt § 19 UStG, und die Kleinunternehmer-Warnung erscheint nur noch in Deutschland.',
+      en: 'So far OpenEOS only knew the German VAT rates; other countries were left with 0 %. Now there are standard and reduced rates for Austria, Switzerland, the Netherlands, Belgium, France, Italy, Spain, Luxembourg, Denmark, Sweden, Finland, Poland, Czechia, Slovakia, Slovenia, Hungary, Bulgaria, Estonia and Lithuania. Deposits, CSV and menu import, the demo and the shop service fee follow your organization’s country. VAT-exempt organizations outside Germany get a neutral note on the receipt instead of § 19 UStG, and the small-business warning only appears in Germany.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'verbessert',
+    titel: {
+      de: 'Übersichtlichere Seitenleiste',
+      en: 'Clearer sidebar',
+    },
+    kurz: {
+      de: 'Die Seitenleiste ist in „Veranstaltung“, „Kasse & Geräte“, „Bezahlen“ und „Organisation“ gegliedert; am PC klappst du Gruppen ein.',
+      en: 'The sidebar is grouped into “Veranstaltung”, “Kasse & Geräte”, “Bezahlen” and “Organisation”; on a computer you can collapse groups.',
+    },
+    text: {
+      de: 'Die Einträge der Seitenleiste stehen jetzt in vier Gruppen: „Veranstaltung“, „Kasse & Geräte“, „Bezahlen“ und „Organisation“. Am PC klappst du Gruppen ein, die du gerade nicht brauchst. Die Stationskarten in der Küchenanzeige zeigen außerdem die gewählten Optionen, und der „Fertig“-Knopf rutscht auf schmalen Karten unter Name und Optionen.',
+      en: 'The sidebar entries are now in four groups: “Veranstaltung” (event), “Kasse & Geräte” (till & devices), “Bezahlen” (payments) and “Organisation” (organization). On a computer you collapse groups you do not need right now. Station cards in the kitchen display also show the selected options, and the “done” button moves below name and options on narrow cards.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'verbessert',
+    titel: {
+      de: 'Eigene Installation: Bargeld nur mit TSE, Dauerbetrieb',
+      en: 'Self-hosted: cash only with a TSE, permanent operation',
+    },
+    kurz: {
+      de: 'Betreibst du OpenEOS selbst, nehmen neue Organisationen in Deutschland ohne TSE kein Bargeld an; dazu gibt es den Dauerbetrieb für Vereinsheim und Kiosk.',
+      en: 'If you run OpenEOS yourself, new organizations in Germany take no cash without a TSE; plus there is permanent operation for club houses and kiosks.',
+    },
+    text: {
+      de: 'Das betrifft nur eigene Installationen, nicht app.openeos.de. Neue Organisationen starten dort wie bei uns in „Alle Funktionen“: Karte, online und Testzahlungen gehen sofort, Bargeld in Deutschland aber erst mit einer TSE. Die Cloud-TSE von OpenEOS gibt es nur in der gehosteten Version; wer selbst betreibt, bindet eine eigene TSE an. Wer bewusst ohne TSE bar kassieren will, setzt ALLOW_CASH_WITHOUT_TSE=true – dann zeigt die App dauerhaft einen Warnhinweis, denn das verstößt gegen § 146a AO, und die Verantwortung liegt beim Betreiber. Bestehende Organisationen behalten ihre Einstellungen. Neu ist außerdem der Dauerbetrieb: eine Veranstaltung ohne Enddatum für Vereinsheim, Kiosk oder Kantine, die jeden Tag verkauft, mit Geschäftstagen und Kassenabschlüssen wie gewohnt.',
+      en: 'This only affects self-hosted installations, not app.openeos.de. New organizations there start in “Alle Funktionen” (all features) like ours: card, online and test payments work right away, but cash in Germany only with a TSE. The OpenEOS Cloud-TSE is only part of the hosted version; if you host yourself, connect your own TSE. Anyone who deliberately wants to take cash without a TSE sets ALLOW_CASH_WITHOUT_TSE=true – the app then shows a permanent warning, because this violates § 146a AO and the operator is responsible. Existing organizations keep their settings. Also new: permanent operation – an event without an end date for a club house, kiosk or canteen that sells every day, with business days and cash point closings as usual.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'behoben',
+    titel: {
+      de: 'Aufpreise bei geänderter Menge, „ohne“ im DSFinV-K-Export',
+      en: 'Surcharges on changed quantities, “ohne” in the DSFinV-K export',
+    },
+    kurz: {
+      de: 'Änderst du die Menge einer Position mit Aufpreis, zählt der Aufpreis wieder je Stück; abgewählte Zutaten stehen im Export als „ohne …“.',
+      en: 'If you change the quantity of an item with a surcharge, the surcharge counts per unit again; removed ingredients appear as “ohne …” in the export.',
+    },
+    text: {
+      de: 'Wer die Menge einer Position mit Aufpreis nachträglich geändert hat, bekam den Aufpreis nur einmal statt je Stück berechnet – aus 3 × Bier 0,5 l wurden 13,50 € statt 16,50 €. Das ist behoben. Abgewählte Zutaten standen im DSFinV-K-Export wie eine Zutat („Zutaten: Zitrone“); jetzt steht dort „ohne Zitrone“, wie auf dem Küchenbon. Die Meldungen zu Steuernummer und SumUp-Testmodus sind klarer, und das Namensfeld einer Optionsgruppe hat neben der Typ-Auswahl wieder genug Platz.',
+      en: 'If you changed the quantity of an item with a surcharge afterwards, the surcharge was charged once instead of per unit – 3 × beer 0.5 l came to 13.50 € instead of 16.50 €. This is fixed. Removed ingredients appeared in the DSFinV-K export like an added ingredient (“Zutaten: Zitrone”); now it says “ohne Zitrone” (without lemon), as on the kitchen ticket. The messages about the tax number and SumUp test mode are clearer, and the name field of an option group has enough room next to the type select again.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'verbessert',
+    titel: {
+      de: 'Cloud-TSE: verständliche Meldungen, nur wenn du sie gewählt hast',
+      en: 'Cloud-TSE: clear messages, only when you chose it',
+    },
+    kurz: {
+      de: 'Klappt das Anlegen der TSE gerade nicht, siehst du eine verständliche Meldung, und wir kümmern uns darum. Eine TSE gibt es nur noch für Veranstaltungen, die du mit Cloud-TSE gekauft hast.',
+      en: 'If the TSE can’t be set up right now, you see a clear message and we take care of it. A TSE is only set up for events you bought with the Cloud-TSE.',
+    },
+    text: {
+      de: 'Kann die TSE gerade nicht angelegt werden, siehst du statt eines technischen Fehlers eine verständliche Meldung – wir werden automatisch informiert und kümmern uns darum. Eine TSE legen wir nur noch für Veranstaltungen an, die du mit Cloud-TSE gekauft hast; ein Kauf „ohne Cloud-TSE“ legt keine an und hält auch keine über das Monatsende aktiv. Stornierst du eine Veranstaltung kostenlos, für die die Cloud-TSE automatisch eingeschaltet wurde, schalten wir sie wieder aus, solange keine andere Veranstaltung mit Cloud-TSE ansteht. Die Hinweise auf der TSE-Seite sagen jetzt genau, wann die TSE kommt: 12 Stunden vor Verkaufsbeginn.',
+      en: 'If the TSE can’t be set up right now, you see a clear message instead of a technical error – we are notified automatically and take care of it. A TSE is only set up for events you bought with the Cloud-TSE; a purchase “without Cloud-TSE” creates none and doesn’t keep one active past month end. If you cancel an event for free that switched the Cloud-TSE on automatically, we switch it off again as long as no other event with Cloud-TSE is coming up. The hints on the TSE page now say exactly when the TSE arrives: 12 hours before sales start.',
+    },
+  },
+  {
+    datum: '2026-12-18',
+    art: 'verbessert',
+    titel: {
+      de: 'Belege mit Anschrift deines Vereins',
+      en: 'Receipts with your club’s address',
+    },
+    kurz: {
+      de: 'Bon, digitaler Beleg und PDF zeigen jetzt die Anschrift aus deinen Stammdaten – wie es die Kassensicherungsverordnung verlangt.',
+      en: 'Printed, digital and PDF receipts now show the address from your master data, as the German cash register rules require.',
+    },
+    text: {
+      de: 'Bon, digitaler Beleg und PDF nehmen Name und Anschrift jetzt aus deinen Stammdaten (§ 6 KassenSichV). Weicht der offizielle Name vom Anzeigenamen ab, steht er zusätzlich darauf. Eigene Bon-Vorlagen ohne Anschrift bekommen sie automatisch, im Vorlagen-Designer gibt es dafür das neue Feld „Offizieller Name“. Außerdem: Läuft gerade eine Veranstaltung mit Cloud-TSE, fragt das Deaktivieren der TSE noch einmal ausdrücklich nach, weil dann sofort kein Bargeld mehr geht. Der Export-Knopf heißt jetzt „TSE-Export (ZIP mit TAR)“, und die Kassenmeldung wird nach einem Fehler nur noch erneut gesendet, wenn sich deine Angaben ändern.',
+      en: 'Printed, digital and PDF receipts now take name and address from your master data (§ 6 KassenSichV). If the official name differs from the display name, it is printed as well. Custom receipt templates without an address get it automatically; the template designer has a new “Official name” field. Also: while an event with the Cloud-TSE is running, deactivating the TSE asks once more, because cash stops working immediately. The export button is now called “TSE export (ZIP with TAR)”, and a failed Kassenmeldung is only resent when your details change.',
+    },
+  },
   {
     datum: '2026-11-19',
     art: 'neu',
@@ -1457,6 +1672,7 @@ export const CHANGELOG: ChangelogEintrag[] = [
  * Eintrag ohne Version da.
  */
 export const RELEASES: Record<string, string> = {
+  '2026-12-18': '2.0',
   '2026-11-19': '1.8',
   '2026-10-29': '1.7',
   '2026-10-08': '1.6',

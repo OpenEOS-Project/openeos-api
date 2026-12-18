@@ -81,10 +81,8 @@ describe('Integration „tse“ umschalten (OrganizationsService.setIntegrationE
       query: jest.fn(() => Promise.resolve([])),
     };
     const env: Record<string, string> = {
-      TSE_PROVIDER: 'swissbit',
-      SWISSBIT_CREDIT_CLIENT_ID: 'c',
-      SWISSBIT_CREDIT_CLIENT_SECRET: 's',
-      SWISSBIT_PRODUCT_TYPE: '850007',
+      TSE_PLUGIN_URL: 'http://tse-plugin:8080',
+      TSE_PLUGIN_SECRET: 's',
     };
     const service = new OrganizationsService(
       organizationRepository as never,
@@ -118,7 +116,7 @@ describe('Integration „tse“ umschalten (OrganizationsService.setIntegrationE
 
   it('enabling needs a configured TSE provider on the server', async () => {
     const { service, env } = setup('DE', 0);
-    env.TSE_PROVIDER = 'none';
+    env.TSE_PLUGIN_URL = '';
     await expect(
       service.setIntegrationEnabled('org-1', 'tse', true, user),
     ).rejects.toMatchObject({

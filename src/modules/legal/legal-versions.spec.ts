@@ -5,11 +5,9 @@ import { LegalController } from './legal.controller';
 import type { LegalService } from './legal.service';
 import { tseConditionsFrom } from './tse-conditions';
 
-const SWISSBIT = {
-  TSE_PROVIDER: 'swissbit',
-  SWISSBIT_CREDIT_CLIENT_ID: 'id',
-  SWISSBIT_CREDIT_CLIENT_SECRET: 'secret',
-  SWISSBIT_PRODUCT_TYPE: '850004',
+const TSE_PLUGIN = {
+  TSE_PLUGIN_URL: 'http://tse-plugin:8080',
+  TSE_PLUGIN_SECRET: 'plugin-secret',
 };
 
 describe('GET /legal/versions', () => {
@@ -48,7 +46,7 @@ describe('TSE conditions (Umgebungsschutzkonzept)', () => {
   });
 
   it('show a placeholder when the Cloud-TSE is available but nothing is configured', () => {
-    expect(tseConditionsFrom(new ConfigService(SWISSBIT))).toEqual({
+    expect(tseConditionsFrom(new ConfigService(TSE_PLUGIN))).toEqual({
       url: null,
       text: null,
     });
@@ -58,19 +56,19 @@ describe('TSE conditions (Umgebungsschutzkonzept)', () => {
     expect(
       tseConditionsFrom(
         new ConfigService({
-          ...SWISSBIT,
-          TSE_CONDITIONS_URL: 'https://swissbit.example/umgebungsschutz.pdf',
+          ...TSE_PLUGIN,
+          TSE_CONDITIONS_URL: 'https://tse.example/umgebungsschutz.pdf',
           TSE_CONDITIONS_TEXT: 'Absatz eins.\\nAbsatz zwei.',
         }),
       ),
     ).toEqual({
-      url: 'https://swissbit.example/umgebungsschutz.pdf',
+      url: 'https://tse.example/umgebungsschutz.pdf',
       text: 'Absatz eins.\nAbsatz zwei.',
     });
     expect(
       tseConditionsFrom(
         new ConfigService({
-          ...SWISSBIT,
+          ...TSE_PLUGIN,
           TSE_CONDITIONS_URL: 'javascript:alert(1)',
         }),
       )?.url,

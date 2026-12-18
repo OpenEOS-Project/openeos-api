@@ -33,7 +33,7 @@ import {
 import { businessDayRange } from '../dsfinvk/dsfinvk-master';
 import { TseExportService } from './tse-export.service';
 import { TseSigningService } from './tse-signing.service';
-import { TseStatusService, unitView } from './tse-status.service';
+import { TseStatusService, unitViewFor } from './tse-status.service';
 import { TseUnitService } from './tse-unit.service';
 
 function meta(request: Request) {
@@ -44,7 +44,7 @@ function meta(request: Request) {
 }
 
 /**
- * Cloud-TSE einer Organisation (Integration `tse`, tse-swissbit-plan.md §8).
+ * Cloud-TSE einer Organisation (Integration `tse`, Cloud-TSE-Plan §8).
  * Nur Admins der Organisation (und Super-Admins). Lesen geht immer, alles
  * Schreibende nur mit eingeschalteter Integration.
  */
@@ -63,7 +63,7 @@ export class TseController {
   @ApiOperation({
     summary: 'Cloud-TSE status (admins)',
     description:
-      'Zustand der Cloud-TSE: Verfügbarkeit auf diesem Server (`available`; feiner `availability`: `available`, `coming_soon` = gehostet und angekündigt über `TSE_COMING_SOON`, `not_configured`), Integration, Voraussetzungen (`eligibility`: bezahlte Veranstaltung, Monat), TSE (`unit`), Live-Status von Swissbit (Speicher, Signaturen im Monat, Produkt, Zertifikat; 60 s zwischengespeichert), offener Ausfall, Zähler der letzten 30 Tage, Exporte und Verlauf aller TSEs.',
+      'Zustand der Cloud-TSE: Verfügbarkeit auf diesem Server (`available`; feiner `availability`: `available`, `coming_soon` = gehostet und angekündigt über `TSE_COMING_SOON`, `not_configured`), Integration, Voraussetzungen (`eligibility`: bezahlte Veranstaltung, Monat), TSE (`unit`), Live-Status des TSE-Anbieters (Speicher, Signaturen im Monat, Produkt, Zertifikat; 60 s zwischengespeichert), offener Ausfall, Zähler der letzten 30 Tage, Exporte und Verlauf aller TSEs.',
   })
   @ApiParam({ name: 'id', description: 'ID der Organisation', format: 'uuid' })
   async getStatus(
@@ -87,7 +87,7 @@ export class TseController {
     @Req() request: Request,
   ) {
     const unit = await this.units.requestCreation(id, user, dto, meta(request));
-    return { data: unitView(unit) };
+    return { data: unitViewFor(unit, user) };
   }
 
   @Post('deactivate')
@@ -95,7 +95,7 @@ export class TseController {
   @ApiOperation({
     summary: 'Deactivate the Cloud-TSE permanently (admins, confirm required)',
     description:
-      'Nimmt die TSE endgültig außer Betrieb (Swissbit `disableSecureElement`). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.',
+      'Nimmt die TSE endgültig außer Betrieb (beim TSE-Anbieter). Braucht `confirm: true` (sonst 400 TSE_DEACTIVATION_CONFIRM_REQUIRED); läuft gerade eine Veranstaltung mit Cloud-TSE, zusätzlich `confirmRunningEvent: true` (sonst 409 TSE_DEACTIVATION_EVENT_RUNNING, `params.events` und `params.eventNames`). Der abschließende Export wird automatisch abgeholt; die Integration wird ausgeschaltet. Danach ist Bargeld in Deutschland gesperrt.',
   })
   async deactivate(
     @Param('id', ParseUUIDPipe) id: string,
@@ -111,7 +111,7 @@ export class TseController {
     );
     // Den automatischen Abschlussexport gleich abholen (sonst im naechsten Lauf).
     void this.exports.collectById(unit.id, 'deactivation');
-    return { data: unitView(unit) };
+    return { data: unitViewFor(unit, user) };
   }
 
   @Get('exports')
@@ -189,7 +189,10 @@ export class TseController {
       'X-Checksum-SHA256': file.sha256,
       'Cache-Control': 'no-store',
     });
-    return new StreamableFile(this.exports.stream(file.path), {
+    if (file.data) {
+      return new StreamableFile(file.data, { length: file.data.length });
+    }
+    return new StreamableFile(this.exports.stream(file.path!), {
       length: file.sizeBytes,
     });
   }

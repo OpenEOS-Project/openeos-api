@@ -1,7 +1,7 @@
 /**
- * Lebenszyklus `monthly` (Entscheidung 2026-11-04, tse-swissbit-plan.md
+ * Lebenszyklus `monthly` (Entscheidung 2026-11-04, Cloud-TSE-Plan
  * §8.3): Eine TSE laeuft fuer den Kalendermonat ihrer Veranstaltung und
- * wird zum Monatsende automatisch abgemeldet. Swissbit berechnet volle
+ * wird zum Monatsende automatisch abgemeldet. Der TSE-Anbieter berechnet volle
  * Monate; abgemeldet werden muss deshalb sicher **vor** dem Monatswechsel.
  *
  * Reine Zeitregeln (Europe/Berlin) — ohne Datenbank, gut testbar.
@@ -20,7 +20,7 @@ export const DEACTIVATION_HOUR = 20;
 export const PREPARE_BEFORE_MS = 2 * 3600_000;
 /**
  * Ab hier (21:00) wird auch ohne fertigen Abschlussexport abgemeldet —
- * Swissbit exportiert den Rest bei der Abmeldung selbst, die Abmeldung vor
+ * Der Anbieter exportiert den Rest bei der Abmeldung selbst, die Abmeldung vor
  * dem Monatswechsel hat Vorrang.
  */
 export const EXPORT_GRACE_MS = 3600_000;
@@ -213,7 +213,7 @@ export function isDeactivationOverdue(
 
 /**
  * Standard fuer `TSE_KEEP_WINDOW_MONTHS` (Entscheidung 2026-11-30):
- * Swissbit Paket S kostet 10 € Aktivierung je TSE und 3,90 € je aktivem
+ * Tarif S des Anbieters kostet 10 € Aktivierung je TSE und 3,90 € je aktivem
  * Monat. Ein Leerlaufmonat ist also billiger als eine neue TSE, bis zu
  * zwei Leerlaufmonate (7,80 €) auch — drei (11,70 €) nicht mehr. Deshalb
  * bleibt die TSE, wenn die naechste bezahlte Veranstaltung in einem der

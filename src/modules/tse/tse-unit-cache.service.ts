@@ -4,7 +4,7 @@ import { Repository } from 'typeorm';
 
 import { TseUnit } from '../../database/entities/tse-unit.entity';
 import { isIntegrationEnabled } from '../integrations/integration-catalog';
-import type { TseCredentials } from './swissbit/swissbit.types';
+import type { TseCredentials } from './provider/tse-provider.types';
 import { TseCryptoService } from './tse-crypto.service';
 
 /** Alles, was eine Signatur braucht (Access Token entschluesselt). */

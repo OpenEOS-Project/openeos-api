@@ -1,4 +1,5 @@
 import { appVersion } from '../../common/constants/app-version';
+import { isWellFormedGermanTaxNumber } from '../../common/utils/german-tax-number';
 import type { Device } from '../../database/entities/device.entity';
 import type { Organization } from '../../database/entities/organization.entity';
 import type { TseUnit } from '../../database/entities/tse-unit.entity';
@@ -87,17 +88,33 @@ export function taxMasterData(
   };
 }
 
-/** Was fuer Stamm_Abschluss fehlt (leer = vollstaendig). */
+/**
+ * Was fuer Stamm_Abschluss und die Cloud-TSE fehlt (leer = vollstaendig).
+ *
+ * In Deutschland (`country` fehlt = Deutschland, wie beim Kauf) ist die
+ * Steuernummer Pflicht: die Mitteilung nach § 146a Abs. 4 AO laeuft ueber
+ * die Steuernummer, die USt-IdNr. ersetzt sie nicht (darf aber zusaetzlich
+ * da sein). Eine Steuernummer im falschen Format zaehlt als fehlend.
+ * Andere Laender: Steuernummer oder USt-IdNr.
+ */
 export function missingMasterData(org: {
   name?: string;
   settings: Organization['settings'] | null;
+  country?: string | null;
 }): string[] {
   const m = taxMasterData({
     name: org.name ?? '',
     settings: org.settings as Organization['settings'],
   });
   const missing: string[] = [];
-  if (!m.taxNumber && !m.vatId) missing.push('taxNumber');
+  const german = (org.country ?? 'DE').toUpperCase() === 'DE';
+  if (german) {
+    if (!m.taxNumber || !isWellFormedGermanTaxNumber(m.taxNumber)) {
+      missing.push('taxNumber');
+    }
+  } else if (!m.taxNumber && !m.vatId) {
+    missing.push('taxNumber');
+  }
   if (!m.street) missing.push('street');
   if (!m.zip) missing.push('zip');
   if (!m.city) missing.push('city');

@@ -98,7 +98,7 @@ describeWithDb('DSFinV-K closings against Postgres', () => {
         },
       } as unknown as CronLockService,
     );
-    // Signatur wie TseSigningService.signCashbook, ohne Swissbit.
+    // Signatur wie TseSigningService.signCashbook, ohne TSE-Anbieter.
     const signing = {
       signCashbook: async (input: {
         organizationId: string;

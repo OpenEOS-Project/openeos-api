@@ -102,7 +102,7 @@ export const ErrorCodes = {
   // ist schreibgeschuetzt oder voll — 503, Betreiber muss eingreifen
   UPLOAD_DIR_NOT_WRITABLE: 'UPLOAD_DIR_NOT_WRITABLE',
 
-  // Cloud-TSE (tse-swissbit-plan.md §8). Der Verkauf wirft nie TSE-Fehler;
+  // Cloud-TSE (Cloud-TSE-Plan §8). Der Verkauf wirft nie TSE-Fehler;
   // diese Codes kommen nur aus Einrichtung, Status und Verwaltung.
   // Auf diesem Server ist keine Cloud-TSE eingerichtet (TSE_PROVIDER=none) — 503
   TSE_NOT_AVAILABLE: 'TSE_NOT_AVAILABLE',
@@ -121,15 +121,18 @@ export const ErrorCodes = {
   TSE_NOT_ACTIVE: 'TSE_NOT_ACTIVE',
   // Deaktivieren ist endgueltig und braucht `confirm: true` — 400
   TSE_DEACTIVATION_CONFIRM_REQUIRED: 'TSE_DEACTIVATION_CONFIRM_REQUIRED',
+  // Waehrend einer laufenden Veranstaltung mit Cloud-TSE braucht das
+  // Deaktivieren eine zweite Bestaetigung (`confirmRunningEvent`) — 409
+  TSE_DEACTIVATION_EVENT_RUNNING: 'TSE_DEACTIVATION_EVENT_RUNNING',
   // Integration ausschalten geht nur ohne aktive TSE — 409
   TSE_ACTIVE_DEACTIVATE_FIRST: 'TSE_ACTIVE_DEACTIVATE_FIRST',
-  // Swissbit hat nicht oder mit Fehler geantwortet — 502
+  // Der TSE-Anbieter hat nicht oder mit Fehler geantwortet — 502
   TSE_PROVIDER_ERROR: 'TSE_PROVIDER_ERROR',
   TSE_EXPORT_NOT_FOUND: 'TSE_EXPORT_NOT_FOUND',
   // Export noch nicht heruntergeladen oder Datei fehlt — 409
   TSE_EXPORT_NOT_READY: 'TSE_EXPORT_NOT_READY',
   // DSFinV-K / Kassenbuch (openeos-api#102)
-  // Steuernummer/USt-IdNr oder Anschrift fehlt (Stamm_Abschluss) — 409
+  // Steuernummer (DE Pflicht, sonst auch USt-IdNr.) oder Anschrift fehlt (Stamm_Abschluss) — 409
   TSE_MASTER_DATA_REQUIRED: 'TSE_MASTER_DATA_REQUIRED',
   // Kauf/Freischaltung: offizieller Name, Rechnungsanschrift (und bei
   // Cloud-TSE Steuernummer/USt-IdNr.) fehlen — 400, `params.missing`
@@ -143,6 +146,12 @@ export const ErrorCodes = {
   // veralteter Fassung bestaetigt — 400
   TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED:
     'TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED',
+  // Kassenmeldung: kein Plugin konfiguriert bzw. nicht erreichbar — 400
+  TAX_OFFICE_NOTIFICATION_UNAVAILABLE: 'TAX_OFFICE_NOTIFICATION_UNAVAILABLE',
+  // Kassenmeldung: Hinweis des Plugins mit veralteter Fassung bestaetigt — 400
+  TAX_OFFICE_NOTICE_OUTDATED: 'TAX_OFFICE_NOTICE_OUTDATED',
+  // Kassenmeldung: Angaben unvollstaendig (`params.issues`) — 400
+  TAX_OFFICE_NOTIFICATION_INVALID: 'TAX_OFFICE_NOTIFICATION_INVALID',
   // Festort einer Veranstaltung unvollstaendig — 400
   EVENT_VENUE_INVALID: 'EVENT_VENUE_INVALID',
   // Es laufen noch TSE-Vorgaenge im Abschlusszeitraum — 409
@@ -290,6 +299,8 @@ export const ErrorMessages: Record<ErrorCode, string> = {
   [ErrorCodes.TSE_NOT_ACTIVE]: 'Die Cloud-TSE ist nicht aktiv',
   [ErrorCodes.TSE_DEACTIVATION_CONFIRM_REQUIRED]:
     'Das Deaktivieren der Cloud-TSE ist endgültig – bitte bestätige es ausdrücklich',
+  [ErrorCodes.TSE_DEACTIVATION_EVENT_RUNNING]:
+    'Gerade läuft eine Veranstaltung mit Cloud-TSE – bestätige ausdrücklich, dass deine Kassen ab sofort kein Bargeld mehr annehmen',
   [ErrorCodes.TSE_ACTIVE_DEACTIVATE_FIRST]:
     'Die Cloud-TSE ist noch aktiv. Deaktiviere sie zuerst ausdrücklich, dann kannst du die Integration ausschalten',
   [ErrorCodes.TSE_PROVIDER_ERROR]:
@@ -307,6 +318,12 @@ export const ErrorMessages: Record<ErrorCode, string> = {
     'Steuernummer, Bundesland, USt-IdNr. oder W-IdNr. hat nicht das richtige Format',
   [ErrorCodes.TAX_NOTIFICATION_MANDATE_VERSION_OUTDATED]:
     'Der Text des Auftrags hat sich geändert – bitte bestätige die aktuelle Fassung',
+  [ErrorCodes.TAX_OFFICE_NOTIFICATION_UNAVAILABLE]:
+    'Die automatische Kassenmeldung ist gerade nicht verfügbar',
+  [ErrorCodes.TAX_OFFICE_NOTICE_OUTDATED]:
+    'Der Hinweis hat sich geändert – bitte lade die Seite neu',
+  [ErrorCodes.TAX_OFFICE_NOTIFICATION_INVALID]:
+    'Die Angaben für die Kassenmeldung sind noch nicht vollständig',
   [ErrorCodes.EVENT_VENUE_INVALID]:
     'Bitte gib Name, Straße, PLZ und Ort des Festorts an',
   [ErrorCodes.DSFINVK_PENDING_TRANSACTIONS]:
@@ -481,6 +498,7 @@ export const ErrorReasons = {
   /** Ankuendigung neuer Rechtstexte verletzt Frist/Reihenfolge oder die Datei fehlt. */
   LEGAL_ANNOUNCEMENT_INVALID: 'LEGAL_ANNOUNCEMENT_INVALID',
   LEGAL_ANNOUNCEMENT_NOT_FOUND: 'LEGAL_ANNOUNCEMENT_NOT_FOUND',
+  LEGAL_FORM_INVALID: 'LEGAL_FORM_INVALID',
   /** Eigenstaendiger Betrieb: keine Rechtstexte von LUXCODE. */
   LEGAL_TEXTS_DISABLED: 'LEGAL_TEXTS_DISABLED',
   MAGIC_LINK_INVALID: 'MAGIC_LINK_INVALID',
@@ -655,6 +673,7 @@ export const ErrorReasons = {
   TABLE_NOT_FOUND: 'TABLE_NOT_FOUND',
   TABLE_OUT_OF_AREA: 'TABLE_OUT_OF_AREA',
   TABLE_REQUIRED: 'TABLE_REQUIRED',
+  TAX_OFFICE_NOTIFICATION_NOT_FOUND: 'TAX_OFFICE_NOTIFICATION_NOT_FOUND',
   TAX_RATE_NOT_ALLOWED: 'TAX_RATE_NOT_ALLOWED',
   // Testzahlung (`test_cash`/`test_card`) auf eine echte Bestellung — 403
   // mit Code FORBIDDEN.

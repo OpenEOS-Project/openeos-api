@@ -43,15 +43,15 @@ import {
   isIntegrationEnabled,
 } from '../integrations/integration-catalog';
 import {
-  SwissbitError,
-  SwissbitAuthError,
-  SwissbitNotFoundError,
-  SwissbitRequestError,
+  TseProviderError,
+  TseProviderAuthError,
+  TseProviderNotFoundError,
+  TseProviderRequestError,
   errorCodeOf,
   errorMessageOf,
-} from './swissbit/swissbit.errors';
-import { SwissbitClientProvider } from './swissbit/swissbit-client.provider';
-import type { TseInfo } from './swissbit/swissbit.types';
+} from './provider/tse-provider.errors';
+import { TseProvider } from './provider/tse-provider';
+import type { TseInfo } from './provider/tse-provider.types';
 import { missingMasterData } from '../dsfinvk/dsfinvk-master';
 import { TseConfig, tseNotAvailableMessage } from './tse.config';
 import { TseCryptoService } from './tse-crypto.service';
@@ -120,9 +120,9 @@ const MAX_FAILED_AUTO_PER_DAY = 3;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Lebenszyklus der Cloud-TSE einer Organisation (tse-swissbit-plan.md §8):
+ * Lebenszyklus der Cloud-TSE einer Organisation (Cloud-TSE-Plan §8):
  *
- *   (keine) ──anlegen──▶ creating ──Swissbit fertig + Client──▶ active ──deaktivieren──▶ deactivated
+ *   (keine) ──anlegen──▶ creating ──Anbieter fertig + Client──▶ active ──deaktivieren──▶ deactivated
  *                           │
  *                           └──Anlage gescheitert──▶ failed
  *
@@ -166,7 +166,7 @@ export class TseUnitService {
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly config: TseConfig,
-    private readonly swissbit: SwissbitClientProvider,
+    private readonly provider: TseProvider,
     private readonly crypto: TseCryptoService,
     private readonly cache: TseUnitCache,
     private readonly notify: TseNotifyService,
@@ -296,7 +296,12 @@ export class TseUnitService {
 
   // ------------------------------------------------------ Bedingungen
 
-  /** Bezahlte Veranstaltungen, die heute oder spaeter enden (frueheste zuerst). */
+  /**
+   * Bezahlte Veranstaltungen, die heute oder spaeter enden (frueheste
+   * zuerst). Das Ende ist ein Kalendertag (`endDate` = Mitternacht des
+   * letzten Tages): die Veranstaltung laeuft bis zum Ende dieses Tages,
+   * nicht nur bis zu seinem Beginn.
+   */
   async qualifyingEvents(
     organizationId: string,
     now = new Date(),
@@ -322,7 +327,7 @@ export class TseUnitService {
       // Dauerbetrieb ohne Ende laeuft immer.
       .andWhere(
         `((event.isPermanent = true AND event.endDate IS NULL)
-          OR COALESCE(event.endDate, event.startDate + interval '1 day') > :now)`,
+          OR COALESCE(event.endDate, event.startDate) + interval '1 day' > :now)`,
         { now },
       )
       .orderBy('event.startDate', 'ASC');
@@ -370,16 +375,21 @@ export class TseUnitService {
     if (!isIntegrationEnabled(organization.settings, 'tse')) {
       return result(ErrorCodes.INTEGRATION_DISABLED);
     }
-    // Steuernummer/USt-IdNr. und Anschrift braucht der DSFinV-K-Export
+    // Steuernummer (DE; sonst auch USt-IdNr.) und Anschrift braucht der DSFinV-K-Export
     // (Stamm_Abschluss, § 14 Abs. 4 Nr. 2 UStG) — vor der ersten Signatur.
     const missing = missingMasterData({
       name: '',
       settings: organization.settings,
+      country: organization.country,
     });
     if (missing.length > 0) {
       return result(ErrorCodes.TSE_MASTER_DATA_REQUIRED, { missing });
     }
-    const events = await this.qualifyingEvents(organization.id, now);
+    // Nur Veranstaltungen, die mit Cloud-TSE gekauft wurden (`tse_included`);
+    // stornierte haben keinen bezahlten Status mehr.
+    const events = await this.qualifyingEvents(organization.id, now, {
+      tseIncluded: true,
+    });
     if (events.length === 0) return result(ErrorCodes.TSE_REQUIRES_PAID_EVENT);
     /* Je Veranstaltung der frueheste Zeitpunkt: der Kalendermonat ihres
        Beginns (kein Leermonat), und solange die Freischaltung noch
@@ -524,7 +534,7 @@ export class TseUnitService {
       throw new ConflictException({
         code: ErrorCodes.TSE_REQUIRES_PAID_EVENT,
         message:
-          'Eine Cloud-TSE kostet ab dem Anlegen jeden Monat Gebühren. Sie wird deshalb erst angelegt, wenn eine bezahlte Veranstaltung ansteht. Schalte zuerst eine Veranstaltung frei.',
+          'Die Cloud-TSE wird erst angelegt, wenn eine Veranstaltung ansteht, die du mit Cloud-TSE freigeschaltet hast. Schalte zuerst eine Veranstaltung mit Cloud-TSE frei.',
       });
     }
 
@@ -553,9 +563,10 @@ export class TseUnitService {
       unit = await this.unitRepository.save(
         this.unitRepository.create({
           organizationId,
-          provider: 'swissbit',
+          provider: this.provider.name.slice(0, 20),
           state: 'creating',
-          productType: this.config.settings.swissbit.productType,
+          // Den Tarif nennt der Anbieter erst bei der Anlage (createTse).
+          productType: '',
           clientId: clientIdForOrganization(organizationId),
           trigger: options.trigger,
           triggerEventId: options.eventId,
@@ -597,7 +608,7 @@ export class TseUnitService {
   }
 
   /**
-   * Fuehrt die Anlage so weit wie moeglich: Swissbit-Anlage → Abfrage bis
+   * Fuehrt die Anlage so weit wie moeglich: Anlage beim Anbieter → Abfrage bis
    * fertig (Access Token sofort verschluesselt speichern, es kommt nur
    * einmal) → Status lesen → Client registrieren → aktiv.
    * Wiederaufnehmbar; Sperre je TSE ueber `job_locked_until`.
@@ -641,23 +652,28 @@ export class TseUnitService {
   private async advanceLocked(unitId: string): Promise<void> {
     const unit = await this.loadWithToken(unitId);
     if (!unit || unit.state !== 'creating') return;
-    const client = this.swissbit.client;
-    const credit = this.swissbit.credit;
+    const client = this.provider;
 
     try {
       if (!unit.serialNumber || !unit.accessTokenEnc) {
         if (!unit.creationId) {
-          const created = await client.createTse(credit, {
-            productType: unit.productType,
-            metadata: JSON.stringify({
-              organizationId: unit.organizationId,
-              clientId: unit.clientId,
-              unitId: unit.id,
-            }).slice(0, 512),
-          });
+          const created = await client.createTse(
+            {
+              metadata: JSON.stringify({
+                organizationId: unit.organizationId,
+                clientId: unit.clientId,
+                unitId: unit.id,
+              }).slice(0, 512),
+            },
+            { idempotencyKey: unit.id },
+          );
           unit.creationId = created.value.creationId;
+          if (created.value.productType) {
+            unit.productType = created.value.productType.slice(0, 40);
+          }
           await this.unitRepository.update(unit.id, {
             creationId: unit.creationId,
+            productType: unit.productType,
           });
         }
 
@@ -666,18 +682,16 @@ export class TseUnitService {
           await sleep(
             poll === 0 ? this.pollDelays.firstMs : this.pollDelays.nextMs,
           );
-          const status = await client.creationStatus(credit, unit.creationId);
+          const status = await client.creationStatus(unit.creationId);
           if (status.value.status === 'pending') continue;
           if (
             status.value.status === 'success' &&
-            status.value.tseSerialNumber &&
-            status.value.tseAccessToken
+            status.value.serialNumber &&
+            status.value.accessToken
           ) {
-            unit.serialNumber = status.value.tseSerialNumber;
-            unit.accessTokenEnc = this.crypto.encrypt(
-              status.value.tseAccessToken,
-            );
-            // Sofort speichern: Swissbit liefert das Token kein zweites Mal.
+            unit.serialNumber = status.value.serialNumber;
+            unit.accessTokenEnc = this.crypto.encrypt(status.value.accessToken);
+            // Sofort speichern: der Anbieter liefert das Token kein zweites Mal.
             await this.unitRepository.update(unit.id, {
               serialNumber: unit.serialNumber,
               accessTokenEnc: unit.accessTokenEnc,
@@ -689,7 +703,7 @@ export class TseUnitService {
             unit,
             status.value.errorCode || 'E_CREATION_FAILED',
             status.value.errorMessage ||
-              'Swissbit reported a failed TSE creation',
+              'The TSE provider reported a failed TSE creation',
           );
           return;
         }
@@ -710,7 +724,7 @@ export class TseUnitService {
           await client.registerClient(credentials, unit.clientId);
         } catch (error) {
           if (
-            !(error instanceof SwissbitError) ||
+            !(error instanceof TseProviderError) ||
             error.errorCode !== 'E_CLIENT_ALREADY_REGISTERED'
           ) {
             throw error;
@@ -745,8 +759,8 @@ export class TseUnitService {
     // Die TSE existiert schon (und kostet): nie aufgeben, weiter versuchen.
     if (hasTse) return;
     const permanent =
-      error instanceof SwissbitAuthError ||
-      (error instanceof SwissbitRequestError &&
+      error instanceof TseProviderAuthError ||
+      (error instanceof TseProviderRequestError &&
         [
           'E_CREDIT_TOKEN_TERMINATED',
           'E_PRODUCT_TYPE_INVALID',
@@ -754,7 +768,7 @@ export class TseUnitService {
         ].includes(error.errorCode)) ||
       // Erfolgsantwort schon abgeholt (z. B. Abbruch zwischen Abruf und
       // Speichern): das Token ist verloren, die TSE nicht nutzbar.
-      (error instanceof SwissbitNotFoundError && !!unit.creationId) ||
+      (error instanceof TseProviderNotFoundError && !!unit.creationId) ||
       attempts >= MAX_CREATION_ATTEMPTS;
     if (permanent) await this.markFailed(unit, code, message);
   }
@@ -781,6 +795,73 @@ export class TseUnitService {
     void this.notify.notifyAdmins(unit.organizationId, 'creation_failed', [
       ['Fehler', code],
     ]);
+    void this.alertPlatformCreationFailed(unit, code, message);
+  }
+
+  /**
+   * Endgueltig gescheiterte Anlage auch dem Betreiber melden — der Verein
+   * kann z. B. bei erschoepftem Anbieter-Guthaben nichts tun. Entprellt:
+   * dieselbe Ursache (Fehlercode) meldet sich je Organisation hoechstens
+   * einmal in 24 h; Guthaben-/Kontingentfehler betreffen alle Vereine und
+   * melden sich plattformweit hoechstens einmal in 24 h.
+   */
+  private async alertPlatformCreationFailed(
+    unit: TseUnit,
+    code: string,
+    message: string,
+  ): Promise<void> {
+    try {
+      const platformWide = isPlatformWideCreationError(code);
+      const earlier = rowsOf<{ id: string }>(
+        await this.unitRepository.query(
+          `SELECT id FROM tse_units
+            WHERE id <> $1 AND state = 'failed'
+              AND last_error_code = $2
+              AND failed_at > now() - interval '1 day'
+              AND ($3::uuid IS NULL OR organization_id = $3::uuid)
+            LIMIT 1`,
+          [
+            unit.id,
+            code.slice(0, 60),
+            platformWide ? null : unit.organizationId,
+          ],
+        ),
+      );
+      if (earlier.length > 0) return;
+      const organization = await this.organizationRepository.findOne({
+        where: { id: unit.organizationId },
+        select: { id: true, name: true },
+        withDeleted: true,
+      });
+      await this.notify.notifyPlatformAdmins({
+        subject: platformWide
+          ? 'Cloud-TSE: Anlage gescheitert – Guthaben beim Anbieter prüfen'
+          : 'Cloud-TSE: Anlage endgültig gescheitert',
+        intro: platformWide
+          ? 'Eine Cloud-TSE konnte nicht angelegt werden, weil der TSE-Anbieter das Guthaben bzw. Kontingent abgelehnt hat. Das betrifft alle weiteren Anlagen, bis es aufgefüllt ist. Der Verein wurde informiert, sieht aber keine Anbieterdetails.'
+          : 'Eine Cloud-TSE konnte endgültig nicht angelegt werden. Der Verein wurde informiert; ohne TSE ist Bargeld gesperrt.',
+        rows: [
+          [
+            'Organisation',
+            `${organization?.name ?? '-'} (${unit.organizationId})`,
+          ],
+          ['TSE-Eintrag', unit.id],
+          ['Fehler', code],
+          ['Meldung', message.slice(0, 300)],
+          ['Auslöser', unit.trigger ?? '-'],
+        ],
+        todo: {
+          title: 'Was du tun solltest',
+          text: platformWide
+            ? 'Guthaben beim TSE-Anbieter auffüllen. Danach legt die Automatik die TSE beim nächsten Lauf an, oder der Verein klickt auf „Erneut versuchen“. Weitere gleiche Fehler in den nächsten 24 Stunden werden nicht erneut gemeldet.'
+            : 'Fehler im Protokoll und beim TSE-Anbieter prüfen. Gleiche Fehler dieser Organisation in den nächsten 24 Stunden werden nicht erneut gemeldet.',
+        },
+      });
+    } catch (error) {
+      this.logger.error(
+        `Platform alert for failed TSE creation (org ${unit.organizationId}) not sent: ${errorMessageOf(error)}`,
+      );
+    }
   }
 
   private async activate(unit: TseUnit): Promise<void> {
@@ -872,8 +953,10 @@ export class TseUnitService {
   /**
    * Alle 10 Minuten: TSE fuer Organisationen anlegen, deren bezahlte
    * Veranstaltung bald echt verkauft — der Verein muss nichts tun.
-   * Bedingungen: DE, Integration an, Betriebsart nicht „Nur Bons“, keine
-   * laufende TSE, hoechstens 3 gescheiterte Versuche in 24 h.
+   * Bedingungen: DE, Integration an, Betriebsart nicht „Nur Bons“, eine
+   * bezahlte Veranstaltung, die mit Cloud-TSE gekauft wurde (`tse_included`;
+   * ein Kauf „ohne Cloud-TSE“ legt nie eine TSE an), keine laufende TSE,
+   * hoechstens 3 gescheiterte Versuche in 24 h.
    *
    * Wann (Phasen, 2026-11-08): ab `TSE_CREATE_LEAD_MS` (12 h) vor Beginn
    * des Verkaufsfensters (`realSalesFrom`, also samt Vorlauf am Vorabend)
@@ -922,7 +1005,7 @@ export class TseUnitService {
           AND e.start_date < $1
           AND ((e.is_permanent AND e.end_date IS NULL)
                OR COALESCE(e.end_date, e.start_date) + interval '2 days' > $2)
-          AND ($3::boolean OR e.billing_status::text = ANY($4))
+          AND ($3::boolean OR (e.billing_status::text = ANY($4) AND e.tse_included IS TRUE))
           AND NOT EXISTS (
             SELECT 1 FROM tse_units u
              WHERE u.organization_id = o.id AND u.state IN ('creating', 'active'))
@@ -967,12 +1050,15 @@ export class TseUnitService {
       try {
         const organization = await this.organizationRepository.findOne({
           where: { id: row.organization_id },
-          select: { id: true, settings: true },
+          select: { id: true, settings: true, country: true },
         });
         if (
           organization &&
-          missingMasterData({ name: '', settings: organization.settings })
-            .length > 0
+          missingMasterData({
+            name: '',
+            settings: organization.settings,
+            country: organization.country,
+          }).length > 0
         ) {
           this.logger.warn(
             `Automatic TSE creation for org ${row.organization_id} skipped: tax number/address missing`,
@@ -999,7 +1085,7 @@ export class TseUnitService {
   // -------------------------------------------------- Deaktivieren
 
   /**
-   * `POST /organizations/:id/tse/deactivate`. Endgueltig (Swissbit
+   * `POST /organizations/:id/tse/deactivate`. Endgueltig (beim Anbieter
    * `disableSecureElement`); der Rest wird automatisch exportiert und vom
    * Export-Lauf abgeholt. Schaltet die Integration aus, damit die
    * Automatik keine neue TSE anlegt.
@@ -1007,8 +1093,13 @@ export class TseUnitService {
   async deactivateByUser(
     organizationId: string,
     user: User,
-    body: { confirm?: boolean; reason?: string | null },
+    body: {
+      confirm?: boolean;
+      confirmRunningEvent?: boolean;
+      reason?: string | null;
+    },
     meta: RequestMeta,
+    now = new Date(),
   ): Promise<TseUnit> {
     await this.assertAdmin(organizationId, user);
     if (body.confirm !== true) {
@@ -1024,6 +1115,24 @@ export class TseUnitService {
         code: ErrorCodes.TSE_NOT_ACTIVE,
         message: 'Die Cloud-TSE ist nicht aktiv',
       });
+    }
+    // Laeuft gerade eine Veranstaltung mit Cloud-TSE, sperrt das sofort das
+    // Bargeld an allen Kassen: nicht verboten, aber ausdruecklich bestaetigt.
+    if (body.confirmRunningEvent !== true) {
+      const running = (
+        await this.qualifyingEvents(organizationId, now, { tseIncluded: true })
+      ).filter((e) => e.startDate.getTime() <= now.getTime());
+      if (running.length > 0) {
+        throw new ConflictException({
+          code: ErrorCodes.TSE_DEACTIVATION_EVENT_RUNNING,
+          message:
+            'Gerade läuft eine Veranstaltung mit Cloud-TSE – bestätige ausdrücklich, dass deine Kassen ab sofort kein Bargeld mehr annehmen',
+          params: {
+            events: running.map((e) => ({ id: e.id, name: e.name })),
+            eventNames: running.map((e) => `„${e.name}“`).join(', '),
+          },
+        });
+      }
     }
     return this.deactivate(unit, {
       reason: (body.reason ?? '').trim() || 'manual',
@@ -1055,13 +1164,13 @@ export class TseUnitService {
   ): Promise<TseUnit> {
     if (unit.serialNumber && unit.accessTokenEnc) {
       try {
-        await this.swissbit.client.disableSecureElement({
+        await this.provider.disable({
           serialNumber: unit.serialNumber,
           accessToken: this.crypto.decrypt(unit.accessTokenEnc),
         });
       } catch (error) {
         if (
-          !(error instanceof SwissbitError) ||
+          !(error instanceof TseProviderError) ||
           error.errorCode !== 'E_TSE_DISABLED'
         ) {
           throw new ServiceUnavailableException({
@@ -1070,7 +1179,7 @@ export class TseUnitService {
               'Die Cloud-TSE hat gerade nicht geantwortet – bitte versuch es später noch einmal',
             params: {
               requestId:
-                error instanceof SwissbitError ? error.requestId : null,
+                error instanceof TseProviderError ? error.requestId : null,
               errorCode: errorCodeOf(error),
             },
           });
@@ -1168,8 +1277,9 @@ export class TseUnitService {
   }
 
   /**
-   * Bezahlte Veranstaltungen der Organisation, die nach `from` enden (fuer
-   * den Monatslauf und die Gesundheitspruefung). Eigene Installation: jede
+   * Bezahlte Veranstaltungen der Organisation mit Cloud-TSE
+   * (`tse_included`), die nach `from` enden (fuer den Monatslauf —
+   * Verschieben/Behalten zum Monatsende — und die Gesundheitspruefung). Eigene Installation: jede
    * Veranstaltung zaehlt.
    */
   async paidEventsAround(
@@ -1197,6 +1307,8 @@ export class TseUnitService {
       qb.andWhere('event.billingStatus IN (:...statuses)', {
         statuses: [...EVENT_UNLOCKED_BILLING_STATUSES],
       });
+      // Wie bei Anlage und Berechtigung: nur mit Cloud-TSE gekauft.
+      qb.andWhere('event.tseIncluded = true');
     }
     const events = await qb.getMany();
     return events.map((e) => ({
@@ -1210,7 +1322,7 @@ export class TseUnitService {
 
   // ---------------------------------------------------------- Status
 
-  /** Live-Status von Swissbit, 60 s zwischengespeichert. */
+  /** Live-Status vom TSE-Anbieter, 60 s zwischengespeichert. */
   async liveStatus(unit: TseUnit): Promise<{
     value: TseInfo | null;
     error: string | null;
@@ -1226,19 +1338,22 @@ export class TseUnitService {
     let value: TseInfo | null = null;
     let error: string | null = null;
     try {
-      if (unit.state === 'deactivated' && this.swissbit.hasVendorCredentials) {
-        value = (await this.swissbit.client.vendorTseInfo(unit.serialNumber))
-          .value;
-      } else {
-        const withToken = await this.loadWithToken(unit.id);
-        if (withToken?.accessTokenEnc) {
-          value = (
-            await this.swissbit.client.info({
+      // Abgeschaltete TSEs liest der Anbieter auf seinem Weg (z. B. ueber
+      // einen Plattformzugang, Faehigkeit `deactivated_info`).
+      const deactivated = unit.state === 'deactivated';
+      const withToken = await this.loadWithToken(unit.id);
+      if (withToken?.accessTokenEnc || deactivated) {
+        value = (
+          await this.provider.info(
+            {
               serialNumber: unit.serialNumber,
-              accessToken: this.crypto.decrypt(withToken.accessTokenEnc),
-            })
-          ).value;
-        }
+              accessToken: withToken?.accessTokenEnc
+                ? this.crypto.decrypt(withToken.accessTokenEnc)
+                : '',
+            },
+            deactivated ? { deactivated: true } : undefined,
+          )
+        ).value;
       }
     } catch (e) {
       error = errorCodeOf(e);
@@ -1339,6 +1454,19 @@ function infoColumns(
       ? new Date(info.certificateExpirationDate * 1000)
       : null,
   };
+}
+
+/**
+ * Fehler, die nicht am Verein haengen, sondern am Zugang/Guthaben des
+ * Betreibers beim TSE-Anbieter (betreffen jede weitere Anlage).
+ */
+export function isPlatformWideCreationError(code: string): boolean {
+  const value = code.toUpperCase();
+  return (
+    value.startsWith('E_CREDIT_TOKEN') ||
+    value === 'E_PRODUCT_TYPE_INVALID' ||
+    /AUTH|UNAUTHORI[SZ]ED|FORBIDDEN/.test(value)
+  );
 }
 
 /** Abmeldung durch den Monatslauf (auch der fruehere Name `per_event_cycle`). */

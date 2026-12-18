@@ -186,7 +186,12 @@ export interface ItemSpec {
   deposit?: number;
   /** Satz des Pfands (ab 2026-11); fehlt = Bestand, nicht steuerbar. */
   depositRate?: number;
-  options?: { group: string; option: string; priceModifier: number }[];
+  options?: {
+    group: string;
+    option: string;
+    priceModifier: number;
+    excluded?: boolean;
+  }[];
   category?: string;
 }
 

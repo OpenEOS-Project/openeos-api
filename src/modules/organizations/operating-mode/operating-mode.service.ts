@@ -137,6 +137,7 @@ export class OperatingModeService {
     return this.tseAuto.planFor({
       id: org.id,
       settings: (org.settings ?? null) as Organization['settings'],
+      country: org.country ?? null,
     });
   }
 

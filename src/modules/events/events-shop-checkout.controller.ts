@@ -67,6 +67,12 @@ import { orderTaxTotal } from '../print-jobs/receipt-tax.util';
 import { serviceFeeOf, serviceFeeTaxRateFor } from '../refunds/refund-calc';
 import { saveOrderWithNumbers } from '../orders/order-numbering';
 import { findTableIdByLabel } from '../tables/table-lookup';
+import { DiningTable } from '../../database/entities/dining-table.entity';
+import {
+  findTableCode,
+  tableCodeFitsEvent,
+  tableServiceEnabled,
+} from '../qr-codes/qr-table-code';
 import { escapeHtml } from '../email/email-template';
 import { assertTestEventOrderLimitNotReached } from '../../common/utils/test-event-order-limit.util';
 import { assertLegalInfoComplete } from '../organizations/legal/legal-settings.util';
@@ -83,6 +89,12 @@ interface CreateCheckoutBody {
   customerName?: ShopCheckoutCustomerName;
   fulfillmentType?: ShopCheckoutFulfillment;
   tableNumber?: string | null;
+  /**
+   * Code des Tisch-QR-Codes, ueber den der Gast in den Shop kam. Gesetzt,
+   * bestimmt die API den Tisch selbst (Eingabe `tableNumber` zaehlt dann
+   * nicht) und die Bestellung bekommt den Kanal „QR-Bestellung“.
+   */
+  tableCode?: string | null;
   items: Array<{
     productId: string;
     quantity: number;
@@ -469,25 +481,7 @@ export class EventsShopCheckoutController {
       typeof rawFee === 'number' && rawFee > 0 ? Number(rawFee.toFixed(2)) : 0;
     const totalAmount = Number((itemsTotal + serviceFee).toFixed(2));
 
-    const fulfillmentType =
-      body.fulfillmentType === ShopCheckoutFulfillment.TABLE_SERVICE
-        ? ShopCheckoutFulfillment.TABLE_SERVICE
-        : ShopCheckoutFulfillment.COUNTER_PICKUP;
-    const tableNumber =
-      fulfillmentType === ShopCheckoutFulfillment.TABLE_SERVICE
-        ? String(body.tableNumber ?? '')
-            .trim()
-            .slice(0, 50) || ''
-        : '';
-    if (
-      fulfillmentType === ShopCheckoutFulfillment.TABLE_SERVICE &&
-      !tableNumber
-    ) {
-      throw new BadRequestException({
-        code: 'TABLE_NUMBER_REQUIRED',
-        message: 'Bitte gib eine Tischnummer an',
-      });
-    }
+    const table = await this.resolveCheckoutTable(event, body);
 
     const checkout = this.shopCheckoutRepository.create({
       organizationId: organization.id,
@@ -497,12 +491,114 @@ export class EventsShopCheckoutController {
       items,
       totalAmount: totalAmount.toFixed(2),
       serviceFee: serviceFee.toFixed(2),
-      fulfillmentType,
-      tableNumber: tableNumber || null,
+      fulfillmentType: table.fulfillmentType,
+      tableNumber: table.tableNumber,
+      qrCodeId: table.qrCodeId,
       currency,
       status: ShopCheckoutStatus.PENDING,
     });
     return { event, checkout, sumup };
+  }
+
+  /**
+   * Abholung oder an den Tisch — und an welchen:
+   *
+   * - Mit Tisch-QR-Code (`tableCode`) bestimmt der Code den Tisch; die
+   *   Eingabe des Gastes zaehlt nicht. Ein unbekannter, abgeschalteter oder
+   *   fremder Code → 400 TABLE_CODE_INVALID.
+   * - Ist „An den Tisch“ fuer die Veranstaltung ausgeschaltet
+   *   (`enableTableService: false`) → 400 TABLE_SERVICE_DISABLED.
+   * - Freie Eingabe: bei Tischmodus „Nur angelegte Tische“ muss es den Tisch
+   *   geben (400 TABLE_NOT_FOUND), sonst bleibt es bei der freien Nummer.
+   */
+  private async resolveCheckoutTable(
+    event: Event,
+    body: CreateCheckoutBody,
+  ): Promise<{
+    fulfillmentType: ShopCheckoutFulfillment;
+    tableNumber: string | null;
+    qrCodeId: string | null;
+  }> {
+    const hasCode =
+      typeof body.tableCode === 'string' && body.tableCode.trim() !== '';
+    const wantsTable =
+      hasCode || body.fulfillmentType === ShopCheckoutFulfillment.TABLE_SERVICE;
+    if (!wantsTable) {
+      return {
+        fulfillmentType: ShopCheckoutFulfillment.COUNTER_PICKUP,
+        tableNumber: null,
+        qrCodeId: null,
+      };
+    }
+    if (!tableServiceEnabled(event)) {
+      throw new BadRequestException({
+        code: 'TABLE_SERVICE_DISABLED',
+        message:
+          'Bestellungen an den Tisch sind für diese Veranstaltung ausgeschaltet',
+      });
+    }
+
+    if (hasCode) {
+      const resolved = await findTableCode(
+        this.orderRepository.manager,
+        body.tableCode,
+      );
+      if (!resolved || !tableCodeFitsEvent(resolved.qrCode, event)) {
+        throw new BadRequestException({
+          code: 'TABLE_CODE_INVALID',
+          message:
+            'Dieser Tisch-QR-Code gilt nicht (mehr). Scanne bitte den Code auf deinem Tisch noch einmal.',
+        });
+      }
+      return {
+        fulfillmentType: ShopCheckoutFulfillment.TABLE_SERVICE,
+        tableNumber: resolved.tableNumber,
+        qrCodeId: resolved.qrCode.id,
+      };
+    }
+
+    const tableNumber = String(body.tableNumber ?? '')
+      .trim()
+      .slice(0, 50);
+    if (!tableNumber) {
+      throw new BadRequestException({
+        code: 'TABLE_NUMBER_REQUIRED',
+        message: 'Bitte gib eine Tischnummer an',
+      });
+    }
+    if (event.settings?.tables?.mode === 'predefined') {
+      const tableId = await findTableIdByLabel(
+        this.orderRepository.manager,
+        event.organizationId,
+        tableNumber,
+      );
+      // Schreibweise des angelegten Tisches („a03“ → „A03“) fuer Bon und Liste.
+      const label = tableId
+        ? await this.orderRepository.manager
+            .getRepository(DiningTable)
+            .findOne({ where: { id: tableId }, select: ['id', 'label'] })
+            .then((t) => t?.label ?? null)
+            .catch(() => null)
+        : null;
+      if (label) {
+        return {
+          fulfillmentType: ShopCheckoutFulfillment.TABLE_SERVICE,
+          tableNumber: label,
+          qrCodeId: null,
+        };
+      }
+      if (!tableId) {
+        throw new BadRequestException({
+          code: 'TABLE_NOT_FOUND',
+          message: `Einen Tisch „${tableNumber}“ gibt es hier nicht. Schau bitte auf die Nummer an deinem Tisch.`,
+        });
+      }
+    }
+    return {
+      fulfillmentType: ShopCheckoutFulfillment.TABLE_SERVICE,
+      tableNumber,
+      qrCodeId: null,
+    };
   }
 
   @Get('checkout/:checkoutId/verify')
@@ -805,8 +901,9 @@ export class EventsShopCheckoutController {
       ? OrderFulfillmentType.TABLE_SERVICE
       : OrderFulfillmentType.COUNTER_PICKUP;
     const orderTableNumber = isTableService ? checkout.tableNumber : null;
+    const viaQr = isTableService && !!checkout.qrCodeId;
     const fulfillmentNote = isTableService
-      ? ` · An den Tisch ${checkout.tableNumber ?? '-'}`
+      ? ` · An den Tisch ${checkout.tableNumber ?? '-'}${viaQr ? ' (Tisch-QR-Code)' : ''}`
       : ' · Abholung';
 
     // Tisch best effort ueber die Bezeichnung zuordnen; ohne Treffer bleibt
@@ -837,7 +934,8 @@ export class EventsShopCheckoutController {
         status: OrderStatus.OPEN,
         paymentStatus: OrderPaymentStatus.PAID,
         fulfillmentType: orderFulfillmentType,
-        source: OrderSource.ONLINE,
+        // Ueber den Tisch-QR-Code bestellt: eigener Kanal „QR-Bestellung“.
+        source: viaQr ? OrderSource.QR_ORDER : OrderSource.ONLINE,
         subtotal,
         total,
         paidAmount: total,

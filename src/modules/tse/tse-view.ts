@@ -18,7 +18,7 @@ export const TSE_TRAINING_NOTICE = 'TRAININGSBUCHUNG – KEIN VERKAUF';
 
 /**
  * TSE-Daten eines Vorgangs fuer API-Antworten (Kasse, Verwaltung,
- * digitaler Beleg). Vertrag: tse-swissbit-plan.md §8.
+ * digitaler Beleg). Vertrag: Cloud-TSE-Plan §8.
  */
 export interface TseReceiptView {
   id: string;

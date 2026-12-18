@@ -289,7 +289,7 @@ export function qrCodePayload(input: QrCodeInput): string {
 /**
  * Client-ID (= Seriennummer der Kasse) einer Organisation: `OEOS-` und die
  * ersten 12 Hex-Zeichen der Organisations-ID. TR-03153 erlaubt hoechstens
- * 30 Zeichen (Swissbit); Zeichen nur aus [A-Za-z0-9-].
+ * 30 Zeichen (Grenze gaengiger Cloud-TSEs); Zeichen nur aus [A-Za-z0-9-].
  */
 export function clientIdForOrganization(organizationId: string): string {
   const hex = organizationId.replace(/[^0-9a-fA-F]/g, '').slice(0, 12);

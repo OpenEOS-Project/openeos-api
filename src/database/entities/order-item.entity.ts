@@ -26,6 +26,8 @@ export interface SelectedOption {
   group: string;
   option: string;
   priceModifier: number;
+  /** Abgewaehlte Zutat („ohne Zitrone“), immer ohne Aufpreis. */
+  excluded?: boolean;
 }
 
 export interface OrderItemOptions {

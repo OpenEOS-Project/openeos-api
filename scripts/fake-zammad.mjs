@@ -191,7 +191,7 @@ const server = createServer(async (req, res) => {
             `<p><img src="cid:img001@fake.zammad" alt="Screenshot" style="width:160px"></p>` +
             `<p onclick="alert(1)">Viele Grüße</p><script>alert('xss')</script>` +
             `<img src="https://tracker.example.com/pixel.gif">` +
-            `<div data-signature="true" data-signature-id="1"><p>--<br>OpenEOS Support · LUXCODE</p></div>` +
+            `<div data-signature="true" data-signature-id="1"><p>--<br>OpenEOS Support · LUXCODE by Lukas Lukic-Spitznagel</p></div>` +
             `<blockquote type="cite"><p>Am Vortag schrieb der Kunde: alte Nachricht</p></blockquote></div>`,
         attachments: [image, pdf],
       });

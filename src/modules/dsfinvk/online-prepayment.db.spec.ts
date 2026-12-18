@@ -46,7 +46,7 @@ import { readZip } from './dsfinvk-zip';
 /**
  * Online-Vorkasse mit Cloud-TSE (Steuerberater 2026-11-10, Frage 20) gegen
  * ein echtes Postgres: die bezahlte Shop-Bestellung wird mit dem echten
- * TseSigningService (Swissbit gestellt) als Kassenbeleg signiert, die
+ * TseSigningService (TSE-Anbieter gestellt) als Kassenbeleg signiert, die
  * Erstattung als Gegenbeleg mit Verweis; beides landet im Kassenabschluss
  * und im DSFinV-K-Export (ZAHLART_TYP `ElZahlungsdienstleister`), den die
  * eigene Pruefung ohne Fehler abnimmt. Nur mit Wegwerf-Datenbank, z. B.
@@ -105,7 +105,7 @@ describeWithDb('Online prepayment with Cloud-TSE against Postgres', () => {
     await ds.initialize();
     exportDir = mkdtempSync(path.join(tmpdir(), 'dsfinvk-online-'));
 
-    // Swissbit gestellt: fortlaufende Transaktionsnummern und Zaehler.
+    // TSE-Anbieter gestellt: fortlaufende Transaktionsnummern und Zaehler.
     let counter = 100;
     const response = () => ({
       value: {
@@ -145,7 +145,7 @@ describeWithDb('Online prepayment with Cloud-TSE against Postgres', () => {
         },
         invalidate: jest.fn(),
       } as never,
-      { client } as never,
+      client as never,
       {
         recordFailure: jest.fn(() => Promise.resolve()),
         recordSuccess: jest.fn(() => Promise.resolve()),

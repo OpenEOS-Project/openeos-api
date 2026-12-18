@@ -253,6 +253,39 @@ describeWithDb('Option prices against Postgres', () => {
     });
   });
 
+  it('changing the quantity charges the option surcharge per unit', async () => {
+    const w = await world();
+    const service = ordersService();
+    const order = await service.create(
+      w.orgId,
+      {
+        eventId: w.eventId,
+        items: [
+          {
+            productId: w.bierId,
+            quantity: 2,
+            selectedOptions: [{ group: 'Größe', option: '0,5 l' }],
+          },
+        ],
+      },
+      user,
+    );
+    const [line] = order.items;
+
+    const updated = await service.updateItem(
+      w.orgId,
+      order.id,
+      line.id,
+      { quantity: 3 },
+      user,
+    );
+
+    // 3 x (4,00 + 1,50) — nicht 3 x 4,00 + 1,50.
+    expect(Number(updated.total)).toBe(16.5);
+    const [item] = await itemsOf(w.orgId);
+    expect(item).toMatchObject({ options_price: '1.50', total_price: '16.50' });
+  });
+
   it('admin orders reject an option the product does not define', async () => {
     const w = await world();
     await expect(

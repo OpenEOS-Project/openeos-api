@@ -80,6 +80,10 @@ export class ShopCheckout extends BaseEntity {
   @Column({ name: 'table_number', type: 'varchar', length: 50, nullable: true })
   tableNumber: string | null;
 
+  /** Tisch-QR-Code, ueber den der Gast bestellt hat (Kanal QR-Bestellung). */
+  @Column({ name: 'qr_code_id', type: 'uuid', nullable: true })
+  qrCodeId: string | null;
+
   @Column({ type: 'varchar', length: 3, default: 'EUR' })
   currency: string;
 

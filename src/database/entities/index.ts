@@ -31,11 +31,12 @@ export * from './discount-voucher.entity';
 export * from './pfand-type.entity';
 export * from './pfand-return.entity';
 
-// Cloud-TSE (tse-swissbit-plan.md)
+// Cloud-TSE (Cloud-TSE-Plan)
 export * from './tse-unit.entity';
 export * from './tse-transaction.entity';
 export * from './tse-outage.entity';
 export * from './tse-export.entity';
+export * from './archive-object.entity';
 // DSFinV-K und Kassenbuch (openeos-api#102)
 export * from './cash-point-closing.entity';
 export * from './cashbook-entry.entity';
@@ -119,3 +120,7 @@ export * from './event-notification.entity';
 // Wertmarken
 export * from './token-type.entity';
 export * from './token-transaction.entity';
+
+// Kassenmeldung (§ 146a Abs. 4 AO) ueber ein Plugin
+export * from './tax-office-notification.entity';
+export * from './provider-notice-acknowledgement.entity';

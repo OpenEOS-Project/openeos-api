@@ -13,7 +13,12 @@ import {
   MAX_KEEP_WINDOW_MONTHS,
 } from './tse-monthly';
 
-export type TseProviderName = 'none' | 'swissbit';
+/**
+ * - `plugin`: Anbieter-Plugin ueber HTTP (`TSE_PLUGIN_URL`, docs/plugins.md),
+ * - `fake`: simulierte TSE im Speicher (nur Entwicklung/Tests, nie Produktion),
+ * - `none`: keine Cloud-TSE.
+ */
+export type TseProviderName = 'none' | 'plugin' | 'fake';
 /**
  * - `monthly` (Standard): die TSE laeuft fuer den Kalendermonat ihrer
  *   Veranstaltung und wird zum Monatsende automatisch abgemeldet
@@ -64,9 +69,6 @@ export function parseTseLifecycle(raw: string): TseLifecycle {
   return raw.trim().toLowerCase() === 'persistent' ? 'persistent' : 'monthly';
 }
 
-/** Produktions-URL der Swissbit Cloud-TSE 2 (Dev: https://dev.web-tse.de). */
-export const SWISSBIT_PROD_URL = 'https://web-tse.de';
-
 export interface TseSettings {
   provider: TseProviderName;
   lifecycle: TseLifecycle;
@@ -77,14 +79,28 @@ export interface TseSettings {
    * (1 = nur Folgemonat wie vor 2026-11-30, 0 = nie).
    */
   keepWindowMonths: number;
-  swissbit: {
-    baseUrl: string;
-    vendorClient: string;
-    vendorSecret: string;
-    creditClientId: string;
-    creditClientSecret: string;
-    productType: string;
+  /**
+   * `TSE_LOW_CREDIT_THRESHOLD` (Standard 5, ganze Zahl >= 0): Warnung an
+   * den Betreiber, wenn beim Anbieter nur noch so viele TSE-Anlagen
+   * moeglich sind (TseCreditMonitorService). 0 = erst bei leerem Guthaben.
+   */
+  lowCreditThreshold?: number;
+  /**
+   * Speicher der TSE ueberwachen (TseStorageMonitorService): ab
+   * `warnPercent` Hinweis an Betreiber und Verein, ab `exportPercent` ein
+   * vorgezogener Export (leert den TSE-Speicher). 0 = Schritt aus.
+   */
+  storage?: StorageThresholds;
+  /** Anbieter-Plugin (docs/plugins.md). */
+  plugin: {
+    url: string;
+    secret: string;
   };
+  /**
+   * Konfigurationsfehler, die beim Start protokolliert werden (z. B. ein
+   * alter `TSE_PROVIDER=swissbit` ohne Plugin). Leer = alles in Ordnung.
+   */
+  problems: string[];
   /**
    * Absoluter Pfad fuer TAR-Exporte und das DSFinV-K-Archiv (nicht
    * oeffentlich): `TSE_EXPORT_DIR` oder `<PRIVATE_STORAGE_DIR>/tse-exports`.
@@ -124,6 +140,43 @@ function intValue(
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+export interface StorageThresholds {
+  warnPercent: number;
+  exportPercent: number;
+}
+
+export const DEFAULT_STORAGE_THRESHOLDS: StorageThresholds = {
+  warnPercent: 60,
+  exportPercent: 75,
+};
+
+/**
+ * `TSE_STORAGE_WARN_PERCENT` (Standard 60) und `TSE_STORAGE_EXPORT_PERCENT`
+ * (Standard 75): ganze Zahlen 0–99, 0 = aus; Ungueltiges = Standard.
+ */
+export function parseStorageThresholds(
+  env: Record<string, string | undefined>,
+): StorageThresholds {
+  const read = (key: string, fallback: number) => {
+    const raw = value(env, key);
+    if (!raw) return fallback;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed >= 0 && parsed <= 99
+      ? parsed
+      : fallback;
+  };
+  return {
+    warnPercent: read(
+      'TSE_STORAGE_WARN_PERCENT',
+      DEFAULT_STORAGE_THRESHOLDS.warnPercent,
+    ),
+    exportPercent: read(
+      'TSE_STORAGE_EXPORT_PERCENT',
+      DEFAULT_STORAGE_THRESHOLDS.exportPercent,
+    ),
+  };
+}
+
 /** `TSE_KEEP_WINDOW_MONTHS` lesen: ganze Zahl 0–12, sonst Standard 3. */
 export function parseKeepWindowMonths(raw: string | undefined): number {
   const text = (raw ?? '').trim();
@@ -136,11 +189,60 @@ export function parseKeepWindowMonths(raw: string | undefined): number {
     : DEFAULT_KEEP_WINDOW_MONTHS;
 }
 
+/** `TSE_LOW_CREDIT_THRESHOLD` lesen: ganze Zahl >= 0, sonst Standard 5. */
+export function parseLowCreditThreshold(raw: string | undefined): number {
+  const text = (raw ?? '').trim();
+  if (!text) return DEFAULT_LOW_CREDIT_THRESHOLD;
+  const parsed = Number(text);
+  return Number.isInteger(parsed) && parsed >= 0
+    ? parsed
+    : DEFAULT_LOW_CREDIT_THRESHOLD;
+}
+
+export const DEFAULT_LOW_CREDIT_THRESHOLD = 5;
+
 export function tseSettingsFromEnv(
   env: Record<string, string | undefined>,
 ): TseSettings {
-  const provider =
-    value(env, 'TSE_PROVIDER') === 'swissbit' ? 'swissbit' : 'none';
+  const pluginUrl = value(env, 'TSE_PLUGIN_URL');
+  const pluginSecret = value(env, 'TSE_PLUGIN_SECRET');
+  const requested = value(env, 'TSE_PROVIDER').toLowerCase();
+  const production = value(env, 'NODE_ENV') === 'production';
+  const problems: string[] = [];
+  let provider: TseProviderName = 'none';
+  if (pluginUrl) {
+    provider = 'plugin';
+    if (!pluginSecret) {
+      problems.push(
+        'TSE_PLUGIN_URL is set but TSE_PLUGIN_SECRET is empty — the Cloud-TSE stays off. Set the shared secret of the TSE plugin (docs/plugins.md).',
+      );
+    }
+  } else if (requested === 'fake') {
+    if (production) {
+      problems.push(
+        'TSE_PROVIDER=fake is a simulated TSE for development and tests and is ignored with NODE_ENV=production.',
+      );
+    } else {
+      provider = 'fake';
+    }
+  } else if (requested && requested !== 'none' && requested !== 'plugin') {
+    // Frueher eingebaut (z. B. `swissbit`): laeuft jetzt als Plugin-Dienst.
+    problems.push(
+      `TSE_PROVIDER=${requested} is no longer built into the API — the Cloud-TSE provider runs as a separate plugin service. Start the plugin and set TSE_PLUGIN_URL and TSE_PLUGIN_SECRET (docs/plugins.md); the provider credentials move to the plugin container. Until then the Cloud-TSE is off.`,
+    );
+  } else if (requested === 'plugin') {
+    problems.push(
+      'TSE_PROVIDER=plugin needs TSE_PLUGIN_URL and TSE_PLUGIN_SECRET (docs/plugins.md). Until then the Cloud-TSE is off.',
+    );
+  }
+  const leftovers = Object.keys(env).filter(
+    (key) => key.startsWith('SWISSBIT_') && value(env, key),
+  );
+  if (leftovers.length > 0) {
+    problems.push(
+      `${leftovers.join(', ')} ${leftovers.length === 1 ? 'is' : 'are'} ignored by the API — provider credentials belong to the TSE plugin container now (docs/plugins.md).`,
+    );
+  }
   const lifecycle = parseTseLifecycle(value(env, 'TSE_LIFECYCLE'));
   const storage = privateStorageFromEnv(env);
   const privateDefault = join(storage.root, PRIVATE_TSE_EXPORT_DIR);
@@ -168,14 +270,10 @@ export function tseSettingsFromEnv(
     provider,
     lifecycle,
     keepWindowMonths: parseKeepWindowMonths(env.TSE_KEEP_WINDOW_MONTHS),
-    swissbit: {
-      baseUrl: value(env, 'SWISSBIT_BASE_URL') || SWISSBIT_PROD_URL,
-      vendorClient: value(env, 'SWISSBIT_VENDOR_CLIENT'),
-      vendorSecret: value(env, 'SWISSBIT_VENDOR_SECRET'),
-      creditClientId: value(env, 'SWISSBIT_CREDIT_CLIENT_ID'),
-      creditClientSecret: value(env, 'SWISSBIT_CREDIT_CLIENT_SECRET'),
-      productType: value(env, 'SWISSBIT_PRODUCT_TYPE'),
-    },
+    storage: parseStorageThresholds(env),
+    lowCreditThreshold: parseLowCreditThreshold(env.TSE_LOW_CREDIT_THRESHOLD),
+    plugin: { url: pluginUrl, secret: pluginSecret },
+    problems,
     exportDir,
     legacyExportDirs,
     timeouts: {
@@ -189,9 +287,9 @@ export function tseSettingsFromEnv(
 
 /**
  * Konfiguration der Cloud-TSE fuer die Nest-Welt. `enabled` heisst: der
- * Betreiber hat Swissbit eingerichtet (Provider + Credit Token +
- * Produkttyp). Ohne das bieten Oberflaeche und API keine TSE an
- * (503 TSE_NOT_AVAILABLE beim Anlegen).
+ * Betreiber hat ein TSE-Plugin eingerichtet (URL + Secret) bzw. in der
+ * Entwicklung die simulierte TSE gewaehlt. Ohne das bieten Oberflaeche
+ * und API keine TSE an (503 TSE_NOT_AVAILABLE beim Anlegen).
  */
 @Injectable()
 export class TseConfig {
@@ -203,8 +301,15 @@ export class TseConfig {
   constructor(configService: ConfigService) {
     const keys = [
       'TSE_PROVIDER',
+      'TSE_PLUGIN_URL',
+      'TSE_PLUGIN_SECRET',
+      'NODE_ENV',
       'TSE_LIFECYCLE',
       'TSE_KEEP_WINDOW_MONTHS',
+      'TSE_STORAGE_WARN_PERCENT',
+      'TSE_STORAGE_EXPORT_PERCENT',
+      'TSE_LOW_CREDIT_THRESHOLD',
+      // Nur fuer den Hinweis beim Start: gehoeren jetzt ins Plugin.
       'SWISSBIT_BASE_URL',
       'SWISSBIT_VENDOR_CLIENT',
       'SWISSBIT_VENDOR_SECRET',
@@ -236,12 +341,8 @@ export class TseConfig {
 
   get enabled(): boolean {
     const s = this.settings;
-    return (
-      s.provider === 'swissbit' &&
-      !!s.swissbit.creditClientId &&
-      !!s.swissbit.creditClientSecret &&
-      !!s.swissbit.productType
-    );
+    if (s.provider === 'fake') return true;
+    return s.provider === 'plugin' && !!s.plugin.url && !!s.plugin.secret;
   }
 
   /** Fuer Oberflaeche und Status: verfuegbar, bald verfuegbar oder nicht. */
@@ -260,5 +361,10 @@ export class TseConfig {
   /** `TSE_KEEP_WINDOW_MONTHS` (Standard 3). */
   get keepWindowMonths(): number {
     return this.settings.keepWindowMonths ?? DEFAULT_KEEP_WINDOW_MONTHS;
+  }
+
+  /** `TSE_LOW_CREDIT_THRESHOLD` (Standard 5). */
+  get lowCreditThreshold(): number {
+    return this.settings.lowCreditThreshold ?? DEFAULT_LOW_CREDIT_THRESHOLD;
   }
 }

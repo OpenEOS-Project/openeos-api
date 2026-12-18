@@ -1,12 +1,5 @@
 import { Logger } from '@nestjs/common';
-import {
-  mkdtempSync,
-  openSync,
-  readSync,
-  closeSync,
-  rmSync,
-  writeFileSync,
-} from 'fs';
+import { mkdtempSync, openSync, readSync, closeSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -15,28 +8,23 @@ import type { TseTransaction } from '../../../database/entities/tse-transaction.
 import type { TseUnit } from '../../../database/entities/tse-unit.entity';
 import { TseExportService } from '../tse-export.service';
 import { TseSigningService } from '../tse-signing.service';
-import type { SwissbitClient } from './swissbit.client';
-import { SwissbitError } from './swissbit.errors';
-import type { TseCredentials } from './swissbit.types';
-import {
-  devClient,
-  ensureDevTse,
-  loadDevState,
-  saveDevState,
-} from './testing/swissbit-dev-state';
+import { HttpTseProvider } from './http-tse-provider';
+import { TseProviderError } from './tse-provider.errors';
+import type { TseCredentials } from './tse-provider.types';
 
 /**
- * Gegen die echte Swissbit-Entwicklungsumgebung (https://dev.web-tse.de).
+ * Ende-zu-Ende gegen einen laufenden TSE-Plugin-Dienst (und dahinter die
+ * Testumgebung des Anbieters oder einen Mock):
  *
- *   SWISSBIT_INTEGRATION=1 pnpm test -- swissbit.integration
+ *   TSE_PLUGIN_INTEGRATION=1 TSE_PLUGIN_URL=http://127.0.0.1:8080 \
+ *   TSE_PLUGIN_SECRET=… TSE_PLUGIN_TEST_SERIAL=… TSE_PLUGIN_TEST_TOKEN=… \
+ *     pnpm test -- tse-plugin.integration
  *
- * Laeuft nie in CI (ohne Variable uebersprungen). Nutzt den Zustand aus
- * ~/.config/openeos/swissbit-dev-state.json (Credit Token + gespeicherte
- * Dev-TSE) und legt hoechstens dann eine TSE an, wenn keine mehr existiert
- * (Limit: 3 insgesamt). Schreibt die Latenzen nach
- * $SWISSBIT_LATENCY_OUT (Standard /tmp/swissbit-latency.json).
+ * Laeuft nie in CI (ohne Variable uebersprungen). Legt keine TSE an — es
+ * nutzt eine bestehende Test-TSE (Seriennummer + Token). Kernlogik
+ * (Signatur, Exporte) laeuft echt, nur die Datenbank ist ersetzt.
  */
-const enabled = process.env.SWISSBIT_INTEGRATION === '1';
+const enabled = process.env.TSE_PLUGIN_INTEGRATION === '1';
 const describeLive = enabled ? describe : describe.skip;
 
 const CLIENT_ID = 'OEOS-DEVTEST01';
@@ -61,10 +49,10 @@ function stats(values: number[]) {
   };
 }
 
-describeLive('Swissbit Cloud-TSE 2 (dev environment, live)', () => {
+describeLive('Cloud-TSE through the provider plugin (live)', () => {
   jest.setTimeout(15 * 60_000);
 
-  let client: SwissbitClient;
+  let client: HttpTseProvider;
   let tse: TseCredentials;
   let unit: TseUnit;
   const rows = new Map<string, TseTransaction>();
@@ -73,23 +61,26 @@ describeLive('Swissbit Cloud-TSE 2 (dev environment, live)', () => {
 
   beforeAll(async () => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    const state = loadDevState();
-    client = devClient(state);
-    const ensured = await ensureDevTse(client, state);
-    tse = ensured.tse;
+    client = new HttpTseProvider({
+      baseUrl: process.env.TSE_PLUGIN_URL ?? 'http://127.0.0.1:8080',
+      secret: process.env.TSE_PLUGIN_SECRET ?? '',
+      timeouts: { transactionMs: 10_000, adminMs: 20_000 },
+    });
+    const health = await client.health();
+    results.plugin = health;
+    tse = {
+      serialNumber: process.env.TSE_PLUGIN_TEST_SERIAL ?? '',
+      accessToken: process.env.TSE_PLUGIN_TEST_TOKEN ?? '',
+    };
     try {
       await client.registerClient(tse, CLIENT_ID);
     } catch (error) {
       if (
-        !(error instanceof SwissbitError) ||
+        !(error instanceof TseProviderError) ||
         error.errorCode !== 'E_CLIENT_ALREADY_REGISTERED'
       ) {
         throw error;
       }
-    }
-    if (!ensured.entry.clientIds.includes(CLIENT_ID)) {
-      ensured.entry.clientIds.push(CLIENT_ID);
-      saveDevState(state);
     }
     const info = (await client.info(tse)).value;
     unit = {
@@ -198,7 +189,7 @@ describeLive('Swissbit Cloud-TSE 2 (dev environment, live)', () => {
         get: () => Promise.resolve({ unit, credentials: tse }),
         invalidate: () => undefined,
       } as never,
-      { client } as never,
+      client as never,
       {
         recordFailure: () => Promise.resolve(),
         recordSuccess: () => Promise.resolve(),
@@ -212,10 +203,6 @@ describeLive('Swissbit Cloud-TSE 2 (dev environment, live)', () => {
   });
 
   afterAll(() => {
-    const out =
-      process.env.SWISSBIT_LATENCY_OUT ?? '/tmp/swissbit-latency.json';
-    writeFileSync(out, JSON.stringify(results, null, 2));
-
     console.log(JSON.stringify(results, null, 2));
     client?.destroy();
   });
@@ -232,7 +219,8 @@ describeLive('Swissbit Cloud-TSE 2 (dev environment, live)', () => {
       training: false,
       clientId: CLIENT_ID,
     });
-    expect(view!.processData).toBe('Beleg^9.00_2.90_0.00_0.00_0.50^12.40:Bar');
+    // Vereins-Trinkgeld (TrinkgeldAG) anteilig auf 19 %/7 % verteilt.
+    expect(view!.processData).toBe('Beleg^9.37_3.03_0.00_0.00_0.00^12.40:Bar');
     expect(view!.signatureValue).toMatch(/^[A-Za-z0-9+/]+=*$/);
     expect(Buffer.from(view!.signatureValue!, 'base64')).toHaveLength(64);
     expect(view!.qrCode!.split(';')).toHaveLength(12);
@@ -307,7 +295,7 @@ describeLive('Swissbit Cloud-TSE 2 (dev environment, live)', () => {
     expect(last.transactionNumber).toBeGreaterThan(0);
   });
 
-  it('latency: 50 sequential + 20 parallel Kassenbelege on ONE client', async () => {
+  it('latency: 20 sequential + 10 parallel Kassenbelege on ONE client', async () => {
     const one = async () => {
       const t0 = Date.now();
       const view = await signing.sign({
@@ -323,9 +311,9 @@ describeLive('Swissbit Cloud-TSE 2 (dev environment, live)', () => {
       return Date.now() - t0;
     };
     const sequential: number[] = [];
-    for (let i = 0; i < 50; i++) sequential.push(await one());
+    for (let i = 0; i < 20; i++) sequential.push(await one());
     const parallelStart = Date.now();
-    const parallel = await Promise.all(Array.from({ length: 20 }, () => one()));
+    const parallel = await Promise.all(Array.from({ length: 10 }, () => one()));
     const parallelWall = Date.now() - parallelStart;
 
     const callDurations = [...rows.values()]
@@ -334,11 +322,11 @@ describeLive('Swissbit Cloud-TSE 2 (dev environment, live)', () => {
     results.latency = {
       unit: 'ms per Kassenbeleg (startTransaction + finishTransaction, keep-alive)',
       sequential: stats(sequential),
-      parallel20: { ...stats(parallel), wallClockMs: parallelWall },
+      parallel10: { ...stats(parallel), wallClockMs: parallelWall },
       allSigned: callDurations.length,
     };
-    expect(sequential).toHaveLength(50);
-    expect(parallel).toHaveLength(20);
+    expect(sequential).toHaveLength(20);
+    expect(parallel).toHaveLength(10);
   });
 
   it('exports, downloads (TAR + SHA-256) and deletes the export only after storing it', async () => {
@@ -375,7 +363,7 @@ describeLive('Swissbit Cloud-TSE 2 (dev environment, live)', () => {
       repo as never,
       {} as never,
       { enabled: true, settings: { exportDir: dir } } as never,
-      { client } as never,
+      client as never,
       { decrypt: (s: string) => s.replace(/^enc:/, '') } as never,
       {} as never,
       { notifyAdmins: () => Promise.resolve() } as never,

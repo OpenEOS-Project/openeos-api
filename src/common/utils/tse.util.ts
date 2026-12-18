@@ -7,7 +7,7 @@ import { isIntegrationEnabled } from '../../modules/integrations/integration-cat
  * zertifizierte TSE hat. In Deutschland haengt daran, ob die Betriebsart
  * `full` (mit Bargeld) waehlbar und wirksam ist (operating-mode.util.ts).
  *
- * Aktiv heisst (tse-swissbit-plan.md §8): die Integration `tse` ist
+ * Aktiv heisst (Cloud-TSE-Plan §8): die Integration `tse` ist
  * eingeschaltet **und** die TSE der Organisation ist im Zustand `active`.
  * Den Zustand spiegelt das TSE-Modul in `organizations.tse_active`
  * (TseUnitService), damit jede Barzahlung ohne Zusatzabfrage pruefen kann;

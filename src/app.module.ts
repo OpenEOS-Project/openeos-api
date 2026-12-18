@@ -73,8 +73,10 @@ import { AiModule } from './modules/ai';
 import { AssistantModule } from './modules/assistant';
 import { McpModule } from './modules/mcp';
 import { TseModule } from './modules/tse';
+import { TaxOfficeNotificationsModule } from './modules/tax-office-notifications';
 import { DsfinvkModule } from './modules/dsfinvk';
 import { RetentionModule } from './modules/retention';
+import { ArchiveModule } from './modules/archive';
 import { WebhooksModule } from './modules/webhooks';
 import { ReceiptsModule } from './modules/receipts';
 import { EventPhaseModule } from './modules/events/event-phase.module';
@@ -233,9 +235,11 @@ import { WaiterCoreModule, WaitersModule } from './modules/waiters';
     // MCP-Server fuer KI-Agenten (/mcp, Auth per API-Token)
     McpModule,
     TseModule,
+    TaxOfficeNotificationsModule,
     // DSFinV-K (Kassenabschluss, Export) und Kassenbuch, openeos-api#102
     DsfinvkModule,
     RetentionModule,
+    ArchiveModule,
     OrganizationClosureModule,
     // Bedienungen (Kassenprofile mit PIN), bedienungen-plan.md
     WaiterCoreModule,

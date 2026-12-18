@@ -11,7 +11,7 @@ import { ErrorCodes } from '../../common/constants/error-codes';
  * mit `assertIntegrationEnabled` abgesichert.
  *
  * - `sumup`: Kartenzahlung.
- * - `tse`: Cloud-TSE (Kassensicherung, tse-swissbit-plan.md §8). Einschalten
+ * - `tse`: Cloud-TSE (Kassensicherung, Cloud-TSE-Plan §8). Einschalten
  *   heisst „der Verein will eine Cloud-TSE“; angelegt wird sie erst mit
  *   einer bezahlten Veranstaltung (TseUnitService). Ausschalten geht nur
  *   ohne aktive TSE (409 TSE_ACTIVE_DEACTIVATE_FIRST).

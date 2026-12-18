@@ -18,7 +18,7 @@ import {
 } from '../../common/utils/operating-mode.util';
 import { isIntegrationEnabled } from '../integrations/integration-catalog';
 import { missingMasterData } from '../dsfinvk/dsfinvk-master';
-import { errorMessageOf } from './swissbit/swissbit.errors';
+import { errorMessageOf } from './provider/tse-provider.errors';
 import { TseConfig, type TseAvailability } from './tse.config';
 import { localDate, startOfLocalMonth } from './tse-dates';
 import {
@@ -112,6 +112,8 @@ const NOTHING: TseAutoResult = {
 export const AUTO_REASON_PURCHASE = 'automatisch beim Kauf';
 export const AUTO_REASON_MODE =
   'automatisch beim Wechsel auf „Alle Funktionen“';
+export const AUTO_REASON_CANCELLATION =
+  'automatisch ausgeschaltet nach Storno der Freischaltung';
 
 interface LockedOrg {
   country: string | null;
@@ -129,7 +131,7 @@ function offerWithTse(organization: OperatingModeOrg): TseCheckoutOffer {
 }
 
 /**
- * Cloud-TSE „All inclusive“ (tse-swissbit-plan.md §3/§8.3, Entscheidung
+ * Cloud-TSE „All inclusive“ (Cloud-TSE-Plan §3/§8.3, Entscheidung
  * 2026-11-03): Kauft eine deutsche Organisation in „Alle Funktionen“ eine
  * Veranstaltung (Zahlung, Rechnung oder erlassen), schaltet OpenEOS die
  * Integration `tse` selbst ein; die Automatik (`TseUnitService.autoCreate`)
@@ -181,7 +183,11 @@ export class TseAutoActivationService {
       offer,
       surcharge: offer ? this.surchargePerEvent : 0,
       missing: offer
-        ? missingMasterData({ name: '', settings: organization.settings })
+        ? missingMasterData({
+            name: '',
+            settings: organization.settings,
+            country: organization.country,
+          })
         : [],
       comingSoon:
         this.config.availability === 'coming_soon' &&
@@ -324,13 +330,118 @@ export class TseAutoActivationService {
     };
   }
 
+  // ------------------------------------------------------------ Storno
+
+  /**
+   * Nach dem kostenlosen Storno einer Freischaltung: Hat genau dieser Kauf
+   * (bzw. diese Veranstaltung beim Wechsel auf „Alle Funktionen“) die
+   * Integration automatisch eingeschaltet, wird sie wieder ausgeschaltet —
+   * sofern keine andere bezahlte Veranstaltung mit Cloud-TSE ansteht und
+   * keine TSE laeuft (die meldet der Monatslauf ab, TseMonthlyCycleService).
+   * Steht noch eine andere Veranstaltung mit Cloud-TSE an, zeigt der
+   * Hinweis „Automatisch eingeschaltet …“ auf sie. Von Hand eingeschaltete
+   * Integrationen bleiben unberuehrt. Idempotent, wirft nie.
+   */
+  async onEventUnlockCancelled(
+    params: { organizationId: string; eventId: string; eventName: string },
+    now = new Date(),
+  ): Promise<
+    'not_applicable' | 'unchanged' | 'retargeted' | 'kept_tse_live' | 'disabled'
+  > {
+    if (!this.config.enabled) return 'not_applicable';
+    try {
+      const remaining = (
+        await this.units.qualifyingEvents(params.organizationId, now, {
+          tseIncluded: true,
+        })
+      ).filter((event) => event.id !== params.eventId);
+      const live = remaining.length
+        ? null
+        : await this.units.findLive(params.organizationId);
+      const outcome = await this.dataSource.transaction(async (manager) => {
+        const org = await this.lock(manager, params.organizationId);
+        if (!org) return 'unchanged' as const;
+        const auto = tseAutoEnabledInfo(org.settings);
+        if (!auto || auto.eventId !== params.eventId) {
+          return 'unchanged' as const;
+        }
+        const next = remaining[0];
+        if (next) {
+          await manager.query(
+            `UPDATE organizations
+                SET settings = jsonb_set(settings, '{integrations,tse,auto}', $2::jsonb, true),
+                    updated_at = now()
+              WHERE id = $1`,
+            [
+              params.organizationId,
+              JSON.stringify({
+                ...auto,
+                eventId: next.id,
+                eventName: next.name,
+              }),
+            ],
+          );
+          return 'retargeted' as const;
+        }
+        if (live || org.tse_active === true) return 'kept_tse_live' as const;
+        await manager.query(
+          `UPDATE organizations
+              SET settings = jsonb_set(settings, '{integrations,tse}', $2::jsonb, true),
+                  updated_at = now()
+            WHERE id = $1`,
+          [
+            params.organizationId,
+            JSON.stringify({ enabled: false, disabledAt: now.toISOString() }),
+          ],
+        );
+        const audit = manager.getRepository(AdminAuditLog);
+        await audit.save(
+          audit.create({
+            adminUserId: null,
+            organizationId: params.organizationId,
+            action: AdminAction.TSE_INTEGRATION_DISABLED,
+            resourceType: 'organization',
+            resourceId: params.organizationId,
+            details: {
+              integration: 'tse',
+              enabled: false,
+              automatic: true,
+              source: 'cancellation',
+              eventId: params.eventId,
+              eventName: params.eventName,
+              enabledBy: auto,
+            } as AuditLogDetails,
+            reason: AUTO_REASON_CANCELLATION,
+            ipAddress: SYSTEM_AUDIT_IP,
+            userAgent: null,
+          }),
+        );
+        return 'disabled' as const;
+      });
+      if (outcome === 'disabled' || outcome === 'retargeted') {
+        this.notify.settingsChanged(params.organizationId);
+        this.logger.log(
+          `Cloud-TSE integration of org ${params.organizationId} ${outcome === 'disabled' ? 'switched off' : 'now follows another event'} after the unlock of event ${params.eventId} was cancelled`,
+        );
+      }
+      return outcome;
+    } catch (error) {
+      this.logger.error(
+        `Cloud-TSE integration after cancelling event ${params.eventId} (org ${params.organizationId}) not updated: ${errorMessageOf(error)}`,
+      );
+      return 'unchanged';
+    }
+  }
+
   /**
    * Wann folgt die TSE automatisch? Nur fuer eine anstehende Veranstaltung,
    * die mit Cloud-TSE gekauft wurde (`tse_included`). Liefert den Plan
    * (oder `null`).
    */
   async planFor(
-    organization: Pick<Organization, 'id' | 'settings'>,
+    organization: Pick<Organization, 'id' | 'settings'> & {
+      country?: string | null;
+    },
     now = new Date(),
   ): Promise<TseSetupPlan | null> {
     if (!this.config.enabled) return null;
@@ -340,7 +451,7 @@ export class TseAutoActivationService {
       })
     )[0];
     if (!first) return null;
-    return planOf(first, organization.settings, now);
+    return planOf(first, organization, now);
   }
 
   // ------------------------------------------------------------ intern
@@ -470,9 +581,13 @@ export class TseAutoActivationService {
         `Immediate TSE creation for org ${organizationId} failed: ${errorMessageOf(error)}`,
       );
     }
-    const [org] = rowsOf<{ id: string; settings: Organization['settings'] }>(
+    const [org] = rowsOf<{
+      id: string;
+      settings: Organization['settings'];
+      country: string | null;
+    }>(
       await this.dataSource.query(
-        `SELECT id, settings FROM organizations WHERE id = $1`,
+        `SELECT id, settings, country FROM organizations WHERE id = $1`,
         [organizationId],
       ),
     );
@@ -548,7 +663,10 @@ export function autoCreationDay(
 
 function planOf(
   event: QualifyingEvent,
-  settings: Organization['settings'] | null,
+  organization: {
+    settings: Organization['settings'] | null;
+    country?: string | null;
+  },
   now: Date,
 ): TseSetupPlan {
   return {
@@ -556,6 +674,10 @@ function planOf(
     eventName: event.name,
     eventStartDate: event.startDate.toISOString(),
     scheduledFor: autoCreationDay(event, now),
-    missing: missingMasterData({ name: '', settings }),
+    missing: missingMasterData({
+      name: '',
+      settings: organization.settings,
+      country: organization.country,
+    }),
   };
 }

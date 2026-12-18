@@ -4,9 +4,9 @@ import { AdminAction } from '../../database/entities/admin-audit-log.entity';
 import type { TseUnit } from '../../database/entities/tse-unit.entity';
 import type { User } from '../../database/entities/user.entity';
 import {
-  SwissbitRequestError,
-  SwissbitUnavailableError,
-} from './swissbit/swissbit.errors';
+  TseProviderRequestError,
+  TseProviderUnavailableError,
+} from './provider/tse-provider.errors';
 import { berlinTime } from './tse-dates';
 import { TseUnitService } from './tse-unit.service';
 
@@ -30,8 +30,11 @@ interface Fixture {
     endDate: Date | null;
   }>;
   mode?: string;
-  /** false = ohne Steuernummer/Anschrift (DSFinV-K-Stammdaten). */
-  masterData?: boolean;
+  /**
+   * false = ohne Steuernummer/Anschrift (DSFinV-K-Stammdaten);
+   * 'vatIdOnly' = Anschrift und nur USt-IdNr., keine Steuernummer.
+   */
+  masterData?: boolean | 'vatIdOnly';
   /** Eigene Installation (keine Abrechnung). */
   selfHosted?: boolean;
   /**
@@ -76,18 +79,29 @@ function setup(fixture: Fixture = {}) {
       integrations: { tse: { enabled: fixture.integration ?? true } },
       ...(fixture.masterData === false
         ? {}
-        : {
-            taxNumber: '12/345/67890',
-            contact: {
-              address: 'Sportplatzweg 1',
-              zipCode: '12345',
-              city: 'Musterdorf',
-            },
-          }),
+        : fixture.masterData === 'vatIdOnly'
+          ? {
+              vatId: 'DE123456789',
+              contact: {
+                address: 'Sportplatzweg 1',
+                zipCode: '12345',
+                city: 'Musterdorf',
+              },
+            }
+          : {
+              taxNumber: '12/345/67890',
+              contact: {
+                address: 'Sportplatzweg 1',
+                zipCode: '12345',
+                city: 'Musterdorf',
+              },
+            }),
     },
     operatingMode: fixture.mode ?? 'cashless',
   };
   let seq = 0;
+  /** Zeilen fuer die Entprell-Abfrage der Betreiber-Warnung. */
+  const earlierFailures: Array<{ id: string }> = [];
   const current = () => [...units.values()][0] ?? null;
   const merge = (id: string, patch: Partial<TseUnit>) => {
     units.set(id, { ...units.get(id)!, ...patch });
@@ -129,6 +143,9 @@ function setup(fixture: Fixture = {}) {
           unit?.state === 'creating' ? [[{ id: unit.id }], 1] : [[], 0],
         );
       }
+      if (text.includes('last_error_code = $2')) {
+        return Promise.resolve(earlierFailures.splice(0));
+      }
       return Promise.resolve([[], 0]);
     }),
     createQueryBuilder: jest.fn(() => chain(current)),
@@ -165,9 +182,10 @@ function setup(fixture: Fixture = {}) {
     query: jest.fn(() => Promise.resolve([])),
   };
   const client = {
+    name: 'test-provider',
     createTse: jest.fn(() =>
       Promise.resolve({
-        value: { creationId: 'job-1' },
+        value: { creationId: 'job-1', productType: '850007' },
         requestId: 'r',
         durationMs: 1,
       }),
@@ -177,8 +195,8 @@ function setup(fixture: Fixture = {}) {
       .mockResolvedValueOnce({
         value: {
           status: 'pending',
-          tseSerialNumber: null,
-          tseAccessToken: null,
+          serialNumber: null,
+          accessToken: null,
         },
         requestId: 'r',
         durationMs: 1,
@@ -186,8 +204,8 @@ function setup(fixture: Fixture = {}) {
       .mockResolvedValue({
         value: {
           status: 'success',
-          tseSerialNumber: 'ff00',
-          tseAccessToken: 'plain-token',
+          serialNumber: 'ff00',
+          accessToken: 'plain-token',
           errorCode: null,
           errorMessage: null,
         },
@@ -211,12 +229,13 @@ function setup(fixture: Fixture = {}) {
     registerClient: jest.fn(() =>
       Promise.resolve({ value: null, requestId: 'r', durationMs: 1 }),
     ),
-    disableSecureElement: jest.fn(() =>
+    disable: jest.fn(() =>
       Promise.resolve({ value: null, requestId: 'r', durationMs: 1 }),
     ),
   };
   const notify = {
     notifyAdmins: jest.fn(() => Promise.resolve()),
+    notifyPlatformAdmins: jest.fn(() => Promise.resolve(true)),
     statusChanged: jest.fn(),
     settingsChanged: jest.fn(),
   };
@@ -234,13 +253,9 @@ function setup(fixture: Fixture = {}) {
     {
       enabled: true,
       lifecycle: 'persistent',
-      settings: { swissbit: { productType: '850007' }, timeouts: {} },
+      settings: { timeouts: {} },
     } as never,
-    {
-      client,
-      credit: { clientId: 'c', secret: 's' },
-      hasVendorCredentials: true,
-    } as never,
+    client as never,
     {
       encrypt: (s: string) => `enc:${s}`,
       decrypt: (s: string) => s.replace(/^enc:/, ''),
@@ -274,6 +289,10 @@ function setup(fixture: Fixture = {}) {
     organization,
     advance,
     manager,
+    earlierFailures,
+    eventRepository,
+    dataSource,
+    unitRepository,
   };
 }
 
@@ -297,7 +316,7 @@ async function flush() {
 }
 
 describe('TseUnitService — Anlage (Zustandsmaschine)', () => {
-  it('creating → Swissbit fertig → Status → Client → active', async () => {
+  it('creating → provider done → status → client → active', async () => {
     const f = setup({ events: [paidEvent(new Date(Date.now() - 3600_000))] });
     const unit = await f.service.requestCreation(ORG, admin, {}, {});
     expect(unit.state).toBe('creating');
@@ -308,12 +327,14 @@ describe('TseUnitService — Anlage (Zustandsmaschine)', () => {
 
     const stored = [...f.units.values()][0];
     expect(f.client.createTse).toHaveBeenCalledWith(
-      { clientId: 'c', secret: 's' },
-      expect.objectContaining({ productType: '850007' }),
+      { metadata: expect.stringContaining('"unitId"') as unknown as string },
+      { idempotencyKey: stored.id },
     );
     expect(f.client.creationStatus).toHaveBeenCalledTimes(2);
     expect(stored).toMatchObject({
       state: 'active',
+      provider: 'test-provider',
+      productType: '850007',
       serialNumber: 'ff00',
       accessTokenEnc: 'enc:plain-token',
       publicKey: 'PK',
@@ -342,10 +363,10 @@ describe('TseUnitService — Anlage (Zustandsmaschine)', () => {
     );
   });
 
-  it('stores the access token before any further step (Swissbit returns it only once)', async () => {
+  it('stores the access token before any further step (the provider returns it only once)', async () => {
     const f = setup({ events: [paidEvent(new Date())] });
     f.client.info.mockRejectedValueOnce(
-      new SwissbitUnavailableError({
+      new TseProviderUnavailableError({
         operation: 'info',
         status: 503,
         errorCode: 'E_MAINTENANCE_IN_PROGRESS',
@@ -372,7 +393,7 @@ describe('TseUnitService — Anlage (Zustandsmaschine)', () => {
   it('treats an already registered client as success', async () => {
     const f = setup({ events: [paidEvent(new Date())] });
     f.client.registerClient.mockRejectedValueOnce(
-      new SwissbitRequestError({
+      new TseProviderRequestError({
         operation: 'registerClient',
         status: 400,
         errorCode: 'E_CLIENT_ALREADY_REGISTERED',
@@ -385,13 +406,13 @@ describe('TseUnitService — Anlage (Zustandsmaschine)', () => {
     expect([...f.units.values()][0].state).toBe('active');
   });
 
-  it('marks the unit failed when Swissbit reports a failed creation', async () => {
+  it('marks the unit failed when the provider reports a failed creation', async () => {
     const f = setup({ events: [paidEvent(new Date())] });
     f.client.creationStatus.mockReset().mockResolvedValue({
       value: {
         status: 'failure',
-        tseSerialNumber: null,
-        tseAccessToken: null,
+        serialNumber: null,
+        accessToken: null,
         errorCode: 'E_X',
         errorMessage: 'boom',
       },
@@ -452,6 +473,20 @@ describe('TseUnitService — Kostenregeln vor der Anlage', () => {
       response: {
         code: 'TSE_MASTER_DATA_REQUIRED',
         params: { missing: 'taxNumber,street,zip,city' },
+      },
+    });
+    expect(f.units.size).toBe(0);
+  });
+
+  it('a VAT ID alone does not replace the German tax number', async () => {
+    const f = setup({ masterData: 'vatIdOnly' });
+    await expect(
+      f.service.requestCreation(ORG, admin, {}, {}),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'TSE_MASTER_DATA_REQUIRED',
+        params: { missing: 'taxNumber' },
       },
     });
     expect(f.units.size).toBe(0);
@@ -746,10 +781,10 @@ describe('TseUnitService — Deaktivieren', () => {
     await f.service.deactivateByUser(
       ORG,
       admin,
-      { confirm: true, reason: 'Verein aufgelöst' },
+      { confirm: true, confirmRunningEvent: true, reason: 'Verein aufgelöst' },
       {},
     );
-    expect(f.client.disableSecureElement).toHaveBeenCalledWith({
+    expect(f.client.disable).toHaveBeenCalledWith({
       serialNumber: 'ff00',
       accessToken: 'plain-token',
     });
@@ -760,6 +795,39 @@ describe('TseUnitService — Deaktivieren', () => {
     expect(f.sql.some((q) => q.includes('SET tse_active = false'))).toBe(true);
     expect(f.sql.some((q) => q.includes("'{integrations,tse}'"))).toBe(true);
     expect(f.audit.map((a) => a.action)).toContain(AdminAction.TSE_DEACTIVATED);
+  });
+
+  it('asks for a second confirmation while an event with Cloud-TSE runs', async () => {
+    const f = setup({ events: [paidEvent(new Date(Date.now() - 3600_000))] });
+    await f.service.requestCreation(ORG, admin, {}, {});
+    await flush();
+    await expect(
+      f.service.deactivateByUser(ORG, admin, { confirm: true }, {}),
+    ).rejects.toMatchObject({
+      response: {
+        code: 'TSE_DEACTIVATION_EVENT_RUNNING',
+        params: { events: [{ id: 'event-1' }] },
+      },
+    });
+    expect(f.client.disable).not.toHaveBeenCalled();
+    await f.service.deactivateByUser(
+      ORG,
+      admin,
+      { confirm: true, confirmRunningEvent: true },
+      {},
+    );
+    expect(f.client.disable).toHaveBeenCalled();
+  });
+
+  it('needs no second confirmation when the event has not started yet', async () => {
+    const fixture = { events: [paidEvent(new Date(Date.now() - 3600_000))] };
+    const f = setup(fixture);
+    await f.service.requestCreation(ORG, admin, {}, {});
+    await flush();
+    // Next event in five days, nothing runs now.
+    fixture.events = [paidEvent(new Date(Date.now() + 5 * 86_400_000))];
+    await f.service.deactivateByUser(ORG, admin, { confirm: true }, {});
+    expect(f.client.disable).toHaveBeenCalled();
   });
 
   it('after a cancelled unlock: system actor, audit details, own notice, integration stays on', async () => {
@@ -801,5 +869,104 @@ describe('TseUnitService — Deaktivieren', () => {
         ],
       ]),
     );
+  });
+});
+
+describe('TseUnitService — Staging-Befunde 2026-12-17', () => {
+  const creditExhausted = () =>
+    new TseProviderRequestError({
+      operation: 'createTse',
+      status: 400,
+      errorCode: 'E_CREDIT_TOKEN_TSE_LIMIT_REACHED',
+      message:
+        'Please ask your vendor to replenish the credit token [request abc]',
+      requestId: 'abc',
+    });
+
+  it('a final failure also alerts the platform operator, not only the club', async () => {
+    const f = setup({ events: [paidEvent(new Date())] });
+    f.client.createTse.mockRejectedValueOnce(creditExhausted());
+    await f.service.requestCreation(ORG, admin, {}, {});
+    await flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect([...f.units.values()][0]).toMatchObject({
+      state: 'failed',
+      lastErrorCode: 'E_CREDIT_TOKEN_TSE_LIMIT_REACHED',
+    });
+    expect(f.notify.notifyAdmins).toHaveBeenCalledWith(
+      ORG,
+      'creation_failed',
+      expect.any(Array),
+    );
+    expect(f.notify.notifyPlatformAdmins).toHaveBeenCalledTimes(1);
+    expect(f.notify.notifyPlatformAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: expect.stringContaining('Guthaben') as unknown as string,
+      }),
+    );
+    // Guthabenfehler: plattformweit entprellt (keine Organisation im Filter).
+    const dedupe = f.unitRepository.query.mock.calls.find(([text]) =>
+      text.includes('last_error_code = $2'),
+    );
+    expect(dedupe?.[1]).toEqual([
+      expect.any(String),
+      'E_CREDIT_TOKEN_TSE_LIMIT_REACHED',
+      null,
+    ]);
+  });
+
+  it('does not alert the operator again for the same failure within 24 h', async () => {
+    const f = setup({ events: [paidEvent(new Date())] });
+    f.earlierFailures.push({ id: 'unit-earlier' });
+    f.client.createTse.mockRejectedValueOnce(creditExhausted());
+    await f.service.requestCreation(ORG, admin, {}, {});
+    await flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect([...f.units.values()][0].state).toBe('failed');
+    expect(f.notify.notifyAdmins).toHaveBeenCalled();
+    expect(f.notify.notifyPlatformAdmins).not.toHaveBeenCalled();
+  });
+
+  it('other final failures are de-duplicated per organization', async () => {
+    const f = setup({ events: [paidEvent(new Date())] });
+    f.client.creationStatus.mockReset().mockResolvedValue({
+      value: {
+        status: 'failure',
+        serialNumber: null,
+        accessToken: null,
+        errorCode: 'E_X',
+        errorMessage: 'boom',
+      },
+      requestId: 'r',
+      durationMs: 1,
+    });
+    await f.service.requestCreation(ORG, admin, {}, {});
+    await flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    const dedupe = f.unitRepository.query.mock.calls.find(([text]) =>
+      text.includes('last_error_code = $2'),
+    );
+    expect(dedupe?.[1]).toEqual([expect.any(String), 'E_X', ORG]);
+    expect(f.notify.notifyPlatformAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: 'Cloud-TSE: Anlage endgültig gescheitert',
+      }),
+    );
+  });
+
+  it('eligibility only counts events bought with Cloud-TSE', async () => {
+    const f = setup({ events: [paidEvent(new Date())] });
+    await f.service.eligibility(f.organization as never);
+    const qb = f.eventRepository.createQueryBuilder.mock.results[0].value as {
+      andWhere: jest.Mock;
+    };
+    expect(qb.andWhere).toHaveBeenCalledWith('event.tseIncluded = true');
+  });
+
+  it('automatic creation skips events bought without Cloud-TSE', async () => {
+    const f = setup();
+    await f.service.autoCreate(new Date());
+    const [text] = f.dataSource.query.mock.calls[0] as unknown as [string];
+    expect(text).toContain('e.tse_included IS TRUE');
   });
 });
