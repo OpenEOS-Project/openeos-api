@@ -21,6 +21,7 @@ import {
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { COUNTRY_CODES } from '../../../common/constants/countries';
+import { CURRENCIES } from '../../../common/currency';
 
 export class SetDiscountDto {
   @ApiProperty({ example: 15, description: 'Rabattprozentsatz (0-100)' })
@@ -82,6 +83,15 @@ export class UpdateOrganizationAdminDto {
   @IsOptional()
   @IsObject()
   settings?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Nur bei einem Wechsel von `settings.currency` nach Geldbewegung: Pflicht (`true`), sonst 409 CURRENCY_LOCKED. Es gelten dieselben Regeln wie bei PATCH …/currency (deutsche Organisationen bleiben bei EUR, Eintrag im Admin-Protokoll). `settings.currencyOverride` setzt nur der Server.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirmMoneyMoved?: boolean;
 
   @ApiPropertyOptional({
     example: 'invoice',
@@ -292,6 +302,24 @@ export class SetOrganizationCountryAdminDto {
   @IsIn(COUNTRY_CODES, { message: 'Bitte wähle ein Land aus der Liste.' })
   country: string;
 
+  @ApiPropertyOptional({
+    example: 'CHF',
+    description:
+      'Passende Währung zum neuen Land; Pflicht, wenn die jetzige Währung nicht zum neuen Land passt (eine bewusst abweichende Währung bleibt nur außerhalb Deutschlands).',
+  })
+  @IsOptional()
+  @IsIn(Object.keys(CURRENCIES))
+  currency?: string;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Pflicht (`true`), wenn sich dabei die Währung ändert und in der Organisation schon Geld bewegt wurde; ohne: 409 CURRENCY_LOCKED. Steht im Admin-Protokoll.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirmMoneyMoved?: boolean;
+
   @ApiProperty({
     example: 'Verein sitzt in Österreich, Antrag per E-Mail vom 01.11.2026',
     description: 'Anlass (Verlauf, Admin-Protokoll, Bescheinigung)',
@@ -303,4 +331,37 @@ export class SetOrganizationCountryAdminDto {
   @MinLength(5)
   @MaxLength(500)
   reason: string;
+}
+
+/** Waehrung einer Organisation setzen (Super-Admin, auch abweichend vom Land). */
+export class SetOrganizationCurrencyAdminDto {
+  @ApiProperty({
+    example: 'CHF',
+    description: 'Waehrungscode aus der Registry',
+  })
+  @IsIn(Object.keys(CURRENCIES), {
+    message: 'Bitte wähle eine unterstützte Währung.',
+  })
+  currency: string;
+
+  @ApiProperty({
+    example: 'Verein in Österreich rechnet in CHF ab (Grenzregion)',
+    description: 'Anlass (Admin-Protokoll)',
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @MinLength(5)
+  @MaxLength(500)
+  reason: string;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Pflicht (`true`), wenn in der Organisation schon Geld bewegt wurde: bisherige Beträge erscheinen danach in der neuen Währung. Ohne: 409 CURRENCY_LOCKED. Steht im Admin-Protokoll.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirmMoneyMoved?: boolean;
 }

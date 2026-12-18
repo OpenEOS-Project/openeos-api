@@ -13,6 +13,12 @@ import { randomUUID } from 'crypto';
 import { DataSource, In, type EntityManager } from 'typeorm';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import {
+  assertFieldsOnStep,
+  formatMoney,
+  orgCurrency,
+  type CurrencyDefinition,
+} from '../../common/currency';
+import {
   Order,
   OrderStatus,
   PaymentStatus,
@@ -48,6 +54,7 @@ import {
 } from '../print-jobs/receipt-tax.util';
 import {
   discountFactor,
+  roundingRateOf,
   serviceFeeOf,
   unitGross,
 } from '../refunds/refund-calc';
@@ -60,6 +67,12 @@ import {
   tokenOverpaymentError,
   type TokenOrderInput,
 } from '../tokens/token-rules';
+import { vatRulesFor } from '../../common/vat/country-vat-rules';
+import {
+  addOrderRounding,
+  cashRoundingCents,
+  roundsToCashStep,
+} from '../orders/order-totals';
 import { BatchPaymentDto } from './dto/batch-payment.dto';
 import { NO_ATTRIBUTION, type Attribution } from '../waiters/waiter-operator';
 
@@ -204,6 +217,294 @@ export async function loadTenderTypes(
   return types;
 }
 
+/**
+ * Zahlarten, bei denen das Geld schon geflossen ist, wenn die Kasse bucht
+ * (fremdes Kartengeraet, SumUp-Leser: erst belasten, dann buchen). Eine
+ * solche Zahlung wird nie wegen ihres Betrags abgelehnt (Design §3): ein
+ * Gast, der bezahlt hat, darf nicht mit einer unbuchbaren Bestellung
+ * dastehen. Bar, Wertmarken und Testzahlungen koennen noch abgelehnt
+ * werden — dort ist noch kein Geld geflossen.
+ */
+export const CHARGED_PAYMENT_METHODS: ReadonlySet<PaymentMethod> = new Set([
+  PaymentMethod.CARD,
+  PaymentMethod.SUMUP_TERMINAL,
+]);
+
+/** Felder der Sammelzahlung, die den Zahlbetrag bestimmen. */
+export type BatchComputeInput = Pick<
+  BatchPaymentDto,
+  'discountAmount' | 'discountReason' | 'tipAmount' | 'tokenExcessAsTip'
+> & {
+  /**
+   * Zahlart des Geldes: nur Bargeld rundet auf den Schritt der Waehrung
+   * (CHF 0.05), alles andere wird exakt kassiert. Ohne Angabe exakt.
+   */
+  paymentMethod?: BatchPaymentDto['paymentMethod'];
+};
+
+/** Was `computeBatch` ausser den Bestellungen braucht (schon geladen). */
+export interface BatchComputeContext {
+  organization: Organization | null;
+  itemsOf: (orderId: string) => OrderItem[];
+  tenders: { tokenTypeId: string; count: number }[];
+  /** `loadTenderTypes` der `tenders` (leer ohne Marken). */
+  tokenTypes: Map<string, TokenType>;
+}
+
+export interface TenderAllocation {
+  perOrder: Map<string, Map<string, number>>;
+  totalByOrder: Map<string, number>;
+  moneyDueCents: number;
+  tipAddedCents: number;
+  types: Map<string, TokenType>;
+}
+
+export interface BatchComputation {
+  /** Bestellungen, deren Rabatt/Trinkgeld/Summe sich geaendert hat. */
+  adjusted: Map<string, Record<string, unknown>>;
+  /** Je Bestellung offener Betrag (Marken + Geld). */
+  due: number[];
+  /** Je Bestellung Geld in der Zahlart (nach Marken). */
+  money: number[];
+  /** Summe von `money`: was die Zahlart kassiert (inkl. Trinkgeld). */
+  totalDue: number;
+  /** Trinkgeld dieser Kassierung (eingegeben + Marken-Ueberzahlung). */
+  tip: number;
+  tokens: TenderAllocation;
+}
+
+/**
+ * Wertmarken einer Kassierung auf die Bestellungen verteilen
+ * (`allocateTokens`). Ueberzahlung: mit `excessAsTip` als Trinkgeld auf
+ * die letzte Bestellung (der Gast verzichtet auf Wechselgeld), sonst
+ * 400 TOKEN_OVERPAYMENT. Marken, die fuer die Artikel nicht gelten,
+ * waehrend noch Geld offen ist: 400 TOKEN_NOT_ELIGIBLE.
+ */
+function allocateTenders(input: {
+  currency: CurrencyDefinition;
+  orders: Order[];
+  itemsOf: (orderId: string) => OrderItem[];
+  due: number[];
+  tenders: { tokenTypeId: string; count: number }[];
+  types: Map<string, TokenType>;
+  excessAsTip: boolean;
+  adjusted: Map<string, Record<string, unknown>>;
+}): TenderAllocation {
+  const empty = {
+    perOrder: new Map<string, Map<string, number>>(),
+    totalByOrder: new Map<string, number>(),
+    moneyDueCents: input.due.reduce((s, d) => s + cents(d), 0),
+    tipAddedCents: 0,
+    types: new Map<string, TokenType>(),
+  };
+  if (input.tenders.length === 0) return empty;
+  const types = input.types;
+  const orderInputs: TokenOrderInput[] = input.orders.map((order, i) => {
+    const items = input.itemsOf(order.id);
+    const factor = discountFactor(items, order.discountAmount);
+    return {
+      id: order.id,
+      dueCents: cents(input.due[i]),
+      // Positive Rundung (CHF): jede fuer die Bestellung gueltige Marke
+      // darf sie decken (`mayCoverRounding`).
+      roundingCents: Math.max(0, cents(order.roundingAmount || 0)),
+      roundingRate: roundingRateOf(items, order.discountAmount) ?? null,
+      items: items
+        .filter((item) => item.status !== OrderItemStatus.CANCELLED)
+        .map((item) => {
+          const open = Math.max(0, item.quantity - (item.paidQuantity || 0));
+          return {
+            id: item.id,
+            productId: item.productId,
+            categoryId: item.categoryId,
+            taxRate: item.taxRate,
+            status: item.status,
+            openCents: Math.round(cents(unitGross(item)) * open * factor),
+            depositCents: cents(item.depositAmount || 0) * open,
+          };
+        }),
+    };
+  });
+  const allocation = allocateTokens(
+    orderInputs,
+    input.tenders.map((t) => ({
+      type: types.get(t.tokenTypeId)!,
+      count: t.count,
+    })),
+  );
+  let tipAddedCents = 0;
+  if (allocation.excessCents > 0) {
+    if (allocation.moneyDueCents > 0) {
+      throw tokenNotEligibleError(
+        [...allocation.excessByType.keys()].map(
+          (id) => types.get(id)?.name ?? id,
+        ),
+        allocation.excessCents,
+        input.currency,
+      );
+    }
+    if (!input.excessAsTip)
+      throw tokenOverpaymentError(allocation.excessCents, input.currency);
+    // Rest als Trinkgeld der letzten Bestellung, bezahlt mit den Marken.
+    tipAddedCents = allocation.excessCents;
+    const last = input.orders[input.orders.length - 1];
+    const lastIndex = input.orders.length - 1;
+    last.tipAmount = round2(Number(last.tipAmount || 0) + tipAddedCents / 100);
+    last.total = round2(Number(last.total) + tipAddedCents / 100);
+    input.due[lastIndex] = round2(input.due[lastIndex] + tipAddedCents / 100);
+    input.adjusted.set(last.id, {
+      ...(input.adjusted.get(last.id) ?? {}),
+      tipAmount: last.tipAmount,
+      total: last.total,
+    });
+    const byType =
+      allocation.perOrder.get(last.id) ?? new Map<string, number>();
+    for (const [typeId, value] of allocation.excessByType) {
+      byType.set(typeId, (byType.get(typeId) ?? 0) + value);
+    }
+    allocation.perOrder.set(last.id, byType);
+    allocation.totalByOrder.set(
+      last.id,
+      (allocation.totalByOrder.get(last.id) ?? 0) + tipAddedCents,
+    );
+  }
+  return {
+    perOrder: allocation.perOrder,
+    totalByOrder: allocation.totalByOrder,
+    moneyDueCents: allocation.moneyDueCents,
+    tipAddedCents,
+    types,
+  };
+}
+
+/**
+ * Die Rechnung einer Sammelzahlung, ohne etwas zu speichern (Design §3):
+ *
+ * 1. Rabatt von hinten verteilen und die Steuer der betroffenen
+ *    Bestellungen neu rechnen.
+ * 2. Trinkgeld auf die letzte Bestellung.
+ * 3. Wertmarken zuerst, den Rest kassiert die Zahlart.
+ * 4. Nur Bargeld (CHF): den Geldteil jeder Bestellung auf 0.05 runden,
+ *    die Differenz wird ihre Rundung. Karte und andere Zahlarten exakt.
+ *
+ * Aendert die uebergebenen Bestellungen im Speicher (Rabatt, Rundung,
+ * Trinkgeld, Summe, Steuer); gespeichert wird nur, was der Aufrufer
+ * speichert. `orders` in der Reihenfolge der Anfrage.
+ */
+export function computeBatch(
+  orders: Order[],
+  dto: BatchComputeInput,
+  currency: CurrencyDefinition,
+  ctx: BatchComputeContext,
+): BatchComputation {
+  const { organization, itemsOf } = ctx;
+  const adjusted = new Map<string, Record<string, unknown>>();
+
+  // Rabatt auf bereits angelegte Bestellungen.
+  const discount = round2(dto.discountAmount ?? 0);
+  if (discount > 0) {
+    const capacities = orders.map((o) => {
+      const open = Number(o.total) - Number(o.paidAmount);
+      const discountable = Number(o.subtotal) - Number(o.discountAmount || 0);
+      return round2(Math.max(0, Math.min(open, discountable)));
+    });
+    const applied = distributeDiscount(capacities, discount);
+    orders.forEach((order, i) => {
+      if (applied[i] <= 0) return;
+      order.discountAmount = round2(
+        Number(order.discountAmount || 0) + applied[i],
+      );
+      order.discountReason = mergeReason(
+        order.discountReason,
+        dto.discountReason,
+      );
+      // Wie bisher: der Rabatt mindert die Summe. Gerundet wird erst
+      // unten, und nur bei Bargeld (Design §3).
+      order.total = round2(Number(order.total) - applied[i]);
+      order.taxTotal = orderTaxTotal(
+        itemsOf(order.id),
+        order.discountAmount,
+        organization?.settings?.vatExempt,
+        vatRulesFor(organization?.country),
+        serviceFeeOf(order),
+        order.roundingAmount,
+      );
+      adjusted.set(order.id, {
+        discountAmount: order.discountAmount,
+        discountReason: order.discountReason,
+        total: order.total,
+        taxTotal: order.taxTotal,
+      });
+    });
+  }
+
+  // Trinkgeld auf die letzte Bestellung.
+  const requestedTip = round2(dto.tipAmount ?? 0);
+  if (requestedTip > 0) {
+    const last = orders[orders.length - 1];
+    last.tipAmount = round2(Number(last.tipAmount || 0) + requestedTip);
+    last.total = round2(Number(last.total) + requestedTip);
+    adjusted.set(last.id, {
+      ...(adjusted.get(last.id) ?? {}),
+      tipAmount: last.tipAmount,
+      total: last.total,
+    });
+  }
+
+  const due = orders.map((o) =>
+    round2(Math.max(0, Number(o.total) - Number(o.paidAmount))),
+  );
+
+  // Wertmarken zuerst: was sie decken duerfen, decken sie; den Rest
+  // kassiert die Zahlart. Ueberzahlung nur als Trinkgeld (kein
+  // Wechselgeld in Marken).
+  const tokens = allocateTenders({
+    currency,
+    orders,
+    itemsOf,
+    due,
+    tenders: ctx.tenders,
+    types: ctx.tokenTypes,
+    excessAsTip: dto.tokenExcessAsTip === true,
+    adjusted,
+  });
+  const money = orders.map((o, i) =>
+    round2(
+      Math.max(0, cents(due[i]) - (tokens.totalByOrder.get(o.id) ?? 0)) / 100,
+    ),
+  );
+  // Bargeld (CHF): je Bestellung den Geldteil nach den Marken auf den
+  // Schritt runden; die Differenz ist die Rundung der Bestellung (in ihrer
+  // Summe und Steuer). Karte und alles andere: exakt, keine Rundung. EUR
+  // (Schritt 0,01): nie eine Rundung.
+  orders.forEach((order, i) => {
+    if (money[i] <= 0) return;
+    const delta = cashRoundingCents(money[i], currency, dto.paymentMethod);
+    if (delta === 0) return;
+    addOrderRounding(order, delta);
+    due[i] = round2(due[i] + delta / 100);
+    money[i] = round2(money[i] + delta / 100);
+    order.taxTotal = orderTaxTotal(
+      itemsOf(order.id),
+      order.discountAmount,
+      organization?.settings?.vatExempt,
+      vatRulesFor(organization?.country),
+      serviceFeeOf(order),
+      order.roundingAmount,
+    );
+    adjusted.set(order.id, {
+      ...(adjusted.get(order.id) ?? {}),
+      roundingAmount: order.roundingAmount,
+      total: order.total,
+      taxTotal: order.taxTotal,
+    });
+  });
+  const totalDue = round2(money.reduce((sum, amount) => sum + amount, 0));
+  const tip = round2(Number(dto.tipAmount ?? 0) + tokens.tipAddedCents / 100);
+
+  return { adjusted, due, money, totalDue, tip, tokens };
+}
+
 /** Zahlung mit TSE-Daten ihres Kassenbelegs (null ohne aktive TSE). */
 export type PaymentWithTse = Payment & { tse?: TseReceiptView | null };
 
@@ -307,6 +608,17 @@ export class PaymentsBatchService {
       assertIntegrationEnabled(organization?.settings, 'sumup');
     }
     if (!tokensOnly) assertCashAllowed(organization, dto.paymentMethod);
+    const currency = orgCurrency(organization);
+    // Nur Bargeld in 0.05-Schritten (CHF, Design §3), vor jeder Buchung:
+    // erhaltenes Bargeld, Trinkgeld, eingetippter Rabatt. Karte und andere
+    // Zahlarten rechnen auf den Rappen genau.
+    if (roundsToCashStep(dto.paymentMethod)) {
+      assertFieldsOnStep(
+        dto,
+        ['amountReceived', 'tipAmount', 'discountAmount'],
+        currency,
+      );
+    }
 
     const locked = await manager.find(Order, {
       where: { id: In(dto.orderIds), organizationId },
@@ -393,87 +705,28 @@ export class PaymentsBatchService {
     const itemsOf = (orderId: string) =>
       items.filter((i) => i.orderId === orderId);
 
-    const adjusted = new Map<string, Record<string, unknown>>();
-
-    // Rabatt auf bereits angelegte Bestellungen.
-    const discount = round2(dto.discountAmount ?? 0);
-    if (discount > 0) {
-      const capacities = orders.map((o) => {
-        const open = Number(o.total) - Number(o.paidAmount);
-        const discountable = Number(o.subtotal) - Number(o.discountAmount || 0);
-        return round2(Math.max(0, Math.min(open, discountable)));
-      });
-      const applied = distributeDiscount(capacities, discount);
-      orders.forEach((order, i) => {
-        if (applied[i] <= 0) return;
-        order.discountAmount = round2(
-          Number(order.discountAmount || 0) + applied[i],
-        );
-        order.discountReason = mergeReason(
-          order.discountReason,
-          dto.discountReason,
-        );
-        order.total = round2(Number(order.total) - applied[i]);
-        order.taxTotal = orderTaxTotal(
-          itemsOf(order.id),
-          order.discountAmount,
-          organization?.settings?.vatExempt,
-          serviceFeeOf(order),
-        );
-        adjusted.set(order.id, {
-          discountAmount: order.discountAmount,
-          discountReason: order.discountReason,
-          total: order.total,
-          taxTotal: order.taxTotal,
-        });
-      });
-    }
-
-    // Trinkgeld auf die letzte Bestellung.
-    const requestedTip = round2(dto.tipAmount ?? 0);
-    if (requestedTip > 0) {
-      const last = orders[orders.length - 1];
-      last.tipAmount = round2(Number(last.tipAmount || 0) + requestedTip);
-      last.total = round2(Number(last.total) + requestedTip);
-      adjusted.set(last.id, {
-        ...(adjusted.get(last.id) ?? {}),
-        tipAmount: last.tipAmount,
-        total: last.total,
-      });
-    }
-
-    const due = orders.map((o) =>
-      round2(Math.max(0, Number(o.total) - Number(o.paidAmount))),
-    );
-
-    // Wertmarken zuerst: was sie decken duerfen, decken sie; den Rest
-    // kassiert die Zahlart. Ueberzahlung nur als Trinkgeld (kein
-    // Wechselgeld in Marken).
-    const tokens = await this.allocateTenders(manager, {
-      organizationId,
+    const computed = computeBatch(orders, dto, currency, {
       organization,
-      orders,
       itemsOf,
-      due,
       tenders,
-      excessAsTip: dto.tokenExcessAsTip === true,
-      adjusted,
+      tokenTypes: await this.tenderTypes(
+        manager,
+        organizationId,
+        tenders,
+        orders,
+      ),
     });
+    const { adjusted, due, money, tokens, totalDue, tip } = computed;
     if (tokensOnly && tokens.moneyDueCents > 0) {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
         reason: ErrorReasons.TOKEN_AMOUNT_INSUFFICIENT,
-        message: `Die Marken reichen nicht: ${(tokens.moneyDueCents / 100).toFixed(2).replace('.', ',')} € sind noch offen. Kassiere den Rest bar oder mit Karte.`,
+        message: `Die Marken reichen nicht: ${formatMoney(tokens.moneyDueCents / 100, currency)} sind noch offen. Kassiere den Rest bar oder mit Karte.`,
         params: { missing: tokens.moneyDueCents / 100 },
       });
     }
     const tokenCentsOf = (orderId: string) =>
       tokens.totalByOrder.get(orderId) ?? 0;
-    const money = orders.map((o, i) =>
-      round2(Math.max(0, cents(due[i]) - tokenCentsOf(o.id)) / 100),
-    );
-    const totalDue = round2(money.reduce((sum, amount) => sum + amount, 0));
-    const tip = round2(Number(dto.tipAmount ?? 0) + tokens.tipAddedCents / 100);
 
     const isCash = dto.paymentMethod === PaymentMethod.CASH;
     if (
@@ -484,7 +737,7 @@ export class PaymentsBatchService {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
         reason: ErrorReasons.PAYMENT_AMOUNT_MISMATCH,
-        message: `Gegeben (${dto.amountReceived.toFixed(2)} €) ist weniger als der offene Betrag (${totalDue.toFixed(2)} €).`,
+        message: `Gegeben (${formatMoney(dto.amountReceived, currency)}) ist weniger als der offene Betrag (${formatMoney(totalDue, currency)}).`,
         params: { expected: totalDue, received: dto.amountReceived },
       });
     }
@@ -621,119 +874,20 @@ export class PaymentsBatchService {
     } satisfies SettledBatch;
   }
 
-  /**
-   * Wertmarken einer Kassierung pruefen und auf die Bestellungen verteilen
-   * (`allocateTokens`). Ueberzahlung: mit `excessAsTip` als Trinkgeld auf
-   * die letzte Bestellung (der Gast verzichtet auf Wechselgeld), sonst
-   * 400 TOKEN_OVERPAYMENT. Marken, die fuer die Artikel nicht gelten,
-   * waehrend noch Geld offen ist: 400 TOKEN_NOT_ELIGIBLE.
-   */
-  private async allocateTenders(
+  /** Markentypen der Kassierung (`loadTenderTypes`), leer ohne Marken. */
+  private async tenderTypes(
     manager: EntityManager,
-    input: {
-      organizationId: string;
-      organization: Organization | null;
-      orders: Order[];
-      itemsOf: (orderId: string) => OrderItem[];
-      due: number[];
-      tenders: { tokenTypeId: string; count: number }[];
-      excessAsTip: boolean;
-      adjusted: Map<string, Record<string, unknown>>;
-    },
-  ): Promise<{
-    perOrder: Map<string, Map<string, number>>;
-    totalByOrder: Map<string, number>;
-    moneyDueCents: number;
-    tipAddedCents: number;
-    types: Map<string, TokenType>;
-  }> {
-    const empty = {
-      perOrder: new Map<string, Map<string, number>>(),
-      totalByOrder: new Map<string, number>(),
-      moneyDueCents: input.due.reduce((s, d) => s + cents(d), 0),
-      tipAddedCents: 0,
-      types: new Map<string, TokenType>(),
-    };
-    if (input.tenders.length === 0) return empty;
-    const types = await loadTenderTypes(
+    organizationId: string,
+    tenders: { tokenTypeId: string; count: number }[],
+    orders: Order[],
+  ): Promise<Map<string, TokenType>> {
+    if (tenders.length === 0) return new Map();
+    return loadTenderTypes(
       manager,
-      input.organizationId,
-      input.tenders.map((t) => t.tokenTypeId),
-      input.orders.map((o) => o.eventId),
+      organizationId,
+      tenders.map((t) => t.tokenTypeId),
+      orders.map((o) => o.eventId),
     );
-    const orderInputs: TokenOrderInput[] = input.orders.map((order, i) => {
-      const items = input.itemsOf(order.id);
-      const factor = discountFactor(items, order.discountAmount);
-      return {
-        id: order.id,
-        dueCents: cents(input.due[i]),
-        items: items
-          .filter((item) => item.status !== OrderItemStatus.CANCELLED)
-          .map((item) => {
-            const open = Math.max(0, item.quantity - (item.paidQuantity || 0));
-            return {
-              id: item.id,
-              productId: item.productId,
-              categoryId: item.categoryId,
-              taxRate: item.taxRate,
-              status: item.status,
-              openCents: Math.round(cents(unitGross(item)) * open * factor),
-              depositCents: cents(item.depositAmount || 0) * open,
-            };
-          }),
-      };
-    });
-    const allocation = allocateTokens(
-      orderInputs,
-      input.tenders.map((t) => ({
-        type: types.get(t.tokenTypeId)!,
-        count: t.count,
-      })),
-    );
-    let tipAddedCents = 0;
-    if (allocation.excessCents > 0) {
-      if (allocation.moneyDueCents > 0) {
-        throw tokenNotEligibleError(
-          [...allocation.excessByType.keys()].map(
-            (id) => types.get(id)?.name ?? id,
-          ),
-          allocation.excessCents,
-        );
-      }
-      if (!input.excessAsTip)
-        throw tokenOverpaymentError(allocation.excessCents);
-      // Rest als Trinkgeld der letzten Bestellung, bezahlt mit den Marken.
-      tipAddedCents = allocation.excessCents;
-      const last = input.orders[input.orders.length - 1];
-      const lastIndex = input.orders.length - 1;
-      last.tipAmount = round2(
-        Number(last.tipAmount || 0) + tipAddedCents / 100,
-      );
-      last.total = round2(Number(last.total) + tipAddedCents / 100);
-      input.due[lastIndex] = round2(input.due[lastIndex] + tipAddedCents / 100);
-      input.adjusted.set(last.id, {
-        ...(input.adjusted.get(last.id) ?? {}),
-        tipAmount: last.tipAmount,
-        total: last.total,
-      });
-      const byType =
-        allocation.perOrder.get(last.id) ?? new Map<string, number>();
-      for (const [typeId, value] of allocation.excessByType) {
-        byType.set(typeId, (byType.get(typeId) ?? 0) + value);
-      }
-      allocation.perOrder.set(last.id, byType);
-      allocation.totalByOrder.set(
-        last.id,
-        (allocation.totalByOrder.get(last.id) ?? 0) + tipAddedCents,
-      );
-    }
-    return {
-      perOrder: allocation.perOrder,
-      totalByOrder: allocation.totalByOrder,
-      moneyDueCents: allocation.moneyDueCents,
-      tipAddedCents,
-      types,
-    };
   }
 
   /**

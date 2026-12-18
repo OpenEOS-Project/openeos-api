@@ -4,6 +4,7 @@ import { Cron } from '@nestjs/schedule';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
+import { orgCurrency } from '../../common/currency';
 import { CronLockService } from '../../common/redis/cron-lock.service';
 import { DeploymentService } from '../../common/services/deployment.service';
 import {
@@ -34,6 +35,7 @@ import { TseConfig } from '../tse/tse.config';
 import {
   buildChecklist,
   needsCloudTse,
+  sumUpCurrencyFacts,
   TEST_PRINT_RECENT_DAYS,
   type ChecklistFacts,
 } from './event-checklist';
@@ -344,7 +346,7 @@ export class EventNotificationsService {
             to,
             lastDay: shiftCalendarDaysInZone(businessDaysUntil, -1, timeZone),
             ordersOnly: getOperatingMode(organization) === 'orders_only',
-            currency: organization.settings?.currency || 'EUR',
+            currency: orgCurrency(organization).code,
             stats,
             waitersUsed: stats.waiterOrders > 0,
             tseUsed: stats.tseUsed,
@@ -593,6 +595,8 @@ export class EventNotificationsService {
         integrationEnabled: isIntegrationEnabled(organization.settings, 'tse'),
         missingMasterData: missingMasterData(organization),
       },
+      // Gespeicherte Kontowaehrung (Verbindungstest), kein SumUp-Aufruf.
+      sumup: sumUpCurrencyFacts(organization.settings, organization.country),
     };
   }
 

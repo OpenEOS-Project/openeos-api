@@ -262,6 +262,22 @@ export class Order extends BaseEntity {
   })
   pfandTotal: number;
 
+  /**
+   * Rundung aus Barzahlungen auf den Schritt der Waehrung (CHF 0.05,
+   * Design §3: nur Bargeld rundet, Karte und online exakt), in `total`
+   * enthalten; EUR immer 0. Gebucht, wenn bar kassiert wird
+   * (`payments/cash-rounding.ts`, `computeBatch`).
+   */
+  @Column({
+    name: 'rounding_amount',
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    default: 0,
+    transformer: numericTransformer,
+  })
+  roundingAmount: number;
+
   @Column({ type: 'text', nullable: true })
   notes: string | null;
 

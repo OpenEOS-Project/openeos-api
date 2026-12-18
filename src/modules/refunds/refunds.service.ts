@@ -50,6 +50,17 @@ import type {
 import type { OrderEventType } from '../../database/entities/order-event.entity';
 import { StockMovementType } from '../../database/entities/stock-movement.entity';
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
+import {
+  assertOnStep,
+  formatMoney,
+  orgCurrency,
+  type CurrencyDefinition,
+} from '../../common/currency';
+import {
+  applyOrderRounding,
+  applyOrderTotal,
+  roundsToCashStep,
+} from '../orders/order-totals';
 import { GatewayService } from '../gateway/gateway.service';
 import { isIntegrationEnabled } from '../integrations/integration-catalog';
 import {
@@ -67,6 +78,10 @@ import {
 } from '../print-jobs/order-print.service';
 import { orderTaxTotal } from '../print-jobs/receipt-tax.util';
 import { SumUpApiService } from '../sumup/sumup-api.service';
+import {
+  vatRulesFor,
+  type CountryVatRules,
+} from '../../common/vat/country-vat-rules';
 import type { Operator } from '../waiters/waiter-operator';
 import { WaiterSessionsService } from '../waiters/waiter-sessions.service';
 import type {
@@ -88,6 +103,7 @@ import {
   compositionTotal,
   depositRateOf,
   emptyComposition,
+  inItemOrder,
   itemsRefund,
   orderComposition,
   pfandFromRecord,
@@ -99,6 +115,7 @@ import {
   round2,
   scaleComposition,
   serviceFeeOf,
+  steppedItemsRefund,
   subtractComposition,
   unitGross,
   type Composition,
@@ -176,11 +193,21 @@ function fullName(user?: Pick<User, 'firstName' | 'lastName'> | null) {
   return name || null;
 }
 
-/** Summen der Bestellung aus den (in-memory) Positionen, wie beim Anlegen. */
+/**
+ * Summen der Bestellung aus den (in-memory) Positionen, wie beim Anlegen.
+ *
+ * `rounding` (Design §3, nur Bargeld rundet): `null` behaelt die schon
+ * gebuchte Rundung aus Barzahlungen (Storno ohne Erstattung, unbar
+ * bezahlte Bestellungen: exakt). Mit einer Waehrung wird die ganze
+ * Bestellung neu auf ihren Schritt gerundet — fuer bar bezahlte
+ * Bestellungen, deren Erstattung bar ausgezahlt wird (CHF 0.05).
+ */
 export function recalcOrderTotals(
   order: Order,
   items: OrderItem[],
   vatExempt: boolean | undefined,
+  rules: CountryVatRules,
+  rounding: CurrencyDefinition | null,
 ): void {
   let subtotal = 0;
   let pfandTotal = 0;
@@ -196,18 +223,15 @@ export function recalcOrderTotals(
   order.pfandTotal = pfandTotal;
   order.discountAmount = round2(discount);
   // Die Servicegebuehr (Shop) bleibt Teil der Bestellung.
-  order.total = round2(
-    subtotal -
-      discount +
-      Number(order.tipAmount || 0) +
-      pfandTotal +
-      Number(order.serviceFee || 0),
-  );
+  if (rounding) applyOrderRounding(order, rounding);
+  else applyOrderTotal(order);
   order.taxTotal = orderTaxTotal(
     items,
     discount,
     vatExempt,
+    rules,
     serviceFeeOf(order),
+    order.roundingAmount,
   );
 }
 
@@ -410,7 +434,7 @@ export class RefundsService {
   ): Promise<CancelOutcome> {
     const reason = refundReasonLabel(dto.reasonCode, dto.reasonText);
     const outcome = await this.dataSource.transaction(async (manager) => {
-      const { order, items, vatExempt } = await this.lockOrder(
+      const { order, items, vatExempt, organization } = await this.lockOrder(
         manager,
         actor.organizationId,
         orderId,
@@ -434,6 +458,9 @@ export class RefundsService {
         actor,
         reason,
         vatExempt,
+        vatRulesFor(organization?.country),
+        // Ohne Erstattung: gebuchte Rundung bleibt (Design §3).
+        null,
       );
 
       const held = cents(order.paidAmount) - cents(order.refundedAmount || 0);
@@ -480,7 +507,7 @@ export class RefundsService {
     const reason =
       refundReasonLabel(dto.reasonCode, dto.reason) ?? dto.reason ?? null;
     const outcome = await this.dataSource.transaction(async (manager) => {
-      const { order, items, vatExempt } = await this.lockOrder(
+      const { order, items, vatExempt, organization } = await this.lockOrder(
         manager,
         actor.organizationId,
         orderId,
@@ -525,6 +552,8 @@ export class RefundsService {
         actor,
         reason,
         vatExempt,
+        vatRulesFor(organization?.country),
+        null,
       );
       this.finishOrderState(order, items, cancelled, reason, true);
       await manager.save(order);
@@ -634,6 +663,9 @@ export class RefundsService {
   ): Promise<RefundOutcome> {
     const { order, items, vatExempt, organization, isTestMode } =
       await this.lockOrder(manager, actor.organizationId, orderId);
+    // Laenderregeln (Schweiz: Pfand und Trinkgeld ohne MWST).
+    const vatRules = vatRulesFor(organization?.country);
+    const currency = orgCurrency(organization);
 
     const payments = await manager.find(Payment, {
       where: { orderId: order.id },
@@ -642,6 +674,24 @@ export class RefundsService {
     const priorRefunds = await manager.find(Refund, {
       where: { orderId: order.id },
     });
+    // Nur bar bezahlte Bestellungen runden (Design §3): ihre Erstattungen
+    // liegen auf dem Schritt der Waehrung (CHF 0.05, bar ausgezahlt), die
+    // Summe wird nach einem Storno neu gerundet. Unbar bezahlte: exakt.
+    const cashRounded =
+      currency.roundingStep > 0.01 &&
+      payments.some(
+        (p) =>
+          roundsToCashStep(p.paymentMethod) &&
+          (p.status === PaymentTransactionStatus.CAPTURED ||
+            p.status === PaymentTransactionStatus.REFUNDED),
+      );
+    // Rundungsschritt in Cent (bar in CHF 5, sonst 1).
+    const stepCents = cashRounded ? Math.round(currency.roundingStep * 100) : 1;
+    // Nur mit Rundung (CHF bar) in fester Reihenfolge (`inItemOrder`), damit die
+    // Rundung beim selben Satz landet wie auf dem Bon. Ohne Rundung (EUR)
+    // bleibt die Reihenfolge des Laders: der Rabatt-Cent bei Gleichstand
+    // wie beim Verkauf (Bon, TSE).
+    const compositionItems = () => (stepCents > 1 ? inItemOrder(items) : items);
     // Erstattet je Zahlung, getrennt nach Geld und zurueckgegebenen
     // Wertmarken (Erstattungen mit Zahlart `tokens`).
     const refundedByPayment = new Map<string, number>();
@@ -665,7 +715,7 @@ export class RefundsService {
 
     // Was ist noch „verkauft“: aktuelle Zusammensetzung abzueglich der
     // Kulanz-Erstattungen (Storno-Erstattungen stecken schon in der Summe).
-    const before = orderComposition(items, order);
+    const before = orderComposition(compositionItems(), order);
     let goodwill = emptyComposition();
     for (const r of priorRefunds) {
       if (r.kind !== 'refund') continue;
@@ -686,8 +736,14 @@ export class RefundsService {
     let cancelled: CancelResult | null = null;
 
     if (dto.mode === 'amount') {
+      // Bar bezahlt (CHF): freier Betrag in 0.05-Schritten — ausser er
+      // erstattet genau, was noch gehalten wird (dann bleibt kein Rest).
       refundCents = cents(dto.amount ?? 0);
-      if (refundCents > held) throw this.exceeds(held);
+      if (cashRounded && refundCents !== held) {
+        assertOnStep(dto.amount ?? 0, currency, 'amount');
+      }
+      if (refundCents > held)
+        throw this.exceeds(held, orgCurrency(organization));
       composition = amountComposition(remaining, refundCents);
     } else if (dto.cancelItems) {
       kind = 'cancellation';
@@ -719,8 +775,10 @@ export class RefundsService {
         actor,
         reason,
         vatExempt,
+        vatRulesFor(organization?.country),
+        cashRounded ? currency : null,
       );
-      const after = orderComposition(items, order);
+      const after = orderComposition(compositionItems(), order);
       // Bei `full` geht alles zurueck, was noch gehalten wird (inkl.
       // Trinkgeld); sonst der Teil, den die neue Summe nicht mehr deckt.
       refundCents =
@@ -770,9 +828,18 @@ export class RefundsService {
         order.discountAmount,
         dto.includeDeposit !== false,
       );
-      composition = result.composition;
+      // CHF: auf 0.05, die letzte Erstattung nimmt den Rest (EUR: wie
+      // berechnet). Vor dem Hochzaehlen der erstatteten Mengen.
+      composition = steppedItemsRefund(
+        items,
+        selections,
+        result.composition,
+        order,
+        stepCents,
+      );
       refundCents = compositionTotal(composition);
-      if (refundCents > held) throw this.exceeds(held);
+      if (refundCents > held)
+        throw this.exceeds(held, orgCurrency(organization));
       lines = result.lines.map((l) => ({ ...l, cancelled: false }));
       for (const { item, quantity } of selections) {
         item.refundedQuantity = (item.refundedQuantity || 0) + quantity;
@@ -890,11 +957,11 @@ export class RefundsService {
         throw new BadRequestException({
           code: ErrorCodes.VALIDATION_ERROR,
           reason: ErrorReasons.REFUND_EXCEEDS_PAYMENT,
-          message: `Über diese Zahlung sind höchstens ${(max / 100).toFixed(2)} € erstattbar.`,
+          message: `Über diese Zahlung sind höchstens ${formatMoney(max / 100, orgCurrency(organization))} erstattbar.`,
           params: { max: max / 100 },
         });
       }
-      throw this.exceeds(held);
+      throw this.exceeds(held, orgCurrency(organization));
     }
     const byId = new Map(payments.map((p) => [p.id, p]));
     const paymentOf = (bucketId: string) =>
@@ -955,10 +1022,12 @@ export class RefundsService {
           });
       number += 1;
       // Trinkgeld an den Verein mindert das Entgelt zum Satz der Ware
-      // (spiegelbildlich zum Bon); TrinkgeldAN (Arbeitnehmer) nicht.
+      // (spiegelbildlich zum Bon); TrinkgeldAN (Arbeitnehmer) nicht. In
+      // der Schweiz ist Trinkgeld nie Entgelt (Laenderregeln).
       const tipShares =
         part.tip > 0 &&
         vatExempt === false &&
+        vatRules.tipsTaxable &&
         (await this.tseSigning?.tipRecipientFor(
           payment.processedByWaiterId,
         )) !== 'employee'
@@ -975,6 +1044,7 @@ export class RefundsService {
           : part,
         vatExempt,
         tipShares,
+        vatRules,
       );
       const refund = manager.create(Refund, {
         organizationId: actor.organizationId,
@@ -1224,11 +1294,11 @@ export class RefundsService {
     }
   }
 
-  private exceeds(held: number) {
+  private exceeds(held: number, currency: CurrencyDefinition) {
     return new BadRequestException({
       code: ErrorCodes.VALIDATION_ERROR,
       reason: ErrorReasons.REFUND_EXCEEDS_REFUNDABLE,
-      message: `Erstattbar sind höchstens ${(held / 100).toFixed(2)} €.`,
+      message: `Erstattbar sind höchstens ${formatMoney(held / 100, currency)}.`,
       params: { max: held / 100 },
     });
   }
@@ -1424,6 +1494,8 @@ export class RefundsService {
     actor: RefundActor,
     reason: string | null,
     vatExempt: boolean | undefined,
+    rules: CountryVatRules,
+    rounding: CurrencyDefinition | null,
   ): Promise<CancelResult> {
     const lines: CancelLine[] = [];
     const restocked = new Map<string, Product>();
@@ -1513,7 +1585,7 @@ export class RefundsService {
     }
 
     await manager.save(items);
-    recalcOrderTotals(order, items, vatExempt);
+    recalcOrderTotals(order, items, vatExempt, rules, rounding);
     const orderCancelled = items.every(
       (i) => i.status === OrderItemStatus.CANCELLED,
     );

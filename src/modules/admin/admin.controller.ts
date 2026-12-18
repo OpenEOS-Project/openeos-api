@@ -22,6 +22,7 @@ import {
   QueryInvoicesAdminDto,
   QueryAuditLogsDto,
   SetDiscountDto,
+  SetOrganizationCurrencyAdminDto,
   AccessOrganizationDto,
   UpdateOrganizationAdminDto,
   UpdateUserAdminDto,
@@ -152,7 +153,7 @@ export class AdminController {
   @ApiOperation({
     summary: 'Change the country of an organization (logged with reason)',
     description:
-      'Nur Support (Super-Admin). Das Land bestimmt die wählbaren Betriebsarten (Deutschland: Bargeld nur mit Cloud-TSE) und die Steuersätze. Steht mit Grund im Verlauf und im Admin-Protokoll.',
+      'Nur Support (Super-Admin). Das Land bestimmt die wählbaren Betriebsarten (Deutschland: Bargeld nur mit Cloud-TSE) und die Steuersätze. Die Währung muss danach zum Land passen (sonst `currency` mitschicken, 400 CURRENCY_NOT_ALLOWED); eine bewusst abweichende Währung bleibt nur außerhalb Deutschlands. Ändert sich die Währung nach Geldbewegung, nur mit `confirmMoneyMoved: true` (sonst 409 CURRENCY_LOCKED). Steht mit Grund im Verlauf und im Admin-Protokoll.',
   })
   async setOrganizationCountry(
     @Param('id', ParseUUIDPipe) id: string,
@@ -167,8 +168,39 @@ export class AdminController {
       dto.reason,
       user,
       { ipAddress: ip, userAgent: userAgent ?? null },
+      dto.currency,
+      dto.confirmMoneyMoved === true,
     );
     return { data: await this.operatingModeService.stateOf(id) };
+  }
+
+  /**
+   * Waehrung einer Organisation setzen, auch abweichend vom Land. Der Verein
+   * selbst darf nur Waehrungen seines Landes waehlen und nicht mehr aendern,
+   * sobald Geld bewegt wurde.
+   */
+  @SaasOnly()
+  @Patch('organizations/:id/currency')
+  @ApiOperation({
+    summary: 'Set the currency of an organization (override, logged)',
+    description:
+      'Nur Support (Super-Admin). Setzt eine unterstützte Währung, auch abweichend vom Land; steht mit Grund im Admin-Protokoll (organization_currency_override). Deutsche Organisationen (auch ohne Land) bleiben bei EUR, weil Cloud-TSE und DSFinV-K keine andere Währung kennen (400 CURRENCY_NOT_ALLOWED). Nach Geldbewegung nur mit `confirmMoneyMoved: true` (sonst 409 CURRENCY_LOCKED); die Bestätigung steht im Protokoll. Weicht die Währung vom Land ab, entfällt für den Verein danach die Prüfung gegen das Land; die Vorgabe des Landes hebt diese Ausnahme wieder auf.',
+  })
+  async setOrganizationCurrency(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetOrganizationCurrencyAdminDto,
+    @CurrentUser() user: User,
+    @Req() req: unknown,
+  ) {
+    const { ip, userAgent } = this.getClientInfo(req as Request);
+    const org = await this.adminService.setOrganizationCurrency(
+      id,
+      dto,
+      user.id,
+      ip,
+      userAgent,
+    );
+    return { data: org };
   }
 
   @SaasOnly()

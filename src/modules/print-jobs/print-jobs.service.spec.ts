@@ -1,8 +1,15 @@
+import { orgCurrency } from '../../common/currency';
 import {
   PrintJob,
   PrintJobStatus,
 } from '../../database/entities/print-job.entity';
 import { User } from '../../database/entities/user.entity';
+import { Organization } from '../../database/entities/organization.entity';
+import {
+  withIssuerBlock,
+  withPaymentLabel,
+  withTseBlock,
+} from './builtin-templates';
 import { fakeReferenceDb } from '../../common/utils/organization-references.fake-spec';
 import {
   PrintJobsService,
@@ -120,12 +127,59 @@ describe('PrintJobsService — Betriebsart „Nur Bons“', () => {
       expect(sentEvent().payload).toEqual({
         ...kitchenPayload,
         hide_prices: hidden,
+        currency: orgCurrency(null),
       });
       expect((job.payload.data as { hide_prices: boolean }).hide_prices).toBe(
         hidden,
       );
     },
   );
+});
+
+describe('PrintJobsService — currency in job data', () => {
+  it('workflow jobs carry the CHF currency definition', async () => {
+    const { service, printJobRepository, sentEvent } = setup();
+    (
+      service as unknown as {
+        printerRepository: { manager: { findOne: jest.Mock } };
+      }
+    ).printerRepository.manager.findOne.mockResolvedValueOnce({
+      id: ORG,
+      country: 'CH',
+      operatingMode: 'full',
+      settings: { currency: 'CHF' },
+    });
+    void printJobRepository;
+    const job = await service.createFromWorkflow(
+      ORG,
+      PRINTER,
+      null,
+      'order-1',
+      1,
+      kitchenPayload,
+      null,
+      'order_ticket',
+    );
+    await Promise.resolve();
+    const data = job.payload.data as { currency: { ascii: string } };
+    expect(data.currency.ascii).toBe('CHF');
+    expect((sentEvent().payload as typeof data).currency.ascii).toBe('CHF');
+  });
+
+  it('workflow jobs default to EUR', async () => {
+    const { service } = setup();
+    const job = await service.createFromWorkflow(
+      ORG,
+      PRINTER,
+      null,
+      'order-1',
+      1,
+      kitchenPayload,
+    );
+    expect(
+      (job.payload.data as { currency: { code: string } }).currency.code,
+    ).toBe('EUR');
+  });
 });
 
 describe('PrintJobsService template resolution', () => {
@@ -149,7 +203,11 @@ describe('PrintJobsService template resolution', () => {
       printerId: PRINTER,
       templateName: 'kitchen_ticket',
       copies: 1,
-      payload: { ...kitchenPayload, hide_prices: false },
+      payload: {
+        ...kitchenPayload,
+        hide_prices: false,
+        currency: orgCurrency(null),
+      },
     });
     // Persisted so later deliveries can reproduce the same event.
     expect(job.payload.templateName).toBe('kitchen_ticket');
@@ -233,7 +291,11 @@ describe('PrintJobsService template resolution', () => {
       printerId: PRINTER,
       templateName: 'receipt',
       copies: 2,
-      payload: { ...receiptPayload, hide_prices: false },
+      payload: {
+        ...receiptPayload,
+        hide_prices: false,
+        currency: orgCurrency(null),
+      },
     });
 
     const stored = jobs.get(job.id) as PrintJob;
@@ -295,7 +357,7 @@ describe('PrintJobsService template resolution', () => {
       printerId: PRINTER,
       templateName: 'receipt',
       copies: 3,
-      payload: data,
+      payload: { ...data, currency: orgCurrency(null) },
     });
     expect(service.buildAgentJobEvent(jobs.get(job.id) as PrintJob)).toEqual(
       sentEvent(),
@@ -574,5 +636,66 @@ describe('PrintJobsService.retry — limit', () => {
       (error as { getResponse: () => { params: unknown } }).getResponse()
         .params,
     ).toEqual({ max: 3 });
+  });
+});
+
+/*
+ * Finding 3 (Review #224): Vorlagen fuer die Agenten. Eigene Vorlagen einer
+ * EUR-Organisation gehen wie bisher hinaus, nur CHF wird angepasst.
+ */
+describe('PrintJobsService.agentTemplates', () => {
+  const designed = {
+    type: 'receipt',
+    template: {
+      generatedTemplate:
+        'Zahlungsart: {{ payment_method }}\n<<BOLD>>GESAMT {{ total|currency }}<</BOLD>>\n<<CUT>>',
+    },
+  };
+
+  function serviceFor(org: Record<string, unknown> | null) {
+    const findOne = jest.fn(() => Promise.resolve(org));
+    const printTemplateRepository = {
+      find: jest.fn(() => Promise.resolve([designed])),
+      manager: { findOne },
+    };
+    const service = new PrintJobsService(
+      {} as never,
+      {} as never,
+      printTemplateRepository as never,
+      {} as never,
+      {} as never,
+    );
+    return { service, findOne };
+  }
+
+  it.each([
+    ['DE without stored currency', { id: ORG, country: 'DE', settings: {} }],
+    ['DE with EUR', { id: ORG, country: 'DE', settings: { currency: 'EUR' } }],
+    ['no organization found', null],
+  ])('%s: own receipt exactly as on dev', async (_case, org) => {
+    const { service, findOne } = serviceFor(org);
+    const map = await service.agentTemplates(ORG);
+    expect(map.receipt).toBe(
+      withTseBlock(
+        withIssuerBlock(withPaymentLabel(designed.template.generatedTemplate)),
+      ),
+    );
+    expect(findOne).toHaveBeenCalledWith(Organization, {
+      where: { id: ORG },
+      select: ['id', 'country', 'settings'],
+    });
+  });
+
+  it('CHF organization: the own receipt gets the Swiss patches', async () => {
+    const { service } = serviceFor({
+      id: ORG,
+      country: 'CH',
+      settings: { currency: 'CHF' },
+    });
+    const map = await service.agentTemplates(ORG);
+    expect(map.receipt).toContain(
+      'GESAMT {{ total|currency(currency.ascii) }}',
+    );
+    expect(map.receipt).toContain('Rundung:');
   });
 });
