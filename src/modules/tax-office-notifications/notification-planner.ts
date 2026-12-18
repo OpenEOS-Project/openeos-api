@@ -194,6 +194,49 @@ export function semanticHashOf(
   return sha256(canonicalJson(reduced));
 }
 
+/**
+ * Zertifizierungs-ID einer TSE nach BSI (`BSI-K-TR-NNNN-JJJJ`, z. B.
+ * `BSI-K-TR-0612-2024`). ELSTER lehnt die Mitteilung mit einer anderen ID
+ * ab; die Swissbit-DEV-TSE meldet z. B. „--- NOT CERTIFIED DEV TSE ---“.
+ */
+export const TSE_CERTIFICATION_ID = /^BSI-K-TR-\d{4}-\d{4}$/;
+
+/**
+ * TSEs der Mitteilung ohne gueltige Zertifizierungs-ID (leer = alles gut).
+ * Erfunden wird keine: die Mitteilung wartet, bis die TSE eine meldet.
+ */
+export function invalidCertificationIds(
+  payload: NotificationPayload,
+): { serialNumber: string; certificationId: string | null }[] {
+  return payload.systems
+    .map((s) => s.tse)
+    .filter(
+      (tse): tse is NonNullable<NotificationSystem['tse']> =>
+        !!tse && !TSE_CERTIFICATION_ID.test(tse.certificationId ?? ''),
+    )
+    .map((tse) => ({
+      serialNumber: tse.serialNumber,
+      certificationId: tse.certificationId,
+    }));
+}
+
+/**
+ * Pruefsumme fuer „erneut senden?“: die ganze Mitteilung ohne
+ * Software-Version. Eine neue Version (jedes Deployment) allein loest
+ * keinen neuen Versuch einer gescheiterten Mitteilung aus.
+ */
+export function resendHashOf(payload: NotificationPayload): string {
+  return sha256(
+    canonicalJson({
+      ...payload,
+      systems: (payload.systems ?? []).map((s) => ({
+        ...s,
+        softwareVersion: null,
+      })),
+    }),
+  );
+}
+
 function overlaps(
   unit: PlannerUnit,
   event: { startDate: string | null; endDate: string | null },

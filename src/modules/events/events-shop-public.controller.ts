@@ -24,6 +24,12 @@ import { Category } from '../../database/entities/category.entity';
 import { Product } from '../../database/entities/product.entity';
 import { DeploymentService } from '../../common/services/deployment.service';
 import { toPublicLegalInfo } from '../organizations/legal/legal-settings.util';
+import { QrCode } from '../../database/entities/qr-code.entity';
+import {
+  eventForTableCode,
+  findTableCode,
+  tableServiceEnabled,
+} from '../qr-codes/qr-table-code';
 
 // Oeffnungszeiten: siehe shop-availability.ts (hier weiter exportiert).
 export {
@@ -146,11 +152,58 @@ export class EventsShopPublicController {
           // Ort“ statt der Karte.
           operatingMode: getOperatingMode(organization),
           onlineOrderingAvailable: !isOrdersOnly(organization),
+          // „An den Tisch“ im Shop (Veranstaltung → Shop, Standard an).
+          tableService: tableServiceEnabled(event),
         },
         // Impressum und Datenschutz des Vereins (er verkauft) plus die
         // Plattform-Links von OpenEOS — nur diese Felder, nichts sonst aus
         // den Organisationseinstellungen.
         legal: toPublicLegalInfo(organization, this.deployment.platformLegal),
+      },
+    };
+  }
+
+  /**
+   * Tisch-QR-Code scannen: liefert die Veranstaltung (Shop) und den Tisch.
+   * Der Shop merkt sich den Code und schickt ihn beim Bezahlen mit; die API
+   * prueft ihn dort noch einmal. Unbekannt, abgeschaltet oder Tisch weg →
+   * 404 TABLE_CODE_NOT_FOUND; kein laufender Shop → 404 SHOP_NOT_FOUND.
+   */
+  @Get('table-codes/:code')
+  @ApiOperation({
+    summary: 'Resolve a table QR code to its shop event and table',
+  })
+  async resolveTableCode(@Param('code') code: string) {
+    const manager = this.eventRepository.manager;
+    const resolved = await findTableCode(manager, code);
+    if (!resolved) {
+      throw new NotFoundException({
+        code: 'TABLE_CODE_NOT_FOUND',
+        message: 'Diesen Tisch-QR-Code gibt es nicht (mehr)',
+      });
+    }
+    const event = await eventForTableCode(manager, resolved.qrCode);
+    if (!event) {
+      throw new NotFoundException({
+        code: 'SHOP_NOT_FOUND',
+        message: 'Gerade nimmt hier kein Shop Bestellungen an',
+      });
+    }
+    await manager
+      .getRepository(QrCode)
+      .increment({ id: resolved.qrCode.id }, 'scanCount', 1)
+      .then(() =>
+        manager
+          .getRepository(QrCode)
+          .update({ id: resolved.qrCode.id }, { lastScannedAt: new Date() }),
+      )
+      .catch(() => undefined);
+    return {
+      data: {
+        code: resolved.qrCode.code,
+        eventId: event.id,
+        tableNumber: resolved.tableNumber,
+        tableService: tableServiceEnabled(event),
       },
     };
   }

@@ -137,6 +137,13 @@ export interface OrganizationSettings {
        *                 printer if it has one, falling back to printerId above.
        */
       mode?: 'per_order' | 'per_item' | 'per_station';
+      /**
+       * Drucker fuer Gastbestellungen aus Shop und Tisch-QR-Code (ohne
+       * Kasse). Gesetzt, ersetzt er fuer diese Bestellungen `printerId`;
+       * Standort-Drucker (per_item/per_station) gehen weiterhin vor.
+       * Bestellungen der Kassen bleiben unberuehrt.
+       */
+      guestPrinterId?: string | null;
     };
     orderTicketPrinting?: {
       enabled: boolean;

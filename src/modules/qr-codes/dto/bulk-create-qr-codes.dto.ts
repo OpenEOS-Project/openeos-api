@@ -7,19 +7,35 @@ import {
   Max,
   IsString,
   MaxLength,
+  IsArray,
+  ArrayMaxSize,
+  ValidateIf,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { QrCodeType } from '../../../database/entities/qr-code.entity';
 
 export class BulkCreateQrCodesDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 10,
-    description: 'Anzahl der zu erstellenden QR-Codes',
+    description:
+      'Anzahl der zu erstellenden QR-Codes (nummeriert, ohne `tableIds`)',
   })
+  @ValidateIf((dto: BulkCreateQrCodesDto) => !dto.tableIds)
   @IsNumber()
   @Min(1)
   @Max(100)
-  count: number;
+  count?: number;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Je ein Tisch-QR-Code für diese Tische (Verwaltung → Tische). Tische, die schon einen aktiven Code für dieselbe Veranstaltung haben, werden übersprungen.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID('all', { each: true })
+  tableIds?: string[];
 
   @ApiProperty({
     example: 'table',

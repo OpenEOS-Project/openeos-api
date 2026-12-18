@@ -79,6 +79,18 @@ export interface TseSettings {
    * (1 = nur Folgemonat wie vor 2026-11-30, 0 = nie).
    */
   keepWindowMonths: number;
+  /**
+   * `TSE_LOW_CREDIT_THRESHOLD` (Standard 5, ganze Zahl >= 0): Warnung an
+   * den Betreiber, wenn beim Anbieter nur noch so viele TSE-Anlagen
+   * moeglich sind (TseCreditMonitorService). 0 = erst bei leerem Guthaben.
+   */
+  lowCreditThreshold?: number;
+  /**
+   * Speicher der TSE ueberwachen (TseStorageMonitorService): ab
+   * `warnPercent` Hinweis an Betreiber und Verein, ab `exportPercent` ein
+   * vorgezogener Export (leert den TSE-Speicher). 0 = Schritt aus.
+   */
+  storage?: StorageThresholds;
   /** Anbieter-Plugin (docs/plugins.md). */
   plugin: {
     url: string;
@@ -128,6 +140,43 @@ function intValue(
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+export interface StorageThresholds {
+  warnPercent: number;
+  exportPercent: number;
+}
+
+export const DEFAULT_STORAGE_THRESHOLDS: StorageThresholds = {
+  warnPercent: 60,
+  exportPercent: 75,
+};
+
+/**
+ * `TSE_STORAGE_WARN_PERCENT` (Standard 60) und `TSE_STORAGE_EXPORT_PERCENT`
+ * (Standard 75): ganze Zahlen 0–99, 0 = aus; Ungueltiges = Standard.
+ */
+export function parseStorageThresholds(
+  env: Record<string, string | undefined>,
+): StorageThresholds {
+  const read = (key: string, fallback: number) => {
+    const raw = value(env, key);
+    if (!raw) return fallback;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed >= 0 && parsed <= 99
+      ? parsed
+      : fallback;
+  };
+  return {
+    warnPercent: read(
+      'TSE_STORAGE_WARN_PERCENT',
+      DEFAULT_STORAGE_THRESHOLDS.warnPercent,
+    ),
+    exportPercent: read(
+      'TSE_STORAGE_EXPORT_PERCENT',
+      DEFAULT_STORAGE_THRESHOLDS.exportPercent,
+    ),
+  };
+}
+
 /** `TSE_KEEP_WINDOW_MONTHS` lesen: ganze Zahl 0–12, sonst Standard 3. */
 export function parseKeepWindowMonths(raw: string | undefined): number {
   const text = (raw ?? '').trim();
@@ -139,6 +188,18 @@ export function parseKeepWindowMonths(raw: string | undefined): number {
     ? parsed
     : DEFAULT_KEEP_WINDOW_MONTHS;
 }
+
+/** `TSE_LOW_CREDIT_THRESHOLD` lesen: ganze Zahl >= 0, sonst Standard 5. */
+export function parseLowCreditThreshold(raw: string | undefined): number {
+  const text = (raw ?? '').trim();
+  if (!text) return DEFAULT_LOW_CREDIT_THRESHOLD;
+  const parsed = Number(text);
+  return Number.isInteger(parsed) && parsed >= 0
+    ? parsed
+    : DEFAULT_LOW_CREDIT_THRESHOLD;
+}
+
+export const DEFAULT_LOW_CREDIT_THRESHOLD = 5;
 
 export function tseSettingsFromEnv(
   env: Record<string, string | undefined>,
@@ -209,6 +270,8 @@ export function tseSettingsFromEnv(
     provider,
     lifecycle,
     keepWindowMonths: parseKeepWindowMonths(env.TSE_KEEP_WINDOW_MONTHS),
+    storage: parseStorageThresholds(env),
+    lowCreditThreshold: parseLowCreditThreshold(env.TSE_LOW_CREDIT_THRESHOLD),
     plugin: { url: pluginUrl, secret: pluginSecret },
     problems,
     exportDir,
@@ -243,6 +306,9 @@ export class TseConfig {
       'NODE_ENV',
       'TSE_LIFECYCLE',
       'TSE_KEEP_WINDOW_MONTHS',
+      'TSE_STORAGE_WARN_PERCENT',
+      'TSE_STORAGE_EXPORT_PERCENT',
+      'TSE_LOW_CREDIT_THRESHOLD',
       // Nur fuer den Hinweis beim Start: gehoeren jetzt ins Plugin.
       'SWISSBIT_BASE_URL',
       'SWISSBIT_VENDOR_CLIENT',
@@ -295,5 +361,10 @@ export class TseConfig {
   /** `TSE_KEEP_WINDOW_MONTHS` (Standard 3). */
   get keepWindowMonths(): number {
     return this.settings.keepWindowMonths ?? DEFAULT_KEEP_WINDOW_MONTHS;
+  }
+
+  /** `TSE_LOW_CREDIT_THRESHOLD` (Standard 5). */
+  get lowCreditThreshold(): number {
+    return this.settings.lowCreditThreshold ?? DEFAULT_LOW_CREDIT_THRESHOLD;
   }
 }

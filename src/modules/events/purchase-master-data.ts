@@ -29,6 +29,9 @@ import { missingMasterData } from '../dsfinvk/dsfinvk-master';
  * (mehr) erteilt — nie erteilt oder widerrufen —, fragt der naechste Kauf
  * mit Cloud-TSE erneut. Widerrufen bleibt in den Einstellungen moeglich;
  * bis zur erneuten Erteilung meldet der Verein selbst.
+ * Den Auftrag verlangt der Kauf nur mit automatischer Kassenmeldung
+ * (Plugin eingerichtet, 2026-12-17); sonst uebergibt EventBillingService
+ * kein `mandate` und der Verein meldet selbst in „Mein ELSTER“.
  */
 export type PurchaseMasterDataField =
   | 'legalName'

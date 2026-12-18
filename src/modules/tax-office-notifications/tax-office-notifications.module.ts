@@ -6,10 +6,12 @@ import {
   Organization,
   ProviderNoticeAcknowledgement,
   TaxOfficeNotification,
+  UserOrganization,
 } from '../../database/entities';
 import { TseUnit } from '../../database/entities/tse-unit.entity';
 import { LegalModule } from '../legal/legal.module';
 import { OrganizationsModule } from '../organizations/organizations.module';
+import { KassenmeldungReminderService } from './kassenmeldung-reminder.service';
 import { KassenmeldungProviderFactory } from './kassenmeldung-provider.factory';
 import { TaxOfficeNotificationsAdminController } from './tax-office-notifications-admin.controller';
 import { TaxOfficeNotificationsController } from './tax-office-notifications.controller';
@@ -30,6 +32,7 @@ import { TaxOfficeNotificationsService } from './tax-office-notifications.servic
       Organization,
       TseUnit,
       Event,
+      UserOrganization,
     ]),
     OrganizationsModule,
     LegalModule,
@@ -38,7 +41,11 @@ import { TaxOfficeNotificationsService } from './tax-office-notifications.servic
     TaxOfficeNotificationsController,
     TaxOfficeNotificationsAdminController,
   ],
-  providers: [KassenmeldungProviderFactory, TaxOfficeNotificationsService],
+  providers: [
+    KassenmeldungProviderFactory,
+    TaxOfficeNotificationsService,
+    KassenmeldungReminderService,
+  ],
   exports: [TaxOfficeNotificationsService],
 })
 export class TaxOfficeNotificationsModule {}

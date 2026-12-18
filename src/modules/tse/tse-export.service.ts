@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -29,6 +30,7 @@ import type {
   TseCredentials,
 } from './provider/tse-provider.types';
 import { createZip } from '../dsfinvk/dsfinvk-zip';
+import { ArchiveService } from '../archive/archive.service';
 import { TseConfig } from './tse.config';
 import { TseCryptoService } from './tse-crypto.service';
 import { TseNotifyService } from './tse-notify.service';
@@ -97,6 +99,7 @@ export class TseExportService {
     private readonly units: TseUnitService,
     private readonly notify: TseNotifyService,
     private readonly cronLock: CronLockService,
+    @Optional() private readonly archive?: ArchiveService,
   ) {}
 
   /** Taeglich 06:15 (Berlin), nach den automatischen Exporten des Anbieters. */
@@ -469,7 +472,9 @@ export class TseExportService {
     exportId: string,
     user: User,
   ): Promise<{
-    path: string;
+    /** Local file, or `null` when `data` comes from the archive. */
+    path: string | null;
+    data?: Buffer;
     filename: string;
     sizeBytes: number;
     sha256: string;
@@ -486,12 +491,21 @@ export class TseExportService {
     }
     const base = resolve(this.config.settings.exportDir);
     const full = row.filePath ? resolve(base, row.filePath) : null;
-    if (
-      row.status !== 'downloaded' ||
-      !full ||
-      !full.startsWith(base + '/') ||
-      !existsSync(full)
-    ) {
+    const inside = !!full && full.startsWith(base + '/');
+    if (row.status === 'downloaded' && full && inside && !existsSync(full)) {
+      // Lokale Kopie weg: aus dem Langzeitarchiv (docs/archive.md).
+      const data = await this.archive?.read('tse_export', row.id);
+      if (data) {
+        return {
+          path: null,
+          data,
+          filename: `TSE_${row.serialNumber.slice(0, 16)}_${full.split('/').pop()}`,
+          sizeBytes: data.length,
+          sha256: row.sha256 ?? '',
+        };
+      }
+    }
+    if (row.status !== 'downloaded' || !full || !inside || !existsSync(full)) {
       throw new ConflictException({
         code: ErrorCodes.TSE_EXPORT_NOT_READY,
         message:
@@ -544,8 +558,11 @@ export class TseExportService {
     const entries: { name: string; data: Buffer }[] = [];
     for (const row of rows) {
       const full = resolve(base, row.filePath!);
-      if (!full.startsWith(base + '/') || !existsSync(full)) continue;
-      const data = await readFile(full);
+      if (!full.startsWith(base + '/')) continue;
+      const data = existsSync(full)
+        ? await readFile(full)
+        : await this.archive?.read('tse_export', row.id);
+      if (!data) continue;
       if (
         row.sha256 &&
         createHash('sha256').update(data).digest('hex') !== row.sha256
@@ -618,7 +635,9 @@ export function exportView(row: TseExport, exportDir: string): TseExportView {
     downloadable:
       row.status === 'downloaded' &&
       !!row.filePath &&
-      existsSync(join(resolve(exportDir), row.filePath)),
+      (existsSync(join(resolve(exportDir), row.filePath)) ||
+        // Kopie im S3-Langzeitarchiv (docs/archive.md)
+        !!row.archiveRef?.startsWith('s3:')),
   };
 }
 

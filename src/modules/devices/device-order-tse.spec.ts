@@ -4,6 +4,7 @@ import type { Device } from '../../database/entities/device.entity';
 import type { TseTransaction } from '../../database/entities/tse-transaction.entity';
 import { tseReceiptView } from '../tse/tse-view';
 import {
+  withIssuerBlock,
   withPaymentLabel,
   withTseBlock,
 } from '../print-jobs/builtin-templates';
@@ -169,7 +170,9 @@ describe('GET /device-api/templates', () => {
     });
     const { data } = await c.getTemplates(device);
     expect(data.templates.receipt).toBe(
-      withTseBlock(withPaymentLabel(designed.template.generatedTemplate)),
+      withTseBlock(
+        withIssuerBlock(withPaymentLabel(designed.template.generatedTemplate)),
+      ),
     );
     expect(orgFindOne).toHaveBeenCalledWith(
       expect.objectContaining({ select: ['id', 'country', 'settings'] }),

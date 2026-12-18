@@ -112,6 +112,8 @@ const NOTHING: TseAutoResult = {
 export const AUTO_REASON_PURCHASE = 'automatisch beim Kauf';
 export const AUTO_REASON_MODE =
   'automatisch beim Wechsel auf „Alle Funktionen“';
+export const AUTO_REASON_CANCELLATION =
+  'automatisch ausgeschaltet nach Storno der Freischaltung';
 
 interface LockedOrg {
   country: string | null;
@@ -326,6 +328,109 @@ export class TseAutoActivationService {
       tseFollows: true,
       ...(await this.startIfDue(organizationId)),
     };
+  }
+
+  // ------------------------------------------------------------ Storno
+
+  /**
+   * Nach dem kostenlosen Storno einer Freischaltung: Hat genau dieser Kauf
+   * (bzw. diese Veranstaltung beim Wechsel auf „Alle Funktionen“) die
+   * Integration automatisch eingeschaltet, wird sie wieder ausgeschaltet —
+   * sofern keine andere bezahlte Veranstaltung mit Cloud-TSE ansteht und
+   * keine TSE laeuft (die meldet der Monatslauf ab, TseMonthlyCycleService).
+   * Steht noch eine andere Veranstaltung mit Cloud-TSE an, zeigt der
+   * Hinweis „Automatisch eingeschaltet …“ auf sie. Von Hand eingeschaltete
+   * Integrationen bleiben unberuehrt. Idempotent, wirft nie.
+   */
+  async onEventUnlockCancelled(
+    params: { organizationId: string; eventId: string; eventName: string },
+    now = new Date(),
+  ): Promise<
+    'not_applicable' | 'unchanged' | 'retargeted' | 'kept_tse_live' | 'disabled'
+  > {
+    if (!this.config.enabled) return 'not_applicable';
+    try {
+      const remaining = (
+        await this.units.qualifyingEvents(params.organizationId, now, {
+          tseIncluded: true,
+        })
+      ).filter((event) => event.id !== params.eventId);
+      const live = remaining.length
+        ? null
+        : await this.units.findLive(params.organizationId);
+      const outcome = await this.dataSource.transaction(async (manager) => {
+        const org = await this.lock(manager, params.organizationId);
+        if (!org) return 'unchanged' as const;
+        const auto = tseAutoEnabledInfo(org.settings);
+        if (!auto || auto.eventId !== params.eventId) {
+          return 'unchanged' as const;
+        }
+        const next = remaining[0];
+        if (next) {
+          await manager.query(
+            `UPDATE organizations
+                SET settings = jsonb_set(settings, '{integrations,tse,auto}', $2::jsonb, true),
+                    updated_at = now()
+              WHERE id = $1`,
+            [
+              params.organizationId,
+              JSON.stringify({
+                ...auto,
+                eventId: next.id,
+                eventName: next.name,
+              }),
+            ],
+          );
+          return 'retargeted' as const;
+        }
+        if (live || org.tse_active === true) return 'kept_tse_live' as const;
+        await manager.query(
+          `UPDATE organizations
+              SET settings = jsonb_set(settings, '{integrations,tse}', $2::jsonb, true),
+                  updated_at = now()
+            WHERE id = $1`,
+          [
+            params.organizationId,
+            JSON.stringify({ enabled: false, disabledAt: now.toISOString() }),
+          ],
+        );
+        const audit = manager.getRepository(AdminAuditLog);
+        await audit.save(
+          audit.create({
+            adminUserId: null,
+            organizationId: params.organizationId,
+            action: AdminAction.TSE_INTEGRATION_DISABLED,
+            resourceType: 'organization',
+            resourceId: params.organizationId,
+            details: {
+              integration: 'tse',
+              enabled: false,
+              automatic: true,
+              source: 'cancellation',
+              eventId: params.eventId,
+              eventName: params.eventName,
+              enabledBy: auto,
+            } as AuditLogDetails,
+            reason: AUTO_REASON_CANCELLATION,
+            ipAddress: SYSTEM_AUDIT_IP,
+            userAgent: null,
+          }),
+        );
+        return 'disabled' as const;
+      });
+      if (outcome === 'disabled' || outcome === 'retargeted') {
+        this.notify.settingsChanged(params.organizationId);
+        this.logger.log(
+          `Cloud-TSE integration of org ${params.organizationId} ${outcome === 'disabled' ? 'switched off' : 'now follows another event'} after the unlock of event ${params.eventId} was cancelled`,
+        );
+      }
+      return outcome;
+    } catch (error) {
+      this.logger.error(
+        `Cloud-TSE integration after cancelling event ${params.eventId} (org ${params.organizationId}) not updated: ${errorMessageOf(error)}`,
+      );
+      return 'unchanged';
+    }
   }
 
   /**
