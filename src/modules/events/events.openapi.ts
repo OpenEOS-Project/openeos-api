@@ -19,7 +19,7 @@ export const EVENT_EXAMPLE = {
     enableOnlineOrdering: false,
     enableTableService: true,
     enableTakeaway: true,
-    sales: { earlyStartHours: 12, presale: false },
+    sales: { presale: false },
   },
   billingStatus: 'paid',
   paidAt: '2026-06-01T09:12:44.000Z',

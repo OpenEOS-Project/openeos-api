@@ -67,7 +67,10 @@ import {
   EventPhaseService,
   toPhaseFields,
 } from './event-phase.service';
-import { EventPhaseInfo } from '../../common/utils/event-phase.util';
+import {
+  EventPhaseInfo,
+  withoutLegacyEarlyStart,
+} from '../../common/utils/event-phase.util';
 import { assertNotDemoEvent } from './demo-event.policy';
 import { MonthlyPriceCapService } from './monthly-price-cap.service';
 import {
@@ -371,13 +374,17 @@ export class EventsService {
         ? new Date(createDto.endDate)
         : startDate;
     this.assertChronological(startDate, endDate);
-    const settings = await this.withTablesSettings(
-      organizationId,
+    const settingsPatch = (createDto.settings || {}) as EventSettings;
+    const settings = this.withSalesSettings(
       {},
-      (createDto.settings || {}) as EventSettings,
+      await this.withTablesSettings(organizationId, {}, settingsPatch),
+      settingsPatch,
     );
     // `demo` setzt nur der Server (Demo-Veranstaltung).
     delete settings.demo;
+    // Festort (Betriebsstaette, § 146a Abs. 4 AO); null = Vereinsanschrift.
+    // Ohne Angabe uebernimmt eine Vorlage ihren Festort (aeltere Clients).
+    const venue = normalizeEventVenue(createDto.venue);
 
     const event = this.eventRepository.create({
       organizationId,
@@ -388,6 +395,7 @@ export class EventsService {
       isPermanent,
       status: EventStatus.INACTIVE,
       settings,
+      ...(venue !== undefined ? { venue } : {}),
     });
 
     // Ohne Vorlage wie bisher: eine leere Veranstaltung.
@@ -411,7 +419,7 @@ export class EventsService {
           sourceEventId: source.id,
         });
         event.copiedFromEventId = source.id;
-        event.venue = source.venue ?? null;
+        if (venue === undefined) event.venue = source.venue ?? null;
         await manager.getRepository(Event).save(event);
         const { maps: _maps, ...result } = await this.copier.copyCatalog(
           manager,
@@ -752,8 +760,8 @@ export class EventsService {
    *   frueher werden (z. B. ein Tag faellt aus) und nicht vor „jetzt“
    *   enden; nach dem Ende ist nichts mehr zu verschieben.
    * - Support mit Grund (`override`) uebersteuert die Sperre.
-   * Der eigene Vorlauf (`settings.sales.earlyStartHours`) verschiebt den
-   * Beginn des Fensters und ist damit ebenso gesperrt.
+   * Der Vorlauf ist fest (12 Stunden); `settings.sales.earlyStartHours`
+   * aelterer Clients wird ignoriert.
    */
   private async applyUpdate(
     event: Event,
@@ -846,12 +854,6 @@ export class EventsService {
         withTables,
         updateDto.settings as EventSettings,
       );
-      const earlyStartChanged =
-        (next.sales?.earlyStartHours ?? null) !==
-        (event.settings?.sales?.earlyStartHours ?? null);
-      if (earlyStartChanged && before.datesLocked && !options.override) {
-        throw this.datesLockedError(before);
-      }
       // `demo` (Ressourcen der Demo-Veranstaltung) setzt nur der Server.
       delete next.demo;
       if (event.settings?.demo !== undefined) next.demo = event.settings.demo;
@@ -894,7 +896,7 @@ export class EventsService {
       code: ErrorCodes.VALIDATION_ERROR,
       reason: ErrorReasons.EVENT_DATES_LOCKED,
       message:
-        'Der Verkauf dieser Veranstaltung hat begonnen – Beginn und Vorlauf lassen sich nicht mehr verschieben. Das Ende kannst du nur noch vorziehen.',
+        'Der Verkauf dieser Veranstaltung hat begonnen – der Beginn lässt sich nicht mehr verschieben. Das Ende kannst du nur noch vorziehen.',
       params: {
         phase: info.phase,
         realSalesFrom: info.realSalesFrom,
@@ -946,14 +948,17 @@ export class EventsService {
 
   /**
    * `settings.sales` pruefen und mit dem Bestand zusammenfuehren (ein Patch
-   * mit nur `presale` laesst den Vorlauf stehen).
+   * ohne `presale` laesst den Vorverkauf stehen). Der Vorlauf ist seit
+   * 2026-12-19 fest: ein mitgeschicktes `earlyStartHours` (aeltere Clients)
+   * wird angenommen und verworfen, ein gespeicherter Altwert faellt beim
+   * naechsten Speichern heraus.
    */
   private withSalesSettings(
     current: EventSettings,
     next: EventSettings,
     patch: EventSettings,
   ): EventSettings {
-    if (!('sales' in patch)) return next;
+    if (!('sales' in patch)) return withoutLegacyEarlyStart(next);
     const raw = patch.sales as unknown;
     if (raw === null || raw === undefined) {
       const rest = { ...next };
@@ -961,39 +966,26 @@ export class EventsService {
       return rest;
     }
     if (typeof raw !== 'object' || Array.isArray(raw)) {
-      throw this.earlyStartInvalid();
+      throw this.salesSettingsInvalid();
     }
-    const value = raw as { earlyStartHours?: unknown; presale?: unknown };
+    const value = raw as { presale?: unknown };
     const sales: NonNullable<EventSettings['sales']> = {
       ...(current.sales ?? {}),
     };
-    if ('earlyStartHours' in value) {
-      const hours = value.earlyStartHours;
-      if (hours === null || hours === undefined || hours === '') {
-        delete sales.earlyStartHours;
-      } else {
-        const n = Number(hours);
-        const max = this.eventPhase.settings.maxEarlyStartHours;
-        if (!Number.isFinite(n) || n < 0 || n > max) {
-          throw this.earlyStartInvalid();
-        }
-        sales.earlyStartHours = Math.round(n * 4) / 4;
-      }
-    }
     if ('presale' in value) {
-      if (typeof value.presale !== 'boolean') throw this.earlyStartInvalid();
+      if (typeof value.presale !== 'boolean') {
+        throw this.salesSettingsInvalid();
+      }
       sales.presale = value.presale;
     }
-    return { ...next, sales };
+    return withoutLegacyEarlyStart({ ...next, sales });
   }
 
-  private earlyStartInvalid(): BadRequestException {
-    const max = this.eventPhase.settings.maxEarlyStartHours;
+  private salesSettingsInvalid(): BadRequestException {
     return new BadRequestException({
       code: ErrorCodes.VALIDATION_ERROR,
       reason: ErrorReasons.EVENT_EARLY_START_INVALID,
-      message: `Der Vorlauf muss zwischen 0 und ${max} Stunden liegen, Vorverkauf an oder aus`,
-      params: { max },
+      message: '`settings.sales` muss ein Objekt sein, Vorverkauf an oder aus',
     });
   }
 

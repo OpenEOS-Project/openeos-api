@@ -34,13 +34,16 @@ describe('isTseCreationDue', () => {
     expect(isTseCreationDue(festival, berlin, phase, new Date(now))).toBe(due);
   });
 
-  it('a longer own early start moves the creation earlier', () => {
-    const early = event('2026-11-15T23:00:00Z', '2026-11-16T23:00:00Z', {
+  it('a legacy per-event early start does not move the creation (fixed 12 h)', () => {
+    const legacy = event('2026-11-15T23:00:00Z', '2026-11-16T23:00:00Z', {
       settings: { sales: { earlyStartHours: 24 } },
     });
-    // Fenster ab 15.11. 06:00 → Anlage ab 14.11. 18:00
+    // Fenster fest ab 15.11. 18:00 → Anlage ab 15.11. 06:00, nicht frueher
     expect(
-      isTseCreationDue(early, berlin, phase, new Date('2026-11-14T17:00:00Z')),
+      isTseCreationDue(legacy, berlin, phase, new Date('2026-11-14T17:00:00Z')),
+    ).toBe(false);
+    expect(
+      isTseCreationDue(legacy, berlin, phase, new Date('2026-11-15T05:00:00Z')),
     ).toBe(true);
   });
 

@@ -138,12 +138,14 @@ export interface EventSettings {
   enableTakeaway?: boolean;
   maxOrdersPerHour?: number;
   /**
-   * Verkaufsfenster (event-phase.util.ts). `earlyStartHours`: eigener
-   * Vorlauf vor dem ersten Geschaeftstag (0 bis EVENT_EARLY_START_MAX_HOURS),
-   * fehlt er, gilt EVENT_EARLY_START_HOURS. `presale`: der Shop nimmt schon
+   * Verkaufsfenster (event-phase.util.ts). `presale`: der Shop nimmt schon
    * im Zustand „Geplant“ echte Bestellungen an (Vorverkauf, Standard aus).
+   * Der Vorlauf ist fest (12 Stunden); `earlyStartHours` gab es bis
+   * 2026-12-19 je Veranstaltung — Altwerte zaehlen nicht und fallen beim
+   * naechsten Speichern heraus.
    */
   sales?: {
+    /** @deprecated wird ignoriert, siehe oben. */
     earlyStartHours?: number | null;
     presale?: boolean;
   };

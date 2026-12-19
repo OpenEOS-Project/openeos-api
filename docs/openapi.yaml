@@ -5134,7 +5134,7 @@ paths:
       tags: *a50
   /api/organizations/{organizationId}/events:
     post:
-      description: Legt eine neue Veranstaltung mit Status `inactive` an. Scope `events:write` und Modulrecht Veranstaltungen; freischalten und aktivieren geht nur in der App. Mit `copyFromEventId` übernimmt sie Kategorien, Produkte und Produktionsstationen jener Veranstaltung in derselben Transaktion (Zusammenfassung in `copySummary`); ohne Angabe oder mit `null` bleibt sie leer. Dieselbe Vorlage mit gleichem Namen und Beginn binnen 30 Sekunden ein zweites Mal → 409 `EVENT_COPY_IN_PROGRESS`.
+      description: Legt eine neue Veranstaltung mit Status `inactive` an. Scope `events:write` und Modulrecht Veranstaltungen; freischalten und aktivieren geht nur in der App. Mit `copyFromEventId` übernimmt sie Kategorien, Produkte und Produktionsstationen jener Veranstaltung in derselben Transaktion (Zusammenfassung in `copySummary`); ohne Angabe oder mit `null` bleibt sie leer. Dieselbe Vorlage mit gleichem Namen und Beginn binnen 30 Sekunden ein zweites Mal → 409 `EVENT_COPY_IN_PROGRESS`. `venue` setzt den Festort gleich beim Anlegen (`null` = Anschrift der Organisation; ohne Angabe übernimmt eine Vorlage ihren Festort).
       operationId: createEvent
       parameters:
         - name: organizationId
@@ -5245,7 +5245,6 @@ paths:
                       enableTableService: true
                       enableTakeaway: true
                       sales:
-                        earlyStartHours: 12
                         presale: false
                     billingStatus: paid
                     paidAt: 2026-06-01T09:12:44.000Z
@@ -5375,7 +5374,7 @@ paths:
       tags: *a53
       x-api-token-scope: read
     patch:
-      description: "Ändert Name, Beschreibung, Zeitraum oder Einstellungen. Scope `events:write`; der Status (aktiv, Test) lässt sich hier nicht setzen. Freigeschaltete Veranstaltungen lassen sich nur verschieben, solange sie „Geplant“ sind (`phase: planned`); danach ist der Beginn fest und das Ende kann nur noch vorgezogen werden (400 `EVENT_DATES_LOCKED`). `settings.sales`: `earlyStartHours` (Vorlauf vor dem ersten Geschäftstag, 0 bis `EVENT_EARLY_START_MAX_HOURS`, Standard `EVENT_EARLY_START_HOURS`) und `presale` (Vorverkauf im Shop schon vor dem Verkaufsfenster)."
+      description: "Ändert Name, Beschreibung, Zeitraum oder Einstellungen. Scope `events:write`; der Status (aktiv, Test) lässt sich hier nicht setzen. Freigeschaltete Veranstaltungen lassen sich nur verschieben, solange sie „Geplant“ sind (`phase: planned`); danach ist der Beginn fest und das Ende kann nur noch vorgezogen werden (400 `EVENT_DATES_LOCKED`). `settings.sales.presale`: Vorverkauf im Shop schon vor dem Verkaufsfenster. Echte Verkäufe beginnen immer 12 Stunden vor dem ersten Geschäftstag; das frühere `settings.sales.earlyStartHours` ist veraltet und wird ignoriert."
       operationId: updateEvent
       parameters:
         - name: organizationId
@@ -16204,6 +16203,26 @@ components:
           description: Token aus dem Abmeldelink (alternativ als Query-Parameter `token`)
         List-Unsubscribe:
           type: string
+    EventVenueDto:
+      type: object
+      properties:
+        name:
+          type: string
+          example: Festplatz am See
+        street:
+          type: string
+          example: Seeweg 3
+        zip:
+          type: string
+          example: "12345"
+        city:
+          type: string
+          example: Musterstadt
+      required:
+        - name
+        - street
+        - zip
+        - city
     CreateEventDto:
       type: object
       properties:
@@ -16232,7 +16251,13 @@ components:
           example:
             allowOnlineOrders: true
             requireTableNumber: false
-          description: Event-Einstellungen
+          description: "Event-Einstellungen. `settings.sales.earlyStartHours` ist veraltet und wird ignoriert: echte Verkäufe beginnen immer 12 Stunden vor dem ersten Geschäftstag."
+        venue:
+          nullable: true
+          description: "Abweichender Festort (Betriebsstätte für die Mitteilung nach § 146a Abs. 4 AO): Name und Anschrift. `null` = an der Anschrift der Organisation. Ohne Angabe übernimmt eine Vorlage (`copyFromEventId`) ihren Festort."
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/EventVenueDto"
         copyFromEventId:
           type: string
           format: uuid
@@ -16242,26 +16267,6 @@ components:
       required:
         - name
         - startDate
-    EventVenueDto:
-      type: object
-      properties:
-        name:
-          type: string
-          example: Festplatz am See
-        street:
-          type: string
-          example: Seeweg 3
-        zip:
-          type: string
-          example: "12345"
-        city:
-          type: string
-          example: Musterstadt
-      required:
-        - name
-        - street
-        - zip
-        - city
     UpdateEventDto:
       type: object
       properties:
@@ -16291,7 +16296,7 @@ components:
           example:
             allowOnlineOrders: true
             requireTableNumber: false
-          description: Event-Einstellungen
+          description: "Event-Einstellungen. `settings.sales.earlyStartHours` ist veraltet und wird ignoriert: echte Verkäufe beginnen immer 12 Stunden vor dem ersten Geschäftstag."
         venue:
           nullable: true
           description: "Abweichender Festort (Betriebsstätte für die Mitteilung nach § 146a Abs. 4 AO): Name und Anschrift. `null` = an der Anschrift der Organisation."

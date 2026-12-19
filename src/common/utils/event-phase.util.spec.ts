@@ -1,10 +1,12 @@
 import {
+  EVENT_EARLY_START_HOURS,
   DEFAULT_EVENT_PHASE_SETTINGS,
   EventPhaseEvent,
   EventPhaseSettings,
   orderModeFor,
   resolveEventPhase,
   salesWindow,
+  withoutLegacyEarlyStart,
 } from './event-phase.util';
 import { countBillableDays, eventBusinessSpan } from './event-schedule.util';
 
@@ -194,17 +196,28 @@ describe('early start and grace settings', () => {
       settings: { sales: { earlyStartHours } },
     });
 
-  it.each([
-    [24, '2026-11-15T05:00:00.000Z'],
-    [0, '2026-11-16T05:00:00.000Z'],
-    [6, '2026-11-15T23:00:00.000Z'],
-    [99, '2026-11-15T05:00:00.000Z'], // auf das Maximum (24) gekappt
-    ['abc', '2026-11-15T17:00:00.000Z'], // unlesbar: Standard
-  ])('per event %p h → %s', (hours, expected) => {
+  it.each([24, 0, 6, 99, 'abc', null])(
+    'legacy per-event lead %p h is ignored → fixed 12 h (15.11. 18:00)',
+    (hours) => {
+      expect(
+        resolveEventPhase(withLead(hours), { timezone: TZ }, settings, now)
+          .realSalesFrom,
+      ).toBe('2026-11-15T17:00:00.000Z');
+    },
+  );
+
+  it('the fixed lead is 12 hours', () => {
+    expect(EVENT_EARLY_START_HOURS).toBe(12);
+    expect(DEFAULT_EVENT_PHASE_SETTINGS.earlyStartHours).toBe(12);
+  });
+
+  it('withoutLegacyEarlyStart drops only the legacy key', () => {
     expect(
-      resolveEventPhase(withLead(hours), { timezone: TZ }, settings, now)
-        .realSalesFrom,
-    ).toBe(expected);
+      withoutLegacyEarlyStart({ sales: { presale: true, earlyStartHours: 4 } }),
+    ).toEqual({ sales: { presale: true } });
+    const untouched = { sales: { presale: false } };
+    expect(withoutLegacyEarlyStart(untouched)).toBe(untouched);
+    expect(withoutLegacyEarlyStart({})).toEqual({});
   });
 
   it('grace comes from the configuration', () => {

@@ -199,30 +199,34 @@ describe('EventsService – moving dates by phase', () => {
     expect(event.settings.sales).toEqual({ presale: true });
   });
 
-  it('the own early start is locked once the window began', async () => {
+  it('ignores a legacy early start once the window began (no 400)', async () => {
     now('2026-11-16T12:00:00Z');
-    const { update } = setup(makeEvent());
-    expect(
-      (await failure(update({ settings: { sales: { earlyStartHours: 24 } } })))
-        .reason,
-    ).toBe('EVENT_DATES_LOCKED');
+    const event = makeEvent();
+    const { update } = setup(event);
+    await update({ settings: { sales: { earlyStartHours: 24 } } });
+    expect(event.settings.sales?.earlyStartHours).toBeUndefined();
   });
 
-  it('validates the early start (0..24) and keeps the other sales fields', async () => {
+  it('accepts but drops earlyStartHours (fixed 12 h) and keeps the other sales fields', async () => {
     now('2026-11-08T12:00:00Z');
-    const event = makeEvent({ settings: { sales: { presale: true } } });
-    const { update } = setup(event);
+    const event = makeEvent({
+      settings: { sales: { presale: true, earlyStartHours: 18 } },
+    });
+    const { update, phase } = setup(event);
+    // Gespeicherter Altwert zaehlt nicht.
+    expect((await phase.decorate(event)).realSalesFrom).toBe(
+      '2026-11-15T17:00:00.000Z',
+    );
+    await update({ settings: { sales: { earlyStartHours: 30 } } });
+    expect(event.settings.sales).toEqual({ presale: true });
+    await update({
+      settings: { sales: { presale: false, earlyStartHours: 4 } },
+    });
+    expect(event.settings.sales).toEqual({ presale: false });
     expect(
-      (await failure(update({ settings: { sales: { earlyStartHours: 30 } } })))
+      (await failure(update({ settings: { sales: { presale: 'yes' } } })))
         .reason,
     ).toBe('EVENT_EARLY_START_INVALID');
-    await update({ settings: { sales: { earlyStartHours: 18 } } });
-    expect(event.settings.sales).toEqual({
-      presale: true,
-      earlyStartHours: 18,
-    });
-    await update({ settings: { sales: { earlyStartHours: null } } });
-    expect(event.settings.sales).toEqual({ presale: true });
   });
 
   it('self-hosted: no lock (no paid duration to protect)', async () => {
