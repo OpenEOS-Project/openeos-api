@@ -16,6 +16,25 @@ import type { ChangelogEintrag, ChangelogVersionsArt } from './changelog.types';
  */
 export const CHANGELOG: ChangelogEintrag[] = [
   // ---------------------------------------------------------------------
+  // Nachschau-Mappe (nach Release 2.0)
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-19',
+    art: 'neu',
+    titel: {
+      de: 'Nachschau-Mappe für die Kassen-Nachschau',
+      en: 'Inspection folder for cash register inspections',
+    },
+    kurz: {
+      de: 'Auf der Seite „Cloud-TSE“ hast du alles für eine Kassen-Nachschau auf einen Blick – und als ZIP mit vorausgefüllter Verfahrensdokumentation, DSFinV-K- und TSE-Export.',
+      en: 'The “Cloud TSE” page shows everything for a cash register inspection at a glance – and as a ZIP with a prefilled procedural documentation, DSFinV-K and TSE export.',
+    },
+    text: {
+      de: 'Kommt das Finanzamt zur Kassen-Nachschau, zeigst du oben auf der Seite „Cloud-TSE“ die Nachschau-Mappe: Kassen-ID, TSE mit Hersteller, Seriennummer und Zertifizierung, Betriebsstätten, Mitteilungen an das Finanzamt mit Transferticket und Übertragungsprotokoll, Betriebsart mit Verlauf, Ausfälle und Ansprechpartner – auch gut auf dem Tablet. Mit „Mappe herunterladen“ bekommst du für einen Zeitraum ein ZIP mit allem, was die Prüferin braucht: Verfahrensdokumentation, DSFinV-K-Export, TSE-Export, Übertragungsprotokolle, Verlauf der Betriebsart, Ausfallprotokoll, Herstellerbescheinigung (falls es sie für dich gibt) und eine Liste der Prüfsummen. Die Verfahrensdokumentation gibt es auch einzeln als PDF: OpenEOS füllt aus, was es weiß – Verein, Steuernummer, Kassen-ID, TSE, Geräte, Pfand, Trinkgeld, Bedienungen, Wertmarken, Belegausgabe. Was dein Verein selbst festlegt, etwa Verantwortlichkeiten, Kassensturz und Kassenanweisung, bleibt als markiertes Feld zum Ausfüllen. Prüf die Vorlage, ergänze sie und unterschreib sie – sie ist keine Steuerberatung.',
+      en: 'When the tax office comes for a cash register inspection, show the inspection folder at the top of the “Cloud TSE” page: register ID, TSE with manufacturer, serial number and certification, business premises, notifications to the tax office with transfer ticket and transmission log, operating mode with history, outages and contact person – also easy to read on a tablet. “Download folder” gives you a ZIP for a period with everything the inspector needs: procedural documentation, DSFinV-K export, TSE export, transmission logs, operating mode history, outage log, manufacturer certificate (if available for you) and a list of checksums. The procedural documentation is also available on its own as a PDF: OpenEOS fills in what it knows – club, tax number, register ID, TSE, devices, deposit, tips, waiters, tokens, receipts. What your club decides itself, such as responsibilities, cash counts and cash register instructions, stays as a marked field to fill in. Check the template, complete and sign it – it is not tax advice.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // Ende von „Alle Funktionen (Bestand)“ (nach Release 2.0)
   // ---------------------------------------------------------------------
   {

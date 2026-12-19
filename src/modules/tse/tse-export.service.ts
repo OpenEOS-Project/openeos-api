@@ -541,41 +541,10 @@ export class TseExportService {
     files: number;
   }> {
     await this.units.assertAdmin(organizationId, user);
-    const rows = await this.exportRepository
-      .createQueryBuilder('e')
-      .where('e.organizationId = :organizationId', { organizationId })
-      .andWhere(`e.status = 'downloaded'`)
-      .andWhere('e.filePath IS NOT NULL')
-      .andWhere('(e.periodFrom IS NULL OR e.periodFrom < :to)', {
-        to: range.to,
-      })
-      .andWhere('(e.periodTo IS NULL OR e.periodTo >= :from)', {
-        from: range.from,
-      })
-      .orderBy('e.periodFrom', 'ASC')
-      .getMany();
-    const base = resolve(this.config.settings.exportDir);
     const entries: { name: string; data: Buffer }[] = [];
-    for (const row of rows) {
-      const full = resolve(base, row.filePath!);
-      if (!full.startsWith(base + '/')) continue;
-      const data = existsSync(full)
-        ? await readFile(full)
-        : await this.archive?.read('tse_export', row.id);
-      if (!data) continue;
-      if (
-        row.sha256 &&
-        createHash('sha256').update(data).digest('hex') !== row.sha256
-      ) {
-        this.logger.error(
-          `TSE export ${row.filePath} checksum mismatch – skipped in bundle`,
-        );
-        continue;
-      }
-      entries.push({
-        name: `TSE_${row.serialNumber.slice(0, 16)}_${full.split('/').pop()}`,
-        data,
-      });
+    for (const row of await this.downloadedInRange(organizationId, range)) {
+      const file = await this.readVerified(row);
+      if (file) entries.push(file);
     }
     if (entries.length === 0) {
       throw new NotFoundException({
@@ -591,6 +560,60 @@ export class TseExportService {
       filename: `TSE-Export_${day(range.from)}_${day(new Date(range.to.getTime() - 1))}.zip`,
       sha256: createHash('sha256').update(data).digest('hex'),
       files: entries.length,
+    };
+  }
+
+  /**
+   * Abgeholte Exporte, deren Zeitraum `[from, to)` beruehrt (aelteste
+   * zuerst). Ohne Rechtepruefung — Aufrufer pruefen den Zugriff.
+   */
+  downloadedInRange(
+    organizationId: string,
+    range: { from: Date; to: Date },
+  ): Promise<TseExport[]> {
+    return this.exportRepository
+      .createQueryBuilder('e')
+      .where('e.organizationId = :organizationId', { organizationId })
+      .andWhere(`e.status = 'downloaded'`)
+      .andWhere('e.filePath IS NOT NULL')
+      .andWhere('(e.periodFrom IS NULL OR e.periodFrom < :to)', {
+        to: range.to,
+      })
+      .andWhere('(e.periodTo IS NULL OR e.periodTo >= :from)', {
+        from: range.from,
+      })
+      .orderBy('e.periodFrom', 'ASC')
+      .getMany();
+  }
+
+  /**
+   * Liest ein abgeholtes TAR (lokal, sonst aus dem Langzeitarchiv) und
+   * prueft die Pruefsumme. `null`, wenn es fehlt oder nicht passt — es
+   * wird nie ein veraendertes TAR ausgeliefert.
+   */
+  async readVerified(
+    row: TseExport,
+  ): Promise<{ name: string; data: Buffer } | null> {
+    if (!row.filePath) return null;
+    const base = resolve(this.config.settings.exportDir);
+    const full = resolve(base, row.filePath);
+    if (!full.startsWith(base + '/')) return null;
+    const data = existsSync(full)
+      ? await readFile(full)
+      : await this.archive?.read('tse_export', row.id);
+    if (!data) return null;
+    if (
+      row.sha256 &&
+      createHash('sha256').update(data).digest('hex') !== row.sha256
+    ) {
+      this.logger.error(
+        `TSE export ${row.filePath} checksum mismatch – skipped in bundle`,
+      );
+      return null;
+    }
+    return {
+      name: `TSE_${row.serialNumber.slice(0, 16)}_${full.split('/').pop()}`,
+      data,
     };
   }
 

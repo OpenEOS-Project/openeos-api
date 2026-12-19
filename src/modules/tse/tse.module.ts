@@ -74,6 +74,8 @@ import { TseUnitService } from './tse-unit.service';
   ],
   exports: [
     TseSigningService,
+    TseExportService,
+    TseOutageService,
     TseStatusService,
     TseUnitService,
     TseConfig,

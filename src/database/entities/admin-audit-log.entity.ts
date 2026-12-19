@@ -83,6 +83,10 @@ export enum AdminAction {
   /** Kleinunternehmer ↔ umsatzsteuerpflichtig (nach Kassenabschluss, DSFinV-K Tz. 3). */
   VAT_STATUS_CHANGED = 'vat_status_changed',
   DSFINVK_EXPORTED = 'dsfinvk_exported',
+  /** Nachschau-Mappe (ZIP) heruntergeladen, mit Zeitraum und Dateien. */
+  NACHSCHAU_MAPPE_EXPORTED = 'nachschau_mappe_exported',
+  /** Verfahrensdokumentation (PDF-Vorlage) heruntergeladen. */
+  VERFAHRENSDOKUMENTATION_EXPORTED = 'verfahrensdokumentation_exported',
   // Bedienungen (bedienungen-plan.md §11)
   WAITER_CREATED = 'waiter_created',
   WAITER_UPDATED = 'waiter_updated',
