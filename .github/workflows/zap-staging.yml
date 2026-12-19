@@ -1,0 +1,90 @@
+name: ZAP baseline (staging)
+
+# Woechentlicher passiver Scan von Staging mit dem OWASP ZAP Baseline-Scan:
+# kurzer Spider (1 min, ohne Formulare abzuschicken), danach nur passive
+# Regeln auf den abgerufenen Antworten. Kein aktiver Scan, nie Produktion.
+# Ergebnis: Bericht als Artefakt (14 Tage) und Zahlen in der Zusammenfassung.
+# Blockiert nichts.
+#
+# Zeitlaeufe wirken erst, wenn diese Datei auf main liegt; Aenderungen an
+# dieser Datei werden im PR einmal ausgefuehrt.
+on:
+  schedule:
+    - cron: '17 2 * * 0'
+  workflow_dispatch:
+  pull_request:
+    branches: [dev]
+    paths: ['.github/workflows/zap-staging.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zap-staging
+  cancel-in-progress: false
+
+env:
+  ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+
+jobs:
+  baseline:
+    name: ZAP baseline (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - name: app
+            url: https://app.staging.openeos.de/login
+          - name: shop
+            url: https://shop.staging.openeos.de/
+          - name: api
+            url: https://api.staging.openeos.de/api/health
+          - name: landing
+            url: https://staging.openeos.de/
+    steps:
+      - name: Guard (staging only)
+        env:
+          URL: ${{ matrix.url }}
+        run: |
+          case "$URL" in
+            https://*staging.openeos.de/*) ;;
+            *) echo "::error::Nur Staging-Ziele erlaubt: $URL"; exit 1 ;;
+          esac
+
+      - name: ZAP baseline
+        env:
+          URL: ${{ matrix.url }}
+          NAME: ${{ matrix.name }}
+        run: |
+          mkdir -p wrk && chmod 777 wrk
+          # -I: Warnungen machen den Lauf nicht rot; -m 1: Spider 1 Minute;
+          # Formulare werden weder ausgewertet noch abgeschickt (Newsletter,
+          # Feedback). Exit-Code 1/2 = Funde, 3 = Fehler des Scans.
+          set +e
+          docker run --rm -v "$PWD/wrk:/zap/wrk:rw" "$ZAP_IMAGE" zap-baseline.py \
+            -t "$URL" -m 1 -I \
+            -r "zap-${NAME}.html" -J "zap-${NAME}.json" -w "zap-${NAME}.md" \
+            -z "-config spider.processform=false -config spider.postform=false"
+          rc=$?
+          set -e
+          [ "$rc" -ne 3 ] || { echo "::error::ZAP-Scan fehlgeschlagen ($URL)"; exit 1; }
+          {
+            echo "### ZAP baseline: ${NAME} (${URL})"
+            echo
+            echo "| Risiko | Regeln |"
+            echo "|---|---|"
+            jq -r '[.site[].alerts[]] | group_by(.riskdesc | split(" ")[0])
+                   | map("| \(.[0].riskdesc | split(" ")[0]) | \(length) |") | .[]' "wrk/zap-${NAME}.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zap-${{ matrix.name }}
+          path: wrk/zap-*
+          retention-days: 14
+          if-no-files-found: ignore

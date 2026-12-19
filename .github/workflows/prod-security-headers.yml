@@ -1,0 +1,140 @@
+name: Prod security headers
+
+# Taeglich, nur lesend: Sicherheits-Header, HTTPS-Weiterleitung und TLS der
+# Produktions-Hosts. Was heute da ist, gilt als Pflicht (Rueckschritt =
+# Fehler); was fehlt, aber empfohlen ist, steht nur in der Zusammenfassung.
+# Bei einem Rueckschritt oeffnet bzw. ergaenzt der Lauf ein Issue (Label
+# prod-monitoring); ist alles wieder gut, wird es geschlossen.
+#
+# Zeitlaeufe wirken erst, wenn diese Datei auf main liegt; Aenderungen an
+# dieser Datei werden im PR einmal ausgefuehrt (ohne Issue).
+on:
+  schedule:
+    - cron: '7 6 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [dev]
+    paths: ['.github/workflows/prod-security-headers.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prod-security-headers
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Headers and TLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check
+        id: check
+        env:
+          # Sobald TLS 1.0/1.1 ueberall abgeschaltet ist (Cloudflare: SSL/TLS →
+          # Edge Certificates → Minimum TLS Version), auf 'true' setzen: dann
+          # ist das Pflicht.
+          REQUIRE_TLS12: ${{ vars.PROD_REQUIRE_TLS12 || 'false' }}
+        run: |
+          set -uo pipefail
+          # host|URL|Pflicht-Header (Name=Muster, mit ; getrennt)
+          # Muster sind grep -Ei auf den Header-Wert.
+          checks=(
+            "app|https://app.openeos.de/login|content-security-policy=frame-ancestors 'none';x-content-type-options=nosniff;x-frame-options=deny;referrer-policy=.;permissions-policy=camera=\\(\\)"
+            "api|https://api.openeos.de/api/health|strict-transport-security=max-age=[1-9];content-security-policy=.;x-content-type-options=nosniff;x-frame-options=.;referrer-policy=."
+            "shop|https://shop.openeos.de/|"
+            "landing|https://openeos.de/|"
+            "docs|https://docs.openeos.de/|"
+          )
+          recommended="strict-transport-security content-security-policy x-content-type-options x-frame-options referrer-policy"
+          fail=0
+          report=report.md
+          {
+            echo "## Prod: Sicherheits-Header und TLS"
+            echo
+            echo "| Host | Pruefung | Ergebnis |"
+            echo "|---|---|---|"
+          } > "$report"
+          row() { echo "| $1 | $2 | $3 |" >> "$report"; }
+
+          for c in "${checks[@]}"; do
+            IFS='|' read -r name url required <<<"$c"
+            host=$(echo "$url" | sed -E 's#https://([^/]+).*#\1#')
+            headers=$(curl -sS -D - -o /dev/null --max-time 20 "$url" | tr -d '\r') || headers=""
+            status=$(echo "$headers" | awk 'NR==1 {print $2}')
+            if [ "$status" = 200 ]; then row "$name" "HTTPS" "✅ 200"; else row "$name" "HTTPS" "❌ ${status:-keine Antwort}"; fail=1; fi
+
+            # Pflicht-Header
+            IFS=';' read -ra req <<<"$required"
+            for r in "${req[@]}"; do
+              [ -n "$r" ] || continue
+              h=${r%%=*}; pat=${r#*=}
+              val=$(echo "$headers" | grep -i "^${h}:" | head -n1 | cut -d: -f2- | sed 's/^ *//')
+              if [ -n "$val" ] && echo "$val" | grep -Eqi -- "$pat"; then row "$name" "$h" "✅"; else row "$name" "$h" "❌ fehlt/geaendert"; fail=1; fi
+            done
+            # Empfohlen (nur Hinweis)
+            missing=""
+            for h in $recommended; do
+              echo "$headers" | grep -qi "^${h}:" || missing="$missing $h"
+            done
+            [ -z "$missing" ] || row "$name" "empfohlen" "ℹ️ fehlt:${missing}"
+            if echo "$headers" | grep -qi '^x-powered-by:'; then row "$name" "x-powered-by" "ℹ️ gesetzt (Empfehlung: entfernen)"; fi
+
+            # HTTP -> HTTPS
+            code=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 20 "http://${host}/") || code="000"
+            case "$code" in
+              30[178]\ https://*) row "$name" "HTTP→HTTPS" "✅ ${code%% *}" ;;
+              *) row "$name" "HTTP→HTTPS" "❌ $code"; fail=1 ;;
+            esac
+
+            # Zertifikat mindestens 14 Tage gueltig
+            end=$(echo | openssl s_client -connect "${host}:443" -servername "$host" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
+            if [ -n "$end" ]; then
+              days=$(( ( $(date -d "$end" +%s) - $(date +%s) ) / 86400 ))
+              if [ "$days" -ge 14 ]; then row "$name" "Zertifikat" "✅ noch $days Tage"; else row "$name" "Zertifikat" "❌ nur noch $days Tage"; fail=1; fi
+            else
+              row "$name" "Zertifikat" "❌ nicht lesbar"; fail=1
+            fi
+
+            # Alte TLS-Versionen abgelehnt, TLS 1.2 angeboten
+            for v in tls1 tls1_1; do
+              if echo | timeout 10 openssl s_client "-$v" -cipher 'DEFAULT@SECLEVEL=0' -connect "${host}:443" -servername "$host" 2>/dev/null | grep -q '^ *Protocol *: *TLSv1\(\.1\)\?$'; then
+                if [ "$REQUIRE_TLS12" = true ]; then row "$name" "$v" "❌ angenommen"; fail=1; else row "$name" "$v" "ℹ️ angenommen (Empfehlung: Mindestversion TLS 1.2)"; fi
+              fi
+            done
+            if echo | timeout 10 openssl s_client -tls1_2 -connect "${host}:443" -servername "$host" 2>/dev/null | grep -q 'Cipher is'; then :; else row "$name" "TLS 1.2" "❌ nicht verfuegbar"; fail=1; fi
+          done
+
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          echo "failed=$fail" >> "$GITHUB_OUTPUT"
+
+      - name: Open, update or close issue
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED: ${{ steps.check.outputs.failed }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Prod-Header-/TLS-Pruefung meldet einen Rueckschritt"
+          gh label create prod-monitoring --color B60205 --description "Automatische Prod-Pruefungen" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || true
+          issue=$(gh issue list -R "$GITHUB_REPOSITORY" --label prod-monitoring --state open --search "in:title \"$title\"" --json number -q '.[0].number // empty')
+          if [ "$FAILED" = 1 ]; then
+            body="Die taegliche Pruefung ist fehlgeschlagen: $RUN_URL (Details in der Zusammenfassung des Laufs)."
+            if [ -n "$issue" ]; then
+              gh issue comment "$issue" -R "$GITHUB_REPOSITORY" --body "$body"
+            else
+              gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --label prod-monitoring --body "$body"
+            fi
+            exit 1
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" -R "$GITHUB_REPOSITORY" --comment "Wieder in Ordnung: $RUN_URL"
+          fi
+
+      - name: Fail on regression (PR run)
+        if: github.event_name == 'pull_request' && steps.check.outputs.failed == '1'
+        run: exit 1
