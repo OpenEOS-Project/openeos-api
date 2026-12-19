@@ -16,7 +16,9 @@ export function deriveEncryptionKey(secret: string): Buffer {
  */
 export function encryptWithKey(key: Buffer, plaintext: string): string {
   const iv = crypto.randomBytes(IV_LENGTH);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, {
+    authTagLength: AUTH_TAG_LENGTH,
+  });
   const encrypted = Buffer.concat([
     cipher.update(plaintext, 'utf8'),
     cipher.final(),
@@ -29,7 +31,10 @@ export function decryptWithKey(key: Buffer, encryptedData: string): string {
   const iv = combined.subarray(0, IV_LENGTH);
   const authTag = combined.subarray(IV_LENGTH, IV_LENGTH + AUTH_TAG_LENGTH);
   const ciphertext = combined.subarray(IV_LENGTH + AUTH_TAG_LENGTH);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  // Feste Tag-Laenge: ein verkuerzter Tag wird abgelehnt statt akzeptiert.
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, {
+    authTagLength: AUTH_TAG_LENGTH,
+  });
   decipher.setAuthTag(authTag);
   return Buffer.concat([
     decipher.update(ciphertext),
