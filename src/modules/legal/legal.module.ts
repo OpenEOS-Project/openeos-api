@@ -50,6 +50,7 @@ import { TaxNotificationMandateService } from './tax-notification-mandate.servic
   ],
   exports: [
     LegalService,
+    LegalElsterService,
     BookingConfirmationService,
     TaxNotificationMandateService,
   ],
