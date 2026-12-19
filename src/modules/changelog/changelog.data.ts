@@ -17,11 +17,9 @@ import type { ChangelogEintrag } from './changelog.types';
 export const CHANGELOG: ChangelogEintrag[] = [
   // ---------------------------------------------------------------------
   // Newsletter-Themen (nach Release 2.0)
-  // RELEASE-DATUM: '2027-01-01' ist ein Platzhalter. Vor dem Merge bzw.
-  // der Promotion auf den tatsaechlichen Release-Tag setzen (JJJJ-MM-TT).
   // ---------------------------------------------------------------------
   {
-    datum: '2027-01-01',
+    datum: '2026-12-19',
     art: 'verbessert',
     titel: {
       de: 'Newsletter: du wählst die Themen',
@@ -1741,8 +1739,6 @@ export const CHANGELOG: ChangelogEintrag[] = [
  * Eintrag ohne Version da.
  */
 export const RELEASES: Record<string, string> = {
-  // RELEASE-DATUM/VERSION: Platzhalter fuer das Release nach 2.0 (Newsletter-Themen).
-  '2027-01-01': '2.1',
   '2026-12-18': '2.0',
   '2026-11-19': '1.8',
   '2026-10-29': '1.7',
