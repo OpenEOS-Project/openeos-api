@@ -1,6 +1,10 @@
 import { escapeHtml } from '../email/email-template';
 import { blocksToHtml } from './receipt-html';
-import { blocksToText, type ReceiptBlock } from './receipt-blocks';
+import {
+  blocksToText,
+  RECEIPT_ATTRIBUTION,
+  type ReceiptBlock,
+} from './receipt-blocks';
 
 /**
  * Beleg-Mail an einen Gast. Absender ist der Verein (Anzeigename), die
@@ -48,10 +52,11 @@ export function receiptMail(
   ]
     .filter(Boolean)
     .join(' &middot; ');
+  const attributionHtml = `<div style="font-family:${FONT};font-size:11px;color:#8a8f86;text-align:center;padding:10px 0 0"><a href="${escapeHtml(RECEIPT_ATTRIBUTION.url)}" style="color:#8a8f86;text-decoration:none">${escapeHtml(RECEIPT_ATTRIBUTION.text)}</a></div>`;
   const receipts = input.receipts
     .map(
       (blocks) =>
-        `<div style="border:1px solid #e3ded1;border-radius:8px;padding:16px 18px;margin:0 0 16px;background:#ffffff">${blocksToHtml(blocks, qrCid)}</div>`,
+        `<div style="border:1px solid #e3ded1;border-radius:8px;padding:16px 18px;margin:0 0 16px;background:#ffffff">${blocksToHtml(blocks, qrCid)}${attributionHtml}</div>`,
     )
     .join('');
   const html = `<!doctype html>
@@ -79,7 +84,9 @@ Den Beleg hat dir ${org} über OpenEOS geschickt. Deine E-Mail-Adresse wurde nur
     '',
     `Das PDF hängt an. Online bis ${until}: ${input.linkUrl}`,
     '',
-    ...input.receipts.map((blocks) => blocksToText(blocks) + '\n'),
+    ...input.receipts.map(
+      (blocks) => `${blocksToText(blocks)}\n${RECEIPT_ATTRIBUTION.text}\n`,
+    ),
     `Den Beleg hat dir ${input.organizationName} über OpenEOS geschickt. Deine E-Mail-Adresse wurde nur für diesen Versand verwendet und nicht gespeichert.`,
   ].join('\n');
   return { subject, html, text };

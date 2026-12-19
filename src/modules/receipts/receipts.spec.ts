@@ -189,6 +189,10 @@ describe('digital receipt document', () => {
     expect(mail.html).toContain('09.02.2027');
     expect(mail.html).toContain('nicht gespeichert');
     expect(mail.text).toContain('https://app.example/beleg/abc');
+    // OpenEOS-Hinweis unter jedem Beleg, immer (nicht abschaltbar).
+    expect(mail.html).toContain('Kasse: OpenEOS · openeos.de');
+    expect(mail.html).toContain('https://openeos.de/?utm_source=receipt');
+    expect(mail.text).toContain('Kasse: OpenEOS · openeos.de');
   });
 
   it('renders a PDF with one page per receipt', async () => {
@@ -200,6 +204,10 @@ describe('digital receipt document', () => {
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
     const pages = pdf.toString('latin1').match(/\/Type \/Page\b/g) ?? [];
     expect(pages).toHaveLength(2);
+    // Hinweis auf OpenEOS als Link unter jedem Beleg.
+    const links =
+      pdf.toString('latin1').match(/openeos\.de\/\?utm_source=receipt/g) ?? [];
+    expect(links).toHaveLength(2);
   });
 });
 

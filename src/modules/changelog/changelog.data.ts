@@ -16,6 +16,25 @@ import type { ChangelogEintrag, ChangelogVersionsArt } from './changelog.types';
  */
 export const CHANGELOG: ChangelogEintrag[] = [
   // ---------------------------------------------------------------------
+  // OpenEOS-Hinweis auf Belegen, Tischkarten und Kundenanzeige
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-19',
+    art: 'neu',
+    titel: {
+      de: 'Kleiner OpenEOS-Hinweis auf Bon, Tischkarte und Kundenanzeige',
+      en: 'Small OpenEOS note on receipts, table cards and the customer display',
+    },
+    kurz: {
+      de: 'Ganz unten steht jetzt klein „Kasse: OpenEOS · openeos.de“. Auf dem gedruckten Bon schaltest du das unter Drucker → Bon-Workflows → Kassenbon ab.',
+      en: 'At the very bottom there is now a small “POS: OpenEOS · openeos.de”. On printed receipts you switch it off under Printers → Print Workflows → Receipt.',
+    },
+    text: {
+      de: 'Als letzte Zeile steht jetzt klein und unauffällig „Kasse: OpenEOS · openeos.de“: auf gedruckten Belegen an Gäste (Kassenbon, Gegenbeleg, Pfand- und Wertmarkenbeleg, Bewirtungsbeleg), auf dem digitalen Beleg samt PDF und Mail, unter jeder Tischkarte mit QR-Code und am unteren Rand der Kundenanzeige. Der gedruckte Bon gehört deinem Verein: Unter Drucker → Bon-Workflows → Kassenbon schaltest du mit „OpenEOS-Hinweis auf dem Bon drucken“ den Hinweis für alle gedruckten Belege ab. Die Vorschau im Vorlagen-Editor zeigt, ob er gedruckt wird. Küchen- und Bestellbons bleiben ohne Hinweis.',
+      en: 'The last line now shows a small, unobtrusive “POS: OpenEOS · openeos.de”: on printed receipts for guests (receipt, refund, deposit and token receipts, hospitality receipt), on the digital receipt including PDF and email, under every table card with a QR code and at the bottom of the customer display. The printed receipt belongs to your club: under Printers → Print Workflows → Receipt you switch the note off for all printed receipts with “Print OpenEOS note on the receipt”. The preview in the template editor shows whether it is printed. Kitchen and order tickets stay without the note.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // Ende von „Alle Funktionen (Bestand)“ (nach Release 2.0)
   // ---------------------------------------------------------------------
   {

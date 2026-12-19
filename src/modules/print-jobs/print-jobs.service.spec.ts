@@ -21,7 +21,10 @@ const AGENT_DEVICE = 'agent-1';
  * jobs in memory so retry() and the reconnect replay can read back exactly
  * what createFromWorkflow()/create() persisted.
  */
-function setup(operatingMode: 'orders_only' | 'cashless' | 'full' = 'full') {
+function setup(
+  operatingMode: 'orders_only' | 'cashless' | 'full' = 'full',
+  settings: Record<string, unknown> = {},
+) {
   const jobs = new Map<string, PrintJob>();
   let seq = 0;
 
@@ -42,7 +45,7 @@ function setup(operatingMode: 'orders_only' | 'cashless' | 'full' = 'full') {
   const printerRepository = {
     manager: {
       findOne: jest.fn(() =>
-        Promise.resolve({ id: ORG, country: 'DE', operatingMode }),
+        Promise.resolve({ id: ORG, country: 'DE', operatingMode, settings }),
       ),
     },
     findOne: jest.fn(() =>
@@ -126,6 +129,58 @@ describe('PrintJobsService — Betriebsart „Nur Bons“', () => {
       );
     },
   );
+});
+
+describe('PrintJobsService — OpenEOS-Hinweis auf Belegen', () => {
+  const receiptPayload = { items: [], total: 3.5 };
+
+  it('sends the attribution on receipts by default', async () => {
+    const { service, sentEvent } = setup();
+    await service.createFromWorkflow(
+      ORG,
+      PRINTER,
+      null,
+      'o',
+      1,
+      receiptPayload,
+    );
+    await Promise.resolve();
+    expect(sentEvent().payload).toMatchObject({
+      openeos_attribution: 'Kasse: OpenEOS - openeos.de',
+    });
+  });
+
+  it('leaves it out when the organization switched it off', async () => {
+    const { service, sentEvent } = setup('full', {
+      receipt: { printAttribution: false },
+    });
+    await service.createFromWorkflow(
+      ORG,
+      PRINTER,
+      null,
+      'o',
+      1,
+      receiptPayload,
+    );
+    await Promise.resolve();
+    expect(sentEvent().payload).not.toHaveProperty('openeos_attribution');
+  });
+
+  it('never sends it on kitchen tickets', async () => {
+    const { service, sentEvent } = setup();
+    await service.createFromWorkflow(
+      ORG,
+      PRINTER,
+      null,
+      'o',
+      1,
+      kitchenPayload,
+      null,
+      'kitchen_ticket',
+    );
+    await Promise.resolve();
+    expect(sentEvent().payload).not.toHaveProperty('openeos_attribution');
+  });
 });
 
 describe('PrintJobsService template resolution', () => {
@@ -233,7 +288,11 @@ describe('PrintJobsService template resolution', () => {
       printerId: PRINTER,
       templateName: 'receipt',
       copies: 2,
-      payload: { ...receiptPayload, hide_prices: false },
+      payload: {
+        ...receiptPayload,
+        hide_prices: false,
+        openeos_attribution: 'Kasse: OpenEOS - openeos.de',
+      },
     });
 
     const stored = jobs.get(job.id) as PrintJob;

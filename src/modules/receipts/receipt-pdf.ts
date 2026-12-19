@@ -1,6 +1,6 @@
 import PDFDocument from 'pdfkit';
 import * as QRCode from 'qrcode';
-import type { ReceiptBlock } from './receipt-blocks';
+import { RECEIPT_ATTRIBUTION, type ReceiptBlock } from './receipt-blocks';
 
 /**
  * PDF eines oder mehrerer digitaler Belege: A4, je Beleg eine Seite, der
@@ -273,6 +273,19 @@ export async function renderReceiptPdf(
         }
       }
     }
+    // Kleiner Hinweis auf OpenEOS als letzte Zeile des Belegs.
+    ensure(20);
+    doc.y += 8;
+    doc
+      .font('Helvetica')
+      .fontSize(7.5)
+      .fillColor('#777777')
+      .text(safe(RECEIPT_ATTRIBUTION.text), LEFT, doc.y, {
+        width: COLUMN,
+        align: 'center',
+        link: RECEIPT_ATTRIBUTION.url,
+      });
+    doc.fillColor('#000000');
   }
   doc.end();
   return done;
