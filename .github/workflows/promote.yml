@@ -1,0 +1,554 @@
+name: Promote to production
+
+# Rolling Release: bringt den aktuellen Stand von dev nach Produktion,
+# Repository fuer Repository in fester Reihenfolge (api, web, shop, docs,
+# landing). Ablauf und Regeln: server-ops/RELEASE-ROLLING.md.
+#
+#  1. Vorpruefung: dev-CI gruen, Staging gesund, kein Fest verkauft gerade
+#     (Deploy-Schutz), main laesst sich vorspulen (fast-forward).
+#  2. Vor der API: Sicherung der Produktionsdatenbank auf dem Server.
+#  3. Je Repository: Tag vJJJJ.MM.TT[.N] auf den dev-Stand, main vorspulen,
+#     auf den Deploy-Lauf von main warten, Rauchtest, GitHub-Release.
+#  4. Bei einem Fehler: Abbruch, Zusammenfassung mit Rueckweg.
+#
+# Nur von Hand ("Run workflow"). Standard ist ein Probelauf (dry_run), der
+# nur prueft und den Plan zeigt.
+#
+# Benoetigt (siehe RELEASE-ROLLING.md → Einrichtung):
+#  - Schreibzugriff auf die fuenf Repositories: GitHub App (Variable
+#    RELEASE_APP_CLIENT_ID + Secret RELEASE_APP_PRIVATE_KEY) oder ersatzweise
+#    ein fine-grained Token im Secret RELEASE_TOKEN. Mit dem GITHUB_TOKEN
+#    ginge es nicht: Pushes damit starten keine Workflows (also kein Deploy),
+#    und es gilt nur fuer dieses Repository.
+#  - Die vorhandenen Deploy-Secrets (DEPLOY_HOST, DEPLOY_USER,
+#    DEPLOY_SSH_KEY, DEPLOY_PORT) fuer die Datenbanksicherung und
+#    DEPLOY_GUARD_TOKEN fuer den Deploy-Schutz.
+on:
+  workflow_dispatch:
+    inputs:
+      repos:
+        description: 'Repositories (Kurzname, Komma-getrennt; Reihenfolge ist immer api, web, shop, docs, landing)'
+        required: true
+        default: 'api,web,shop,docs,landing'
+        type: string
+      dry_run:
+        description: 'Probelauf: nur pruefen und den Plan zeigen'
+        required: true
+        default: true
+        type: boolean
+      force_hotfix:
+        description: 'Hotfix: auch waehrend ein Fest verkauft ausrollen (Deploy-Schutz uebergehen)'
+        required: false
+        default: false
+        type: boolean
+      reason:
+        description: 'Begruendung (Pflicht bei force_hotfix; steht im Release und in der Zusammenfassung)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+# Nie zwei Promotions gleichzeitig.
+concurrency:
+  group: promote-production
+  cancel-in-progress: false
+
+env:
+  ORG: OpenEOS-Project
+  STAGING_API: https://api.staging.openeos.de
+  PROD_API: https://api.openeos.de
+  # Anzahl automatischer Sicherungen (pre-JJJJ.MM.TT*-<sha>.dump), die auf
+  # dem Server bleiben. Sicherungen von Hand (andere Namen) bleiben unberuehrt.
+  BACKUP_KEEP: '10'
+  # Changelog-Eintraege der ersten Datumsversion: alles nach Release 2.0.
+  FIRST_ROLLING_SINCE: '2026-12-18'
+  # Checks, die rot sein duerfen, ohne die Promotion aufzuhalten: Berichte
+  # ueber bekannte Luecken in Abhaengigkeiten und Abbildern (security.yml,
+  # Image-Scan im Build). Die werden ueber Dependabot/PRs abgearbeitet.
+  NON_GATING_CHECKS: '^(pnpm audit \(prod\)|pip-audit \(runtime\)|Image scan \(Trivy\)|Container image \(Trivy.*\))$'
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      plan: ${{ steps.plan.outputs.plan }}
+      promote_api: ${{ steps.plan.outputs.promote_api }}
+      api_sha: ${{ steps.plan.outputs.api_sha }}
+    steps:
+      - name: Token
+        id: app-token
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ env.ORG }}
+          repositories: openeos-api,openeos-web,openeos-shop,openeos-docs,openeos-landing
+
+      - name: Check inputs
+        env:
+          FORCE: ${{ inputs.force_hotfix }}
+          REASON: ${{ inputs.reason }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          HAS_TOKEN: ${{ steps.app-token.outputs.token != '' || secrets.RELEASE_TOKEN != '' }}
+        run: |
+          if [ "$FORCE" = true ] && [ -z "${REASON// /}" ]; then
+            echo "::error::force_hotfix braucht eine Begruendung (reason)."
+            exit 1
+          fi
+          if [ "$HAS_TOKEN" != true ]; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "::warning::Kein Schreibzugriff eingerichtet (RELEASE_APP_CLIENT_ID/RELEASE_APP_PRIVATE_KEY oder RELEASE_TOKEN) — Probelauf geht, die echte Promotion nicht."
+            else
+              echo "::error::Kein Schreibzugriff eingerichtet: Variable RELEASE_APP_CLIENT_ID + Secret RELEASE_APP_PRIVATE_KEY (GitHub App) oder Secret RELEASE_TOKEN. Siehe RELEASE-ROLLING.md."
+              exit 1
+            fi
+          fi
+
+      - name: Plan (CI on dev, fast-forward, version)
+        id: plan
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN || github.token }}
+          REPOS_INPUT: ${{ inputs.repos }}
+        run: |
+          set -euo pipefail
+          order="api web shop docs landing"
+          wanted=" $(echo "$REPOS_INPUT" | tr ',;' '  ' | tr -s ' ' | tr '[:upper:]' '[:lower:]') "
+          for r in $wanted; do
+            case " $order " in *" $r "*) ;; *) echo "::error::Unbekanntes Repository: $r (erlaubt: $order)"; exit 1 ;; esac
+          done
+
+          today=$(TZ=Europe/Berlin date +%Y.%m.%d)
+          plan='[]'
+          failed=0
+          {
+            echo "## Promotion – Vorpruefung"
+            echo
+            echo "| Repository | main | dev | Commits | CI auf dev | Ergebnis |"
+            echo "|---|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          max_suffix=0
+          for r in $order; do
+            case "$wanted" in *" $r "*) ;; *) continue ;; esac
+            repo="openeos-$r"
+            dev=$(gh api "repos/$ORG/$repo/git/ref/heads/dev" -q .object.sha)
+            main=$(gh api "repos/$ORG/$repo/git/ref/heads/main" -q .object.sha)
+
+            # Datums-Tags von heute (auch .2, .3 …) in allen Repositories
+            # zaehlen: eine Promotion hat ueberall dieselbe Version.
+            for t in $(gh api "repos/$ORG/$repo/git/matching-refs/tags/v${today}" -q '.[].ref' | sed 's#refs/tags/##'); do
+              s=1
+              case "$t" in "v${today}") s=1 ;; "v${today}."*) s=${t##*.} ;; *) continue ;; esac
+              [ "$s" -gt "$max_suffix" ] && max_suffix=$s
+            done
+
+            cmp=$(gh api "repos/$ORG/$repo/compare/${main}...${dev}")
+            status=$(jq -r .status <<<"$cmp")
+            ahead=$(jq -r .ahead_by <<<"$cmp")
+            if [ "$status" = identical ] || [ "$status" = behind ]; then
+              note="nichts zu tun"
+              [ "$status" = behind ] && note="nichts zu tun (⚠️ main hat Commits, die dev fehlen – main nach dev mergen)"
+              echo "| $repo | \`${main::7}\` | \`${dev::7}\` | 0 | – | $note |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            if [ "$status" != ahead ]; then
+              echo "| $repo | \`${main::7}\` | \`${dev::7}\` | $ahead | – | ❌ main hat Commits, die dev fehlen ($status) – erst main nach dev mergen |" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+
+            # CI des dev-Stands: alle Check-Runs fertig und gruen (inkl.
+            # Staging-Deploy). Uebersprungene/neutrale Jobs zaehlen als gruen.
+            runs=$(gh api --paginate "repos/$ORG/$repo/commits/$dev/check-runs?per_page=100" -q '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv')
+            total=$(printf '%s\n' "$runs" | grep -c . || true)
+            pending=$(printf '%s\n' "$runs" | awk -F'\t' 'NF && $2 != "completed"' | cut -f1 | paste -sd, -)
+            bad=$(printf '%s\n' "$runs" | awk -F'\t' 'NF && $2 == "completed" && $3 !~ /^(success|skipped|neutral)$/' | cut -f1 \
+              | grep -Ev "$NON_GATING_CHECKS" | paste -sd, - || true)
+            info=$(printf '%s\n' "$runs" | awk -F'\t' 'NF && $2 == "completed" && $3 !~ /^(success|skipped|neutral)$/' | cut -f1 \
+              | grep -E "$NON_GATING_CHECKS" | paste -sd, - || true)
+            if [ "$total" -eq 0 ]; then
+              ci="❌ keine Checks"; failed=1
+            elif [ -n "$pending" ]; then
+              ci="⏳ laeuft: $pending"; failed=1
+            elif [ -n "$bad" ]; then
+              ci="❌ $bad"; failed=1
+            else
+              ci="✅ $total Checks"
+            fi
+            [ -n "$info" ] && ci="$ci (ℹ️ rot, aber nicht blockierend: $info)"
+            newest=$(jq -r '.commits[-1].commit.committer.date' <<<"$cmp")
+            echo "| $repo | \`${main::7}\` | \`${dev::7}\` | $ahead (neuester $newest) | $ci | $( [ "${ci:0:1}" = "✅" ] && echo "wird promotet" || echo "❌ blockiert" ) |" >> "$GITHUB_STEP_SUMMARY"
+            plan=$(jq -c --arg r "$r" --arg repo "$repo" --arg dev "$dev" --arg main "$main" --argjson ahead "$ahead" \
+              '. + [{short: $r, repo: $repo, sha: $dev, prev: $main, ahead: $ahead}]' <<<"$plan")
+          done
+
+          if [ "$max_suffix" -eq 0 ]; then version="$today"; else version="${today}.$((max_suffix + 1))"; fi
+          {
+            echo
+            echo "**Version:** \`v${version}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          {
+            echo "version=$version"
+            echo "plan=$plan"
+            echo "promote_api=$(jq -r 'any(.[]; .short == "api")' <<<"$plan")"
+            echo "api_sha=$(jq -r '(.[] | select(.short == "api") | .sha) // ""' <<<"$plan")"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::Vorpruefung fehlgeschlagen (siehe Zusammenfassung)."
+            exit 1
+          fi
+          if [ "$(jq length <<<"$plan")" -eq 0 ]; then
+            echo "::notice::Nichts zu promoten – main entspricht ueberall dev."
+          fi
+
+      - name: Staging health
+        env:
+          PLAN: ${{ steps.plan.outputs.plan }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN || github.token }}
+        run: |
+          set -uo pipefail
+          failed=0
+          check() { # url, erwarteter Status
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -L "$1") || code=000
+            if [ "$code" = "$2" ]; then echo "| $1 | $code | ✅ |"; else echo "| $1 | $code | ❌ erwartet $2 |"; failed=1; fi
+          }
+          {
+            echo
+            echo "### Staging"
+            echo
+            echo "| URL | HTTP | |"
+            echo "|---|---|---|"
+            body=$(curl -sS --max-time 20 "$STAGING_API/api/health" || true)
+            st=$(jq -r '(.data // .).status // empty' <<<"$body" 2>/dev/null || true)
+            ver=$(jq -r '(.data // .).version // empty' <<<"$body" 2>/dev/null || true)
+            if [ "$st" = ok ]; then echo "| $STAGING_API/api/health | ok | ✅ Version $ver |"; else echo "| $STAGING_API/api/health | ${st:-?} | ❌ |"; failed=1; fi
+            check https://app.staging.openeos.de/login 200
+            check https://shop.staging.openeos.de/ 200
+            check https://staging.openeos.de/ 200
+            check https://docs.staging.openeos.de/ 200
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Laeuft auf Staging wirklich der dev-Stand der API? Der Build auf
+          # dev setzt APP_VERSION=1.0.<Laufnummer>.
+          api_sha=$(jq -r '(.[] | select(.short == "api") | .sha) // ""' <<<"$PLAN")
+          if [ -n "$api_sha" ]; then
+            run=$(gh api "repos/$ORG/openeos-api/actions/workflows/build-push.yml/runs?head_sha=$api_sha&event=push&branch=dev" -q '.workflow_runs[0].run_number // empty')
+            if [ -n "$run" ] && [ "$ver" != "1.0.$run" ]; then
+              echo "::error::Staging-API meldet Version $ver, der dev-Stand ${api_sha::7} waere 1.0.$run – Staging-Deploy pruefen."
+              failed=1
+            fi
+          fi
+          exit "$failed"
+
+      - name: Deploy guard (no event selling)
+        env:
+          GUARD_TOKEN: ${{ secrets.DEPLOY_GUARD_TOKEN }}
+          GUARD_URL: ${{ vars.DEPLOY_GUARD_URL }}
+          FORCE: ${{ inputs.force_hotfix }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -uo pipefail
+          url="${GUARD_URL:-$PROD_API/api/internal/deploy-guard}"
+          if [ -z "$GUARD_TOKEN" ]; then
+            echo "::warning::DEPLOY_GUARD_TOKEN fehlt – Deploy-Schutz nicht geprueft."
+            exit 0
+          fi
+          code=$(curl -sS -o body.json -w '%{http_code}' --max-time 20 \
+            -H "Authorization: Bearer ${GUARD_TOKEN}" "${url}?windowMinutes=30") || code=000
+          busy=$(jq -r '(.data // .).busy' body.json 2>/dev/null || echo "?")
+          rm -f body.json
+          if [ "$code" = 200 ] && [ "$busy" = false ]; then
+            echo "Deploy-Schutz: kein Fest aktiv." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          msg="Deploy-Schutz: HTTP $code, busy=$busy"
+          if [ "$FORCE" = true ]; then
+            echo "::warning::$msg – uebergangen (Hotfix: $REASON)."
+            echo "⚠️ $msg – **Hotfix**, Begruendung: $REASON" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error::$msg – gerade verkauft eine Veranstaltung (oder der Schutz ist nicht erreichbar). Spaeter erneut starten; nur fuer echte Hotfixes force_hotfix mit Begruendung."
+          echo "❌ $msg" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+  backup:
+    name: Back up production database
+    needs: preflight
+    if: ${{ !inputs.dry_run && needs.preflight.outputs.promote_api == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Determine SSH port
+        id: ssh-port
+        run: echo "port=${DEPLOY_PORT:-22}" >> "$GITHUB_OUTPUT"
+        env:
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+
+      # Das Sicherungsverzeichnis gehoert root (700); der Deploy-Nutzer ist in
+      # der docker-Gruppe und schreibt ueber einen Wegwerf-Container mit dem
+      # ohnehin vorhandenen Postgres-Abbild. pg_dump liest nur.
+      - name: pg_dump via SSH
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          API_SHA: ${{ needs.preflight.outputs.api_sha }}
+          BACKUP_KEEP: ${{ env.BACKUP_KEEP }}
+          BACKUP_DIR: ${{ vars.BACKUP_DIR || '/srv/docker/openeos-api/backups' }}
+          DB_CONTAINER: ${{ vars.PROD_DB_CONTAINER || 'openeos-postgres' }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ steps.ssh-port.outputs.port }}
+          command_timeout: 15m
+          envs: RELEASE_VERSION,API_SHA,BACKUP_KEEP,BACKUP_DIR,DB_CONTAINER
+          script: |
+            set -euo pipefail
+            name="pre-${RELEASE_VERSION}-${API_SHA:0:7}.dump"
+            pg_image=$(docker inspect -f '{{.Config.Image}}' "$DB_CONTAINER")
+            docker exec "$DB_CONTAINER" pg_dump -U openeos -d openeos -Fc \
+              | docker run --rm -i --network none -v "$BACKUP_DIR:/backups" --entrypoint sh "$pg_image" -c '
+                  set -eu
+                  umask 077
+                  f="/backups/$1"
+                  cat > "$f.part"
+                  [ -s "$f.part" ] || { echo "Sicherung leer" >&2; rm -f "$f.part"; exit 1; }
+                  pg_restore --list "$f.part" > /dev/null
+                  mv "$f.part" "$f"
+                  chmod 600 "$f"
+                  ls -1t /backups/pre-20[0-9][0-9].[0-1][0-9].[0-3][0-9]*-*.dump 2>/dev/null \
+                    | tail -n +$(( $2 + 1 )) | xargs -r rm -f
+                  ls -l "$f"
+                ' sh "$name" "$BACKUP_KEEP"
+            echo "Sicherung: $BACKUP_DIR/$name"
+
+  promote:
+    name: Promote
+    needs: [preflight, backup]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.preflight.result == 'success' && (needs.backup.result == 'success' || needs.backup.result == 'skipped') && needs.preflight.outputs.plan != '[]' }}
+    runs-on: ubuntu-latest
+    # Der Deploy-Schutz in den Deploy-Laeufen wartet bis zu 90 min je Repository.
+    timeout-minutes: 360
+    steps:
+      - name: Token
+        id: app-token
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ env.ORG }}
+          repositories: openeos-api,openeos-web,openeos-shop,openeos-docs,openeos-landing
+
+      - name: Promote, deploy, smoke test, release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN }}
+          PLAN: ${{ needs.preflight.outputs.plan }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+          FORCE: ${{ inputs.force_hotfix }}
+          REASON: ${{ inputs.reason }}
+          BACKUP_DONE: ${{ needs.backup.result == 'success' }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          done_list=""
+          sum() { echo "$*" >> "$GITHUB_STEP_SUMMARY"; }
+
+          workflow_of() {
+            case "$1" in
+              api) echo build-push.yml ;;
+              web) echo docker-build.yml ;;
+              shop) echo build-deploy.yaml ;;
+              docs) echo deploy.yml ;;
+              landing) echo build-deploy.yaml ;;
+            esac
+          }
+
+          rollback_hint() { # repo, short, prev
+            local repo=$1 prev=$3
+            sum ""
+            sum "#### Rueckweg ${repo}"
+            sum '```bash'
+            sum "# Auf dem Server (Abbild vor diesem Deploy):"
+            sum "docker tag ghcr.io/openeos-project/${repo}:pre-${VERSION} ghcr.io/openeos-project/${repo}:latest"
+            sum "openeos-rollout /srv/docker/${repo} <dienst>    # bzw. docker compose up -d <dienst>"
+            sum "# main zeigt weiter auf den neuen Stand; zuruecksetzen nur bewusst:"
+            sum "#   git push --force-with-lease=main origin ${prev}:refs/heads/main"
+            sum '```'
+            if [ "$2" = api ] && [ "$BACKUP_DONE" = true ]; then
+              sum "Datenbank: Sicherung \`/srv/docker/openeos-api/backups/pre-${VERSION}-<sha>.dump\` (nur bei Bedarf und nach Absprache zuruecklesen; Migrationen sind expand/contract, der alte Code laeuft in der Regel auf dem neuen Schema)."
+            fi
+          }
+
+          fail() { # repo, short, prev, pushed, message
+            echo "::error::$5"
+            sum ""
+            sum "### ❌ Abbruch bei $1"
+            sum ""
+            sum "$5"
+            if [ "$4" = true ]; then
+              rollback_hint "$1" "$2" "$3"
+            else
+              # main wurde nicht bewegt: Tag wieder entfernen.
+              gh api -X DELETE "repos/$ORG/$1/git/refs/tags/$tag" >/dev/null 2>&1 || true
+              sum "main von $1 ist unveraendert; Tag $tag entfernt."
+            fi
+            sum ""
+            sum "Bereits promotet: ${done_list:-nichts}. Nicht mehr versucht: alle folgenden Repositories."
+            exit 1
+          }
+
+          smoke() { # short -> 0/1, schreibt Tabelle
+            local ok=0
+            check() {
+              local code
+              code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -L "$1") || code=000
+              if [ "$code" = 200 ]; then sum "| $1 | 200 | ✅ |"; else sum "| $1 | $code | ❌ |"; ok=1; fi
+            }
+            sum ""
+            sum "| Rauchtest | HTTP | |"
+            sum "|---|---|---|"
+            case "$1" in
+              api)
+                # Neue Version wirklich live? (APP_VERSION = Datumsversion)
+                local body st ver
+                for _ in $(seq 1 12); do
+                  body=$(curl -sS --max-time 20 "$PROD_API/api/health" || true)
+                  ver=$(jq -r '(.data // .).version // empty' <<<"$body" 2>/dev/null || true)
+                  [ "$ver" = "$VERSION" ] && break
+                  sleep 10
+                done
+                st=$(jq -r '(.data // .).status // empty' <<<"$body" 2>/dev/null || true)
+                if [ "$st" = ok ] && [ "$ver" = "$VERSION" ]; then sum "| $PROD_API/api/health | ok | ✅ $ver |"; else sum "| $PROD_API/api/health | ${st:-?} | ❌ Version ${ver:-?}, erwartet $VERSION |"; ok=1; fi
+                local n
+                n=$(curl -sS --max-time 20 "$PROD_API/api/public/changelog" | jq -r '(.data.entries // []) | length' 2>/dev/null || echo 0)
+                if [ "${n:-0}" -gt 0 ]; then sum "| $PROD_API/api/public/changelog | 200 | ✅ $n Eintraege |"; else sum "| $PROD_API/api/public/changelog | ? | ❌ leer |"; ok=1; fi
+                ;;
+              web) check https://app.openeos.de/login; check https://app.openeos.de/ ;;
+              shop) check https://shop.openeos.de/ ;;
+              docs) check https://docs.openeos.de/; check https://docs.openeos.de/selbst-betreiben/betrieb; check https://docs.openeos.de/sitemap.xml ;;
+              landing) check https://openeos.de/; check https://openeos.de/changelog; check https://openeos.de/tse; check https://openeos.de/sitemap.xml ;;
+            esac
+            return $ok
+          }
+
+          # Vorheriges Release (fuer Changelog und Commit-Liste).
+          prev_tag=$(gh api "repos/$ORG/openeos-api/git/matching-refs/tags/v20" -q '.[].ref' | sed 's#refs/tags/##' | grep -vx "$tag" | sort -V | tail -n1 || true)
+          if [ -n "$prev_tag" ]; then
+            since=$(echo "${prev_tag#v}" | cut -d. -f1-3 | tr . -)
+          else
+            since="$FIRST_ROLLING_SINCE"
+          fi
+
+          sum "## Promotion ${tag}"
+          [ "$FORCE" = true ] && sum "⚠️ **Hotfix** (Deploy-Schutz uebergangen): ${REASON}"
+
+          while IFS= read -r row; do
+            short=$(jq -r .short <<<"$row"); repo=$(jq -r .repo <<<"$row")
+            sha=$(jq -r .sha <<<"$row"); prev=$(jq -r .prev <<<"$row")
+            wf=$(workflow_of "$short")
+            sum ""
+            sum "### ${repo} \`${prev::7}\` → \`${sha::7}\`"
+
+            # Hat sich dev seit der Vorpruefung bewegt? Dann nicht ungeprueft mitnehmen.
+            now=$(gh api "repos/$ORG/$repo/git/ref/heads/dev" -q .object.sha)
+            [ "$now" = "$sha" ] || fail "$repo" "$short" "$prev" false "dev von $repo hat sich seit der Vorpruefung bewegt (${sha::7} → ${now::7}). Neu starten."
+
+            # 1. Tag vor dem Push: der Build auf main liest ihn als Version.
+            if existing=$(gh api "repos/$ORG/$repo/git/ref/tags/$tag" -q .object.sha 2>/dev/null); then
+              [ "$existing" = "$sha" ] || fail "$repo" "$short" "$prev" false "Tag $tag existiert in $repo schon auf ${existing::7}."
+            else
+              gh api -X POST "repos/$ORG/$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" >/dev/null \
+                || fail "$repo" "$short" "$prev" false "Tag $tag in $repo konnte nicht angelegt werden."
+            fi
+
+            # 2. main vorspulen (force=false: GitHub lehnt alles ab, was kein fast-forward ist).
+            started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            gh api -X PATCH "repos/$ORG/$repo/git/refs/heads/main" -f sha="$sha" -F force=false >/dev/null \
+              || fail "$repo" "$short" "$prev" false "main von $repo liess sich nicht auf ${sha::7} vorspulen."
+            sum "- main → \`${sha::7}\`, Tag \`$tag\`"
+
+            # 3. Deploy-Lauf finden und abwarten.
+            run_id=""
+            for _ in $(seq 1 30); do
+              run_id=$(gh api "repos/$ORG/$repo/actions/workflows/$wf/runs?head_sha=$sha&branch=main&event=push&per_page=5" -q '.workflow_runs[0].id // empty')
+              [ -n "$run_id" ] && break
+              sleep 10
+            done
+            [ -n "$run_id" ] || fail "$repo" "$short" "$prev" true "Kein Lauf von $wf auf main fuer ${sha::7} gefunden."
+
+            if [ "$FORCE" = true ]; then
+              # Hotfix: der Push-Lauf wuerde am Deploy-Schutz warten. Abbrechen
+              # und denselben Stand per "Run workflow" mit force=true bauen.
+              gh run cancel "$run_id" -R "$ORG/$repo" >/dev/null 2>&1 || true
+              sleep 15
+              gh workflow run "$wf" -R "$ORG/$repo" --ref main -f force=true
+              run_id=""
+              for _ in $(seq 1 30); do
+                run_id=$(gh api "repos/$ORG/$repo/actions/workflows/$wf/runs?head_sha=$sha&branch=main&event=workflow_dispatch&created=%3E%3D${started}&per_page=5" -q '.workflow_runs[0].id // empty')
+                [ -n "$run_id" ] && break
+                sleep 10
+              done
+              [ -n "$run_id" ] || fail "$repo" "$short" "$prev" true "Hotfix-Lauf von $wf fuer ${sha::7} nicht gefunden."
+            fi
+            url="https://github.com/$ORG/$repo/actions/runs/$run_id"
+            sum "- Deploy-Lauf: $url"
+
+            while :; do
+              st=$(gh api "repos/$ORG/$repo/actions/runs/$run_id" -q '.status + " " + (.conclusion // "")')
+              case "$st" in completed*) break ;; esac
+              sleep 30
+            done
+            conclusion=${st#completed }
+            deploy=$(gh api "repos/$ORG/$repo/actions/runs/$run_id/jobs?per_page=100" -q '.jobs[] | select(.name == "Deploy to production") | .conclusion' | head -n1)
+            if [ "$conclusion" != success ] || [ "$deploy" != success ]; then
+              fail "$repo" "$short" "$prev" true "Deploy-Lauf von $repo: Lauf=$conclusion, Deploy-Job=${deploy:-fehlt} ($url)."
+            fi
+
+            # 4. Rauchtest.
+            smoke "$short" || fail "$repo" "$short" "$prev" true "Rauchtest von $repo fehlgeschlagen."
+
+            # 5. Release mit Notizen: Changelog (oeffentlich, seit dem letzten
+            #    Release) und die Commits dieses Repositories.
+            notes=$(mktemp)
+            {
+              echo "Produktion seit $(TZ=Europe/Berlin date '+%d.%m.%Y %H:%M') Uhr."
+              [ "$FORCE" = true ] && echo && echo "**Hotfix:** ${REASON}"
+              echo
+              echo "## Was ist neu"
+              echo
+              curl -sS --max-time 20 "$PROD_API/api/public/changelog?since=$since" \
+                | jq -r '(.data.entries // [])
+                    | if length == 0 then "_Keine neuen Changelog-Eintraege._"
+                      else map("- **\(.titel.de)** (\(.datum)): \((.kurz // .text).de)") | join("\n") end' \
+                || echo "_Changelog nicht abrufbar._"
+              echo
+              echo "## Commits in ${repo}"
+              echo
+              gh api "repos/$ORG/$repo/compare/${prev}...${sha}" \
+                -q '.commits[] | select((.parents | length) < 2) | "- \(.sha[0:7]) \(.commit.message | split("\n")[0])"' | tail -n 200
+              echo
+              echo "Vollstaendig: https://github.com/$ORG/$repo/compare/${prev::7}...${tag}"
+              echo
+              echo "## Abbild"
+              echo
+              echo "\`ghcr.io/openeos-project/${repo}:${VERSION}\` (auch \`:latest\`)"
+            } > "$notes"
+            gh release create "$tag" -R "$ORG/$repo" --verify-tag --title "OpenEOS ${VERSION}" --notes-file "$notes" >/dev/null \
+              || echo "::warning::Release $tag in $repo konnte nicht angelegt werden (Deploy ist durch)."
+            sum "- ✅ live, Release: https://github.com/$ORG/$repo/releases/tag/$tag"
+            done_list="${done_list:+$done_list, }$repo"
+          done < <(jq -c '.[]' <<<"$PLAN")
+
+          sum ""
+          sum "### ✅ Fertig: ${done_list}"
+          sum ""
+          sum "Rueckweg je Repository: \`docker tag ghcr.io/openeos-project/<repo>:pre-${VERSION} ghcr.io/openeos-project/<repo>:latest\` und den Dienst neu starten (siehe RELEASE-ROLLING.md)."
