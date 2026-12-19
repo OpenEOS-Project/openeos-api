@@ -1,5 +1,6 @@
 import {
   buildSettlementTotals,
+  buildTrainingFigures,
   methodGroup,
   settlementIsEmpty,
   settlementIsTrainingOnly,
@@ -306,5 +307,115 @@ describe('Bedienungen: Frist bis zur Anonymisierung', () => {
         periods,
       ),
     ).toBeNull();
+  });
+});
+
+describe('Kellnerabrechnung: Trainingszahlen (Testmodus, Demo)', () => {
+  const trainingInput = input({
+    payments: [
+      {
+        method: 'test_cash',
+        isTest: true,
+        deviceId: 'a',
+        deviceName: 'Theke',
+        count: 3,
+        amount: '24.50',
+        tip: '1.50',
+      },
+      {
+        method: 'test_card',
+        isTest: true,
+        deviceId: 'a',
+        deviceName: 'Theke',
+        count: 2,
+        amount: 18,
+        tip: 0.6,
+      },
+    ],
+    taken: [{ isTest: true, orders: 5, discounts: 0 }],
+    items: [{ isTest: true, items: 9, revenue: 42.5 }],
+  });
+
+  it('keeps test bookings out of the real figures', () => {
+    const totals = buildSettlementTotals(trainingInput);
+    expect(totals.payments?.total.amount).toBe(0);
+    expect(totals.cashExpected).toBe(0);
+    expect(totals.tips).toBe(0);
+    expect(totals.trainingFigures).toBeUndefined();
+    expect(settlementIsTrainingOnly(totals)).toBe(true);
+  });
+
+  it('shows the test bookings as training figures: test cash as cash, test card as card', () => {
+    const totals = buildTrainingFigures(trainingInput);
+    expect(totals.trainingFigures).toBe(true);
+    expect(totals.payments?.cash).toEqual({ count: 3, amount: 24.5 });
+    expect(totals.payments?.card).toEqual({ count: 2, amount: 18 });
+    expect(totals.payments?.other).toEqual({ count: 0, amount: 0 });
+    expect(totals.tips).toBe(2.1);
+    expect(totals.cashExpected).toBe(24.5);
+    expect(totals.cashByDevice).toEqual([
+      { deviceId: 'a', deviceName: 'Theke', amount: 24.5 },
+    ]);
+    expect(totals.taken).toEqual({
+      orders: 5,
+      items: 9,
+      revenue: 42.5,
+      discounts: 0,
+    });
+    // Die Zaehler der Testbuchungen bleiben erhalten.
+    expect(totals.training).toEqual({ orders: 5, payments: 5, amount: 42.5 });
+    // Bleibt Training: nie eine echte Abrechnung.
+    expect(settlementIsTrainingOnly(totals)).toBe(true);
+    expect(settlementIsEmpty(totals)).toBe(false);
+  });
+
+  it('ignores real bookings in training figures', () => {
+    const totals = buildTrainingFigures(
+      input({
+        payments: [
+          ...trainingInput.payments,
+          {
+            method: 'cash',
+            isTest: false,
+            deviceId: 'a',
+            deviceName: 'Theke',
+            count: 1,
+            amount: 100,
+            tip: 0,
+          },
+        ],
+      }),
+    );
+    expect(totals.payments?.cash.amount).toBe(24.5);
+  });
+
+  it('prints a training interim statement as training', () => {
+    const totals = buildTrainingFigures(trainingInput);
+    const data = summaryPrintData(
+      {
+        subject: {
+          kind: 'waiter',
+          id: 'w',
+          waiterId: 'w',
+          userId: null,
+          name: 'Anna',
+          shortName: null,
+          color: null,
+          anonymized: false,
+        },
+        eventId: 'e',
+        eventName: 'Sommerfest',
+        periodFrom: null,
+        periodTo: new Date('2026-07-11T18:30:00Z'),
+        totals,
+        openTables: [],
+        wallet: false,
+        lastSettlement: null,
+        empty: false,
+      },
+      'Theke',
+    );
+    expect(data.is_test).toBe(true);
+    expect(data.cash_expected).toBe(24.5);
   });
 });

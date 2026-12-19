@@ -8,8 +8,12 @@ import {
   IsNotEmpty,
   IsUUID,
   IsBoolean,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { EventVenueDto } from './event-venue.dto';
 
 export class CreateEventDto {
   @ApiProperty({ example: 'Sommerfest 2024', description: 'Name des Events' })
@@ -55,11 +59,24 @@ export class CreateEventDto {
 
   @ApiPropertyOptional({
     example: { allowOnlineOrders: true, requireTableNumber: false },
-    description: 'Event-Einstellungen',
+    description:
+      'Event-Einstellungen. `settings.sales.earlyStartHours` ist veraltet und wird ignoriert: echte Verkäufe beginnen immer 12 Stunden vor dem ersten Geschäftstag.',
   })
   @IsOptional()
   @IsObject()
   settings?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    type: EventVenueDto,
+    nullable: true,
+    description:
+      'Abweichender Festort (Betriebsstätte für die Mitteilung nach § 146a Abs. 4 AO): Name und Anschrift. `null` = an der Anschrift der Organisation. Ohne Angabe übernimmt eine Vorlage (`copyFromEventId`) ihren Festort.',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @ValidateNested()
+  @Type(() => EventVenueDto)
+  venue?: EventVenueDto | null;
 
   @ApiPropertyOptional({
     type: String,

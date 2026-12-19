@@ -24,13 +24,17 @@ function windowFor(
     {
       startDate: start,
       endDate: end,
-      settings:
-        options.earlyStartHours === undefined
-          ? {}
-          : { sales: { earlyStartHours: options.earlyStartHours } },
+      settings: {},
     },
     { timezone: TZ, usesCloudTse: options.usesCloudTse ?? false },
-    DEFAULT_EVENT_PHASE_SETTINGS,
+    // Der Vorlauf ist im Betrieb fest 12 Stunden; hier nur, um den Zweig
+    // „Verkaufsstart am Morgen“ von scheduleFor zu pruefen.
+    options.earlyStartHours === undefined
+      ? DEFAULT_EVENT_PHASE_SETTINGS
+      : {
+          ...DEFAULT_EVENT_PHASE_SETTINGS,
+          earlyStartHours: options.earlyStartHours,
+        },
   );
   if (!window) throw new Error('no window');
   return window;

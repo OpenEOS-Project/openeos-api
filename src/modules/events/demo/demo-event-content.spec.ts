@@ -16,12 +16,10 @@ describe('demo event content', () => {
         expect(categories.has(product.category)).toBe(true);
         expect(product.price).toBeGreaterThan(0);
         expect(product.name.length).toBeGreaterThanOrEqual(2);
-        if (product.icon) {
-          expect(product.icon).toMatch(PRODUCT_ICON_PATTERN);
-          expect(posIcons.has(product.icon.replace('pos-icon:', ''))).toBe(
-            true,
-          );
-        }
+        // Jedes Produkt hat ein Bild (Kasse, Verwaltung und Shop).
+        expect(product.icon).toMatch(/^pos-icon:/);
+        expect(product.icon).toMatch(PRODUCT_ICON_PATTERN);
+        expect(posIcons.has(product.icon!.replace('pos-icon:', ''))).toBe(true);
         for (const group of product.options ?? []) {
           expect(group.options.length).toBeGreaterThan(0);
         }
