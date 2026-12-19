@@ -73,10 +73,9 @@ function order(
 describe('Wertmarken: operating mode (Steuerberater Frage 13, AEAO 1.2)', () => {
   afterEach(() => resetTseStatus());
 
-  it('only „Alle Funktionen“; Germany needs an active Cloud-TSE, also for legacy orgs', () => {
+  it('only „Alle Funktionen“; Germany needs an active Cloud-TSE', () => {
     const de = { country: 'DE', operatingMode: 'full' };
     expect(isTokensAllowed(de)).toBe(false);
-    expect(isTokensAllowed({ ...de, operatingModeLegacy: true })).toBe(false);
     expect(isTokensAllowed({ country: 'AT', operatingMode: 'full' })).toBe(
       true,
     );

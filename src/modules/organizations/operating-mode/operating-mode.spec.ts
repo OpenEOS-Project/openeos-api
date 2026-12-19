@@ -66,7 +66,6 @@ const clubAdmin = {
 interface OrgState {
   country: string | null;
   operatingMode: 'orders_only' | 'cashless' | 'full';
-  operatingModeLegacy: boolean;
 }
 
 /** Organisation, Verlauf und Admin-Protokoll im Speicher. */
@@ -87,7 +86,6 @@ function setup(
     createdAt: new Date('2026-05-01T10:00:00Z'),
     country: 'DE',
     operatingMode: 'full',
-    operatingModeLegacy: true,
     operatingModeSince: new Date('2026-05-01T10:00:00Z'),
     ...state,
     settings: {
@@ -112,13 +110,11 @@ function setup(
           {
             country: stored.country,
             operating_mode: stored.operatingMode,
-            operating_mode_legacy: stored.operatingModeLegacy,
             operating_mode_since: stored.operatingModeSince,
           },
         ]);
       }
       stored.operatingMode = params[1] as Organization['operatingMode'];
-      stored.operatingModeLegacy = false;
       stored.operatingModeSince = params[2] as Date;
       return Promise.resolve([]);
     }),
@@ -224,7 +220,7 @@ async function responseOf(call: Promise<unknown>): Promise<unknown> {
 }
 
 describe('OperatingModeService — switch by the club (admins)', () => {
-  it('DE legacy → cashless: clears legacy, logs history and audit, notifies the tills', async () => {
+  it('DE full → cashless: logs history and audit, notifies the tills', async () => {
     const t = setup();
     const state = await t.service.setByMember(ORG_ID, 'cashless', clubAdmin, {
       ipAddress: '203.0.113.7',
@@ -233,18 +229,16 @@ describe('OperatingModeService — switch by the club (admins)', () => {
 
     expect(state).toMatchObject({
       operatingMode: 'cashless',
-      operatingModeLegacy: false,
       cashAllowed: false,
       pricesVisible: true,
       certificateAvailable: true,
     });
     expect(t.stored).toMatchObject({
       operatingMode: 'cashless',
-      operatingModeLegacy: false,
     });
     expect(t.history[0]).toMatchObject({
       organizationId: ORG_ID,
-      fromMode: 'full_legacy',
+      fromMode: 'full',
       toMode: 'cashless',
       reason: null,
       bySupport: false,
@@ -257,7 +251,7 @@ describe('OperatingModeService — switch by the club (admins)', () => {
       adminUserId: 'user-1',
       organizationId: ORG_ID,
       details: {
-        before: { operatingMode: 'full_legacy' },
+        before: { operatingMode: 'full' },
         after: { operatingMode: 'cashless' },
         bySupport: false,
       },
@@ -268,7 +262,7 @@ describe('OperatingModeService — switch by the club (admins)', () => {
   });
 
   it('DE: back to full without TSE is allowed — cash stays blocked until a TSE is active', async () => {
-    const t = setup({ operatingMode: 'cashless', operatingModeLegacy: false });
+    const t = setup({ operatingMode: 'cashless' });
     const before = await t.service.getForMember(ORG_ID, clubAdmin);
     expect(before.options.find((o) => o.mode === 'full')).toEqual({
       mode: 'full',
@@ -299,7 +293,7 @@ describe('OperatingModeService — switch by the club (admins)', () => {
 
   it('DE: Cloud-TSE coming soon — full is selectable anyway (cash follows the TSE)', async () => {
     const t = setup(
-      { operatingMode: 'cashless', operatingModeLegacy: false },
+      { operatingMode: 'cashless' },
       { tse: { paidEvent: false, comingSoon: true } },
     );
     const view = await t.service.getForMember(ORG_ID, clubAdmin);
@@ -315,7 +309,7 @@ describe('OperatingModeService — switch by the club (admins)', () => {
 
   it('DE: full without TSE is allowed with a paid event — the Cloud-TSE follows automatically', async () => {
     const t = setup(
-      { operatingMode: 'cashless', operatingModeLegacy: false },
+      { operatingMode: 'cashless' },
       { tse: { paidEvent: true } },
     );
     const before = await t.service.getForMember(ORG_ID, clubAdmin);
@@ -329,7 +323,6 @@ describe('OperatingModeService — switch by the club (admins)', () => {
     const state = await t.service.setByMember(ORG_ID, 'full', clubAdmin);
     expect(state).toMatchObject({
       operatingMode: 'full',
-      operatingModeLegacy: false,
       tseActive: false,
       // Bargeld erst mit aktiver TSE.
       cashAllowed: false,
@@ -343,7 +336,7 @@ describe('OperatingModeService — switch by the club (admins)', () => {
 
   it('DE: without a paid event full is selectable, no Cloud-TSE is planned', async () => {
     const t = setup(
-      { operatingMode: 'cashless', operatingModeLegacy: false },
+      { operatingMode: 'cashless' },
       { tse: { paidEvent: false } },
     );
     const before = await t.service.getForMember(ORG_ID, clubAdmin);
@@ -361,67 +354,32 @@ describe('OperatingModeService — switch by the club (admins)', () => {
     expect(t.tseAuto?.onModeSwitchedToFull).not.toHaveBeenCalled();
   });
 
-  it('DE legacy: confirming full with a paid event ends the legacy status', async () => {
-    const t = setup({}, { tse: { paidEvent: true } });
-    const state = await t.service.setByMember(ORG_ID, 'full', clubAdmin);
-    expect(state).toMatchObject({
-      operatingMode: 'full',
-      operatingModeLegacy: false,
-    });
-    expect(t.history[0]).toMatchObject({
-      fromMode: 'full_legacy',
-      toMode: 'full',
-    });
-    expect(t.tseAuto?.onModeSwitchedToFull).toHaveBeenCalled();
-  });
-
-  it('DE legacy: confirming full without TSE ends the legacy status — and with it cash', async () => {
-    const t = setup();
-    const state = await t.service.setByMember(ORG_ID, 'full', clubAdmin);
-    expect(state).toMatchObject({
-      operatingMode: 'full',
-      operatingModeLegacy: false,
-      cashAllowed: false,
-    });
-    expect(t.stored.operatingModeLegacy).toBe(false);
-    expect(t.history[0]).toMatchObject({
-      fromMode: 'full_legacy',
-      toMode: 'full',
-    });
-  });
-
-  it.each(['AT', 'CH', 'FR'])(
-    '%s legacy: confirming full clears legacy and is logged',
+  it.each(['DE', 'AT'])(
+    '%s: full again is rejected — there is no legacy status to confirm any more',
     async (country) => {
       const t = setup({ country });
-      const state = await t.service.setByMember(ORG_ID, 'full', clubAdmin);
-      expect(state).toMatchObject({
-        operatingMode: 'full',
-        operatingModeLegacy: false,
-        cashAllowed: true,
-        certificateAvailable: false,
-      });
-      expect(t.history[0]).toMatchObject({
-        fromMode: 'full_legacy',
-        toMode: 'full',
-      });
+      expect(
+        await responseOf(t.service.setByMember(ORG_ID, 'full', clubAdmin)),
+      ).toMatchObject({ reason: 'OPERATING_MODE_UNCHANGED' });
+      expect(t.history).toHaveLength(0);
+      expect(t.audit).toHaveLength(0);
     },
   );
 
   it('AT: all three modes are free to choose, also back to full', async () => {
-    const t = setup({ country: 'AT', operatingModeLegacy: false });
+    const t = setup({ country: 'AT', operatingMode: 'cashless' });
     await t.service.setByMember(ORG_ID, 'orders_only', clubAdmin);
     await t.service.setByMember(ORG_ID, 'cashless', clubAdmin);
     await t.service.setByMember(ORG_ID, 'full', clubAdmin);
     expect(t.history.map((h) => `${h.fromMode}>${h.toMode}`)).toEqual([
       'cashless>full',
       'orders_only>cashless',
-      'full>orders_only',
+      'cashless>orders_only',
     ]);
   });
 
-  it('the same mode again (not legacy) is rejected and writes nothing', async () => {
-    const t = setup({ operatingMode: 'cashless', operatingModeLegacy: false });
+  it('the same mode again is rejected and writes nothing', async () => {
+    const t = setup({ operatingMode: 'cashless' });
     expect(
       await responseOf(t.service.setByMember(ORG_ID, 'cashless', clubAdmin)),
     ).toMatchObject({ reason: 'OPERATING_MODE_UNCHANGED' });
@@ -446,7 +404,7 @@ describe('OperatingModeService — switch by the club (admins)', () => {
   });
 
   it('members see options, history and who switched (support anonymised)', async () => {
-    const t = setup({ operatingModeLegacy: false, operatingMode: 'cashless' });
+    const t = setup({ operatingMode: 'cashless' });
     await t.service.setByMember(ORG_ID, 'orders_only', clubAdmin);
     await t.service.adminSetMode(
       ORG_ID,
@@ -473,7 +431,7 @@ describe('OperatingModeService — switch by the club (admins)', () => {
 
 describe('OperatingModeService — switch by the support', () => {
   it('stores the reason, the real name and the audit entry', async () => {
-    const t = setup({ country: 'AT', operatingModeLegacy: false });
+    const t = setup({ country: 'AT' });
     await t.service.adminSetMode(
       ORG_ID,
       'orders_only',
@@ -495,7 +453,7 @@ describe('OperatingModeService — switch by the support', () => {
   });
 
   it('the support can switch DE to full without TSE, but cash stays blocked', async () => {
-    const t = setup({ operatingMode: 'cashless', operatingModeLegacy: false });
+    const t = setup({ operatingMode: 'cashless' });
     const state = await t.service.adminSetMode(
       ORG_ID,
       'full',
@@ -560,7 +518,7 @@ describe('Routes', () => {
   });
 
   it('the organization PATCH cannot set mode or the interim fields', async () => {
-    const t = setup({ operatingMode: 'cashless', operatingModeLegacy: false });
+    const t = setup({ operatingMode: 'cashless' });
     for (const settings of [
       { operatingMode: 'full', vatExempt: false },
       { operatingModeSince: '2020-01-01T00:00:00.000Z' },
@@ -626,12 +584,8 @@ describe('Routes', () => {
 
 describe('Herstellerbescheinigung', () => {
   it.each([
-    ['DE full (legacy)', { country: 'DE' }],
-    ['DE full with TSE', { country: 'DE', operatingModeLegacy: false }],
-    [
-      'AT cashless',
-      { country: 'AT', operatingMode: 'cashless', operatingModeLegacy: false },
-    ],
+    ['DE full with TSE', { country: 'DE' }],
+    ['AT cashless', { country: 'AT', operatingMode: 'cashless' }],
   ] as [string, Partial<OrgState>][])(
     'not available for %s',
     async (_label, state) => {
@@ -644,10 +598,7 @@ describe('Herstellerbescheinigung', () => {
   );
 
   it('not on self-hosted installations', async () => {
-    const t = setup(
-      { operatingMode: 'cashless', operatingModeLegacy: false },
-      { selfHosted: true },
-    );
+    const t = setup({ operatingMode: 'cashless' }, { selfHosted: true });
     expect(
       await responseOf(t.service.certificatePdf(ORG_ID, clubAdmin)),
     ).toMatchObject({ reason: 'CERTIFICATE_NOT_AVAILABLE' });
@@ -655,7 +606,7 @@ describe('Herstellerbescheinigung', () => {
 
   it('only for admins of the organization', async () => {
     const t = setup(
-      { operatingMode: 'cashless', operatingModeLegacy: false },
+      { operatingMode: 'cashless' },
       { role: OrganizationRole.MEMBER },
     );
     await expect(
@@ -665,7 +616,6 @@ describe('Herstellerbescheinigung', () => {
 
   it('DE full with an active TSE: none (cash is recorded with the TSE)', async () => {
     const t = setup();
-    await t.service.setByMember(ORG_ID, 'full', clubAdmin);
     tseStatus.isActive = () => true;
     expect(
       await responseOf(t.service.certificatePdf(ORG_ID, clubAdmin)),
@@ -695,8 +645,7 @@ describe('Herstellerbescheinigung', () => {
   it.each(['cashless', 'orders_only', 'full'] as const)(
     'renders a PDF in DE for %s',
     async (mode) => {
-      const t = setup();
-      await t.service.setByMember(ORG_ID, mode, clubAdmin);
+      const t = setup({ operatingMode: mode });
       const { pdf, filename } = await t.service.certificatePdf(
         ORG_ID,
         clubAdmin,

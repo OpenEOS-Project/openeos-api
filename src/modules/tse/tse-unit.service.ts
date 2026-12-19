@@ -891,7 +891,7 @@ export class TseUnitService {
       const rows = rowsOf<{ id: string }>(
         await manager.query(
           `UPDATE organizations
-              SET operating_mode = 'full', operating_mode_legacy = false,
+              SET operating_mode = 'full',
                   operating_mode_since = now(), updated_at = now()
             WHERE id = $1 AND operating_mode = 'cashless'
             RETURNING id`,

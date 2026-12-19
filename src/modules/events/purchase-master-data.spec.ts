@@ -42,7 +42,6 @@ function freshOrg(
     name: 'MV Harmonie',
     country: 'DE',
     operatingMode: 'full',
-    operatingModeLegacy: false,
     billingMode: 'prepaid',
     billingEmail: null,
     billingAddress: null,
@@ -243,13 +242,11 @@ describe('purchase master data rules', () => {
 function setup(
   org: Organization,
   options: {
-    legacy?: boolean;
     mandate?: 'none' | 'granted' | 'revoked';
     /** Automatische Kassenmeldung eingerichtet (Standard: ja). */
     automatic?: boolean;
   } = {},
 ) {
-  if (options.legacy) org.operatingModeLegacy = true;
   const event = {
     id: EVENT_ID,
     organizationId: ORG,
@@ -371,12 +368,12 @@ describe('EventBillingService — required data at purchase', () => {
     expect(response.params?.missing).toBe('street,zip,city,taxNumber');
   });
 
-  it('checkout: legacy without Cloud-TSE needs no tax data; with „Ja“ it does', async () => {
+  it('checkout: full in DE without Cloud-TSE needs no tax data; with „Ja“ it does', async () => {
     const org = freshOrg({
       billingAddress: complete.billingAddress,
       settings: { legalName: 'MV e.V.' },
     });
-    const f = setup(org, { legacy: true });
+    const f = setup(org);
     await expect(
       f.billing.createStripeCheckout(ORG, EVENT_ID, admin, { withTse: false }),
     ).resolves.toEqual({ checkoutUrl: 'https://stripe.test/cs_1' });
@@ -543,10 +540,8 @@ describe('EventBillingService — required data at purchase', () => {
   });
 
   it('billing info exposes the master data status for the dialog', () => {
-    const f = setup(freshOrg(), { legacy: true });
-    const status = f.billing.masterDataStatus(
-      freshOrg({ operatingModeLegacy: true } as Partial<Organization>),
-    );
+    const f = setup(freshOrg());
+    const status = f.billing.masterDataStatus(freshOrg());
     expect(status.missing).toEqual(['legalName', 'street', 'zip', 'city']);
     expect(status.missingWithTse).toContain('taxNumber');
     expect(f).toBeDefined();

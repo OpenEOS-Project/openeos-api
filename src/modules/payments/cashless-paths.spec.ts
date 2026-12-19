@@ -46,7 +46,6 @@ function organization(cashless: boolean): Organization {
     id: ORG_ID,
     country: 'AT',
     operatingMode: cashless ? 'cashless' : 'full',
-    operatingModeLegacy: false,
     settings: {
       currency: 'EUR',
       integrations: { sumup: { enabled: true } },

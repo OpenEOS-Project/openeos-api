@@ -142,7 +142,7 @@ export interface EventPrice {
 
 /**
  * Cloud-TSE beim Freischalten (Deutschland): ob sie dazugehoert
- * (`included`, nicht mehr vergeben), ob der Dialog fragt (`optional`, DE „Alle Funktionen“ inkl. Bestand) oder ob es keine
+ * (`included`, nicht mehr vergeben), ob der Dialog fragt (`optional`, DE „Alle Funktionen“) oder ob es keine
  * gibt (`null`), dazu der Zuschlag je Veranstaltung (`TSE_EVENT_SURCHARGE_EUR`,
  * 0 = inklusive, keine eigene Position) und fehlende Stammdaten.
  */
@@ -172,7 +172,7 @@ const NO_TSE: EventTseTerms = {
 
 /**
  * Pflichtangaben vor dem Kauf (Entscheidung 2026-11-04). `missing` gilt
- * ohne Cloud-TSE, `missingWithTse` mit (Bestand: je nach Antwort im Dialog;
+ * ohne Cloud-TSE, `missingWithTse` mit (je nach Antwort im Dialog;
  * bei `tse.offer = 'included'` sind beide gleich).
  */
 export interface PurchaseMasterDataStatus {
@@ -412,7 +412,7 @@ export class EventBillingService {
 
   /**
    * Gehoert die TSE zu dieser Freischaltung, und was kostet sie? In
-   * Deutschland bei „Alle Funktionen“ (auch Bestand) nur nach der Antwort
+   * Deutschland bei „Alle Funktionen“ nur nach der Antwort
    * `withTse` — ohne ausdrueckliches Ja keine TSE und kein Zuschlag.
    */
   private tseChoice(
@@ -426,7 +426,7 @@ export class EventBillingService {
 
   /**
    * Nach dem Freischalten: Cloud-TSE automatisch einschalten (DE, „Alle
-   * Funktionen“ bzw. Bestand, nur mit „Ja“). Darf die Freischaltung nie
+   * Funktionen“, nur mit „Ja“). Darf die Freischaltung nie
    * zurueckdrehen — Fehler werden nur protokolliert.
    */
   private async followUpTse(
@@ -1675,7 +1675,7 @@ export class EventBillingService {
 
   /**
    * Erlassene Freischaltung (Support): danach wie bei einem Kauf die
-   * Cloud-TSE einschalten. Die Antwort einer Bestandsorganisation kommt
+   * Cloud-TSE einschalten. Die Antwort auf „Mit Cloud-TSE?“ kommt
    * vom Support oder aus einer frueheren Zahlungsseite (`tse_included`).
    */
   /**

@@ -489,11 +489,10 @@ function setupController(
     orgOrderingMode?: 'immediate' | 'tab';
     /** Weitere Einstellungen der Organisation (SumUp). */
     orgSettings?: Record<string, unknown>;
-    /** Spalten der Organisation (Land, Betriebsart, Bestand). */
+    /** Spalten der Organisation (Land, Betriebsart). */
     org?: {
       country?: string | null;
       operatingMode?: 'orders_only' | 'cashless' | 'full';
-      operatingModeLegacy?: boolean;
     };
   } = {},
 ) {
@@ -518,7 +517,6 @@ function setupController(
   Object.assign(db.organizations[0], {
     country: null,
     operatingMode: 'full',
-    operatingModeLegacy: true,
     ...(options.org ?? {}),
   });
   if (options.orgSettings) {
@@ -1222,7 +1220,6 @@ describe('DeviceApiController.createOrder — SumUp im Testmodus', () => {
 describe('DeviceApiController.createOrder — Betriebsart „Bargeldlos“', () => {
   const cashless = {
     operatingMode: 'cashless' as const,
-    operatingModeLegacy: false,
   };
 
   it('rejects an order paid in cash before anything is created', async () => {
@@ -1321,7 +1318,6 @@ describe('DeviceApiController.createOrder — Betriebsart „Bargeldlos“', () 
 describe('DeviceApiController.createOrder — Betriebsart „Nur Bons“', () => {
   const orderOnly = {
     operatingMode: 'orders_only' as const,
-    operatingModeLegacy: false,
   };
 
   it.each([
@@ -1451,7 +1447,6 @@ describe('DeviceApiController.createOrder — Alle Funktionen in Deutschland ohn
   const germany = {
     country: 'DE',
     operatingMode: 'full' as const,
-    operatingModeLegacy: false,
   };
 
   it('rejects cash before anything is created', async () => {

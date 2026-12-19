@@ -66,13 +66,7 @@ export interface ReminderEventRow {
 
 type ReminderOrganization = Pick<
   Organization,
-  | 'id'
-  | 'name'
-  | 'settings'
-  | 'country'
-  | 'operatingMode'
-  | 'operatingModeLegacy'
-  | 'tseActive'
+  'id' | 'name' | 'settings' | 'country' | 'operatingMode' | 'tseActive'
 >;
 
 export interface ReminderRunSummary {
@@ -409,7 +403,6 @@ export class EventNotificationsService {
     return {
       country: organization.country,
       operatingMode: getOperatingMode(organization),
-      operatingModeLegacy: organization.operatingModeLegacy === true,
     };
   }
 
@@ -474,7 +467,6 @@ export class EventNotificationsService {
         settings: true,
         country: true,
         operatingMode: true,
-        operatingModeLegacy: true,
         tseActive: true,
       },
     });
@@ -577,7 +569,6 @@ export class EventNotificationsService {
       organization: {
         country: organization.country,
         operatingMode: getOperatingMode(organization),
-        operatingModeLegacy: organization.operatingModeLegacy === true,
         legalComplete: toPublicLegalInfo(organization, {
           imprintUrl: null,
           privacyUrl: null,

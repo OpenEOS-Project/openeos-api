@@ -24,7 +24,6 @@ function germanWithTse(id = ORG_ID): Organization {
     name: 'Musterverein',
     country: 'DE',
     operatingMode: 'full',
-    operatingModeLegacy: false,
     operatingModeSince: new Date('2026-11-02T10:00:00.000Z'),
     tseActive: true,
     settings: {
@@ -70,7 +69,6 @@ function tseStatusService(units: TseUnit[]) {
 const DERIVED = {
   country: 'DE',
   operatingMode: 'full',
-  operatingModeLegacy: false,
   operatingModeSince: '2026-11-02T10:00:00.000Z',
   tseActive: true,
   cashAllowed: true,

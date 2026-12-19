@@ -25,6 +25,7 @@ import {
   shouldAutoCompleteOrderOnly,
   stripModeSettings,
   type OperatingMode,
+  type OperatingModeOrg,
 } from './operating-mode.util';
 import { hasActiveTse, tseStatus } from './tse.util';
 
@@ -49,25 +50,22 @@ afterEach(() => {
 
 /*
  * Matrix der Betriebsarten (betriebsarten-spec.md): Land × Betriebsart ×
- * Bestand × TSE. Erwartet: Bargeld, Zahlungen, Preise, Fehlercode einer
+ * TSE (den Bestand gibt es seit 2026-12-19 nicht mehr). Erwartet: Bargeld, Zahlungen, Preise, Fehlercode einer
  * Barzahlung und waehlbare Betriebsarten.
  */
 const COUNTRIES = ['DE', 'AT', 'CH', 'FR'] as const;
 type Case = {
   country: (typeof COUNTRIES)[number];
   mode: OperatingMode;
-  legacy: boolean;
   tse: boolean;
 };
 const cases: Case[] = [];
 for (const country of COUNTRIES)
   for (const mode of OPERATING_MODES)
-    for (const legacy of [false, true])
-      for (const tse of [false, true])
-        cases.push({ country, mode, legacy, tse });
+    for (const tse of [false, true]) cases.push({ country, mode, tse });
 
 function expected(c: Case) {
-  const cash = c.mode === 'full' && (c.country !== 'DE' || c.legacy || c.tse);
+  const cash = c.mode === 'full' && (c.country !== 'DE' || c.tse);
   const cashError =
     c.mode === 'orders_only'
       ? 'ORDER_ONLY_MODE'
@@ -84,19 +82,18 @@ function expected(c: Case) {
     // Seit 2026-11-19: `full` auch in Deutschland ohne TSE waehlbar.
     fullSelectable: true,
     // Bescheinigung in DE, solange kein Bargeld moeglich ist (auch `full`
-    // ohne TSE, nicht Bestand).
+    // ohne TSE).
     certificate: c.country === 'DE' && !cash,
   };
 }
 
-describe('operating mode matrix (country × mode × legacy × TSE)', () => {
+describe('operating mode matrix (country × mode × TSE)', () => {
   it.each(cases)('%o', (c) => {
     tseStatus.isActive = () => c.tse;
     const org = {
       id: 'org-1',
       country: c.country,
       operatingMode: c.mode,
-      operatingModeLegacy: c.legacy,
     };
     const want = expected(c);
 
@@ -129,7 +126,6 @@ describe('operating mode matrix (country × mode × legacy × TSE)', () => {
     expect(operatingModeView(org)).toMatchObject({
       country: c.country,
       operatingMode: c.mode,
-      operatingModeLegacy: c.legacy,
       tseActive: c.tse,
       cashAllowed: want.cash,
       pricesVisible: want.prices,
@@ -138,7 +134,7 @@ describe('operating mode matrix (country × mode × legacy × TSE)', () => {
 });
 
 describe('operating mode helper', () => {
-  it('unknown or missing values count as full (legacy organizations)', () => {
+  it('unknown or missing values count as full (column default)', () => {
     expect(getOperatingMode(undefined)).toBe('full');
     expect(getOperatingMode({})).toBe('full');
     expect(getOperatingMode({ operatingMode: 'order_only' })).toBe('full');
@@ -151,7 +147,7 @@ describe('operating mode helper', () => {
   it('DE full without TSE: selectable, but cash stays blocked live', () => {
     const org = { id: 'org-1', country: 'DE', operatingMode: 'cashless' };
     expect(modeUnavailableReason(org, 'full')).toBeNull();
-    const full = { ...org, operatingMode: 'full', operatingModeLegacy: false };
+    const full = { ...org, operatingMode: 'full' };
     // Gewaehlt, aber ohne aktive TSE: kein Bargeld, Karte geht.
     expect(isCashAllowed(full)).toBe(false);
     expect(codeOf(() => assertCashAllowed(full, PaymentMethod.CASH))).toBe(
@@ -174,8 +170,26 @@ describe('operating mode helper', () => {
     expect(isCertificateAvailable(full)).toBe(false);
   });
 
+  it('former legacy organizations: the old flag no longer grants cash in DE', () => {
+    // Die Spalte steht noch in der Tabelle (Rollout), wird aber ignoriert.
+    const org = {
+      id: 'org-1',
+      country: 'DE',
+      operatingMode: 'full',
+      operatingModeLegacy: true,
+    } as OperatingModeOrg;
+    expect(isCashAllowed(org)).toBe(false);
+    expect(codeOf(() => assertCashAllowed(org, PaymentMethod.CASH))).toBe(
+      'TSE_REQUIRED_FOR_CASH',
+    );
+    expect(isCertificateAvailable(org)).toBe(true);
+    expect(operatingModeView(org)).not.toHaveProperty('operatingModeLegacy');
+  });
+
   it('without a country no mode can be chosen, cash follows the mode', () => {
-    const org = { operatingMode: 'full', operatingModeLegacy: true };
+    // Ohne Land wie im Ausland: Bargeld geht, bis ein Admin das Land
+    // festlegt (die Oberflaeche fragt beim Anmelden danach).
+    const org = { operatingMode: 'full' };
     expect(modeUnavailableReason(org, 'cashless')).toBe('country_required');
     expect(modeUnavailableReason(org, 'full')).toBe('country_required');
     expect(isCashAllowed(org)).toBe(true);
@@ -189,23 +203,20 @@ describe('operating mode helper', () => {
     expect(hasActiveTse({ id: 'org-1' })).toBe(true);
   });
 
-  it('new organizations: full without legacy everywhere, also self-hosted', () => {
+  it('new organizations: full everywhere, also self-hosted', () => {
     expect(initialOperatingMode('DE', false)).toMatchObject({
       operatingMode: 'full',
-      operatingModeLegacy: false,
     });
     expect(initialOperatingMode('de', false).operatingMode).toBe('full');
     for (const country of ['AT', 'CH', 'FR', null]) {
       expect(initialOperatingMode(country, false)).toMatchObject({
         operatingMode: 'full',
-        operatingModeLegacy: false,
       });
     }
     // Eigene Installation: wie gehostet, kein Bestand mehr (2026-12-01).
     for (const country of ['DE', 'AT', 'CH', null]) {
       expect(initialOperatingMode(country, true)).toMatchObject({
         operatingMode: 'full',
-        operatingModeLegacy: false,
       });
     }
   });
@@ -242,7 +253,6 @@ describe('operating mode helper', () => {
     const de = {
       country: 'DE',
       operatingMode: 'full',
-      operatingModeLegacy: false,
     };
 
     it('only takes effect on self-hosted installations with the flag', () => {
@@ -298,9 +308,6 @@ describe('operating mode helper', () => {
       );
       // Keine Warnung, wo Bargeld ohnehin erlaubt ist.
       expect(isCashWithoutTseByOperator({ ...de, country: 'AT' })).toBe(false);
-      expect(
-        isCashWithoutTseByOperator({ ...de, operatingModeLegacy: true }),
-      ).toBe(false);
       tseStatus.isActive = () => true;
       expect(isCashWithoutTseByOperator(de)).toBe(false);
       tseStatus.isActive = () => false;
@@ -332,7 +339,7 @@ describe('operating mode helper', () => {
     let error: unknown;
     try {
       assertCashAllowed(
-        { country: 'DE', operatingMode: 'full', operatingModeLegacy: false },
+        { country: 'DE', operatingMode: 'full' },
         PaymentMethod.CASH,
       );
     } catch (e) {
@@ -394,7 +401,6 @@ describe('„Bargeldlos“: positive list of payment methods (AEAO zu § 146a Nr
   const cashless = {
     country: 'DE',
     operatingMode: 'cashless',
-    operatingModeLegacy: false,
   };
 
   function reasonOf(fn: () => void): string | undefined {

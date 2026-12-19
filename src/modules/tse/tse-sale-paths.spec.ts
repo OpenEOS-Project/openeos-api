@@ -110,7 +110,6 @@ function organization(): Organization {
     id: ORG_ID,
     country: 'DE',
     operatingMode: 'full',
-    operatingModeLegacy: false,
     tseActive: true,
     settings: { currency: 'EUR', integrations: { tse: { enabled: true } } },
   } as unknown as Organization;

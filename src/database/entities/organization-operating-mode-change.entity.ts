@@ -13,7 +13,9 @@ import { User } from './user.entity';
 /**
  * Verlauf der Betriebsart (operating-mode.util.ts): jeder Wechsel mit
  * Zeitpunkt, Person, altem und neuem Wert. Werte: `orders_only`,
- * `cashless`, `full` und `full_legacy` („Alle Funktionen (Bestand)“).
+ * `cashless`, `full` und `full_legacy` („Alle Funktionen (Bestand)“, nur
+ * noch historisch: der Bestand endete am 2026-12-19 mit einer Zeile
+ * `full_legacy` → `full` je Organisation).
  *
  * Wechseln koennen die Admins des Vereins selbst (ohne Grund) und der
  * Support (`by_support`, immer mit Grund). Zeilen aus der Zeit vor den

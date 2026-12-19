@@ -208,8 +208,8 @@ export class AdminEventsController {
   @ApiOperation({
     summary: 'Freischaltung erlassen (Support)',
     description:
-      'Wie ein Kauf: in Deutschland mit „Alle Funktionen“ schaltet der Server danach die Cloud-TSE ein; ' +
-      'Bestandsorganisationen nur mit `withTse: true` (sonst gilt die Antwort einer früheren Zahlungsseite).',
+      'Wie ein Kauf: in Deutschland mit „Alle Funktionen“ schaltet der Server danach die Cloud-TSE ein, ' +
+      'nur mit `withTse: true` (sonst gilt die Antwort einer früheren Zahlungsseite).',
   })
   @ApiBody({ type: WaiveEventDto, required: false })
   async waive(

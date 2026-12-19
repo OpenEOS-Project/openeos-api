@@ -195,44 +195,37 @@ describe('checkout terms while the Cloud-TSE is coming soon', () => {
     return service.checkoutTerms(org as Organization);
   }
 
-  const legacy = {
+  const deFull = {
     country: 'DE',
     operatingMode: 'full',
-    operatingModeLegacy: true,
     settings: {},
   } as Partial<Organization>;
 
-  it('no TSE question, but a coming-soon note for German full/legacy organizations', () => {
-    expect(terms(legacy, { TSE_COMING_SOON: 'true' })).toEqual({
+  it('no TSE question, but a coming-soon note for German full organizations', () => {
+    expect(terms(deFull, { TSE_COMING_SOON: 'true' })).toEqual({
       offer: null,
       surcharge: 0,
       missing: [],
       comingSoon: true,
     });
-    expect(
-      terms(
-        { ...legacy, operatingModeLegacy: false },
-        { TSE_COMING_SOON: 'true' },
-      ),
-    ).toMatchObject({ offer: null, comingSoon: true });
   });
 
   it('not for cashless, other countries or without the flag', () => {
     expect(
       terms(
-        { ...legacy, operatingMode: 'cashless', operatingModeLegacy: false },
+        { ...deFull, operatingMode: 'cashless' },
         { TSE_COMING_SOON: 'true' },
       ),
     ).toMatchObject({ offer: null, comingSoon: false });
     expect(
-      terms({ ...legacy, country: 'AT' }, { TSE_COMING_SOON: 'true' }),
+      terms({ ...deFull, country: 'AT' }, { TSE_COMING_SOON: 'true' }),
     ).toMatchObject({ offer: null, comingSoon: false });
-    expect(terms(legacy, {})).toMatchObject({ offer: null, comingSoon: false });
+    expect(terms(deFull, {})).toMatchObject({ offer: null, comingSoon: false });
   });
 
   it('with the provider configured the question comes back', () => {
     expect(
-      terms(legacy, { ...TSE_PLUGIN, TSE_COMING_SOON: 'true' }),
+      terms(deFull, { ...TSE_PLUGIN, TSE_COMING_SOON: 'true' }),
     ).toMatchObject({ offer: 'optional', comingSoon: false });
   });
 });

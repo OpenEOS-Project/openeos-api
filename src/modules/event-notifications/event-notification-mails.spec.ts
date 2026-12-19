@@ -54,7 +54,6 @@ describe('weekBeforeMail', () => {
     organization: {
       country: 'DE',
       operatingMode: 'cashless',
-      operatingModeLegacy: false,
       legalComplete: false,
     },
     posDevices: 0,

@@ -432,7 +432,7 @@ describeWithDb('Wertmarken against Postgres', () => {
 
   // ------------------------------------------------------- Betriebsart
 
-  it('mode guards: only „Alle Funktionen“; in Germany only with an active Cloud-TSE (also for legacy orgs)', async () => {
+  it('mode guards: only „Alle Funktionen“; in Germany only with an active Cloud-TSE (a leftover legacy flag changes nothing)', async () => {
     for (const [options, code] of [
       [{ mode: 'cashless' as const }, 'CASH_PAYMENTS_DISABLED'],
       [{ mode: 'orders_only' as const }, 'ORDER_ONLY_MODE'],

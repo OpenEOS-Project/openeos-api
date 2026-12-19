@@ -464,10 +464,6 @@ describe('OrdersService — „Nur Bons“ (Abschluss ohne Zahlung)', () => {
 
   it.each([
     ['full (AT)', { country: 'AT', operatingMode: 'full' }],
-    [
-      'full (DE, legacy)',
-      { country: 'DE', operatingMode: 'full', operatingModeLegacy: true },
-    ],
     ['full (DE, no TSE)', { country: 'DE', operatingMode: 'full' }],
     ['cashless (DE)', { country: 'DE', operatingMode: 'cashless' }],
   ])('%s: completing without payment stays impossible', async (_label, org) => {

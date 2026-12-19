@@ -16,11 +16,12 @@ import { hasActiveTse } from './tse.util';
  * | `cashless`    | „Bargeldlos“      | Karte (SumUp) und Online, nie Bargeld        |
  * | `full`        | „Alle Funktionen“ | Bargeld, Karte, Online; DE nur mit Cloud-TSE |
  *
- * Gespeichert in `organizations.operating_mode`, dazu
- * `operating_mode_legacy`: Organisationen, die es vor der Einfuehrung gab,
- * verhalten sich als `full` ohne TSE (auch in Deutschland), bis sie selbst
- * eine Betriebsart waehlen. Jede Wahl hebt den Bestand auf; zurueck zu
- * `full` geht es in Deutschland dann nur mit aktiver TSE.
+ * Gespeichert in `organizations.operating_mode`. Den frueheren Bestand
+ * („Alle Funktionen (Bestand)“, Spalte `operating_mode_legacy`: Bargeld
+ * ohne TSE auch in Deutschland, bis der Verein waehlt) gibt es seit
+ * 2026-12-19 nicht mehr (Migration EndLegacyOperatingMode); die Spalte
+ * steht nur noch fuer aeltere Instanzen waehrend des Rollouts in der
+ * Tabelle und wird nicht mehr gelesen.
  *
  * In Deutschland ist Bargeld ohne TSE nie moeglich — deshalb darf der
  * Verein selbst zwischen den Betriebsarten wechseln (BMF: Bargeld darf ohne
@@ -32,7 +33,7 @@ import { hasActiveTse } from './tse.util';
 export const OPERATING_MODES = ['orders_only', 'cashless', 'full'] as const;
 export type OperatingMode = (typeof OPERATING_MODES)[number];
 
-/** Verlaufswert fuer „Alle Funktionen (Bestand)“. */
+/** Verlaufswert fuer „Alle Funktionen (Bestand)“ (nur noch Historie). */
 export const LEGACY_FULL = 'full_legacy';
 
 export function isOperatingMode(value: unknown): value is OperatingMode {
@@ -49,7 +50,6 @@ export interface OperatingModeOrg {
   settings?: object | null;
   tseActive?: boolean | null;
   operatingMode?: string | null;
-  operatingModeLegacy?: boolean | null;
   operatingModeSince?: Date | string | null;
 }
 
@@ -64,14 +64,13 @@ export const OPERATING_MODE_SELECT = {
   settings: true,
   country: true,
   operatingMode: true,
-  operatingModeLegacy: true,
   operatingModeSince: true,
   // hasActiveTse (tse.util.ts) liest sie; ohne sie saehe jede deutsche
   // Organisation mit TSE wie eine ohne aus (Bargeld gesperrt).
   tseActive: true,
 } as const;
 
-/** Unbekannt oder nicht geladen: `full` (wie jede Bestandsorganisation). */
+/** Unbekannt oder nicht geladen: `full` (Standard der Spalte). */
 export function getOperatingMode(
   org: OperatingModeOrg | null | undefined,
 ): OperatingMode {
@@ -116,16 +115,12 @@ export function isCashAllowed(
 ): boolean {
   if (getOperatingMode(org) !== 'full') return false;
   if (countryOf(org) !== 'DE') return true;
-  return (
-    org?.operatingModeLegacy === true ||
-    hasActiveTse(org) ||
-    isCashWithoutTseAllowedByOperator()
-  );
+  return hasActiveTse(org) || isCashWithoutTseAllowedByOperator();
 }
 
 /**
  * Bargeld laeuft gerade nur wegen `ALLOW_CASH_WITHOUT_TSE` (Deutschland,
- * „Alle Funktionen“, keine aktive TSE, kein Bestand) — dann zeigt die
+ * „Alle Funktionen“, keine aktive TSE) — dann zeigt die
  * Oberflaeche den Admins eine dauerhafte Warnung.
  */
 export function isCashWithoutTseByOperator(
@@ -134,7 +129,6 @@ export function isCashWithoutTseByOperator(
   return (
     getOperatingMode(org) === 'full' &&
     countryOf(org) === 'DE' &&
-    org?.operatingModeLegacy !== true &&
     !hasActiveTse(org) &&
     isCashWithoutTseAllowedByOperator()
   );
@@ -142,7 +136,7 @@ export function isCashWithoutTseByOperator(
 
 /**
  * Wertmarken (Verkauf, Annahme, Ruecktausch) moeglich? Wie Bargeld, aber
- * ohne Bestandsschutz: in Deutschland immer nur mit aktiver Cloud-TSE
+ * ohne Freigabe durch den Betreiber: in Deutschland immer nur mit aktiver Cloud-TSE
  * (Steuerberater 2026-11-10, Frage 13; AEAO zu § 146a Nr. 1.2) — auch
  * `ALLOW_CASH_WITHOUT_TSE` gibt sie nicht frei.
  */
@@ -186,7 +180,6 @@ export function modeUnavailableReason(
 export interface OperatingModeView {
   country: string | null;
   operatingMode: OperatingMode;
-  operatingModeLegacy: boolean;
   operatingModeSince: string | null;
   tseActive: boolean;
   cashAllowed: boolean;
@@ -207,7 +200,6 @@ export function operatingModeView(
   return {
     country: org?.country ?? null,
     operatingMode: getOperatingMode(org),
-    operatingModeLegacy: org?.operatingModeLegacy === true,
     operatingModeSince:
       since instanceof Date
         ? since.toISOString()
@@ -232,21 +224,18 @@ export function operatingModeView(
  * Eigene Installation (Selbstbetrieb): genauso (Entscheidung 2026-12-01,
  * ersetzt „`full` mit Bestand“) — in Deutschland also kein Bargeld ohne
  * TSE. Der Betreiber kann Bargeld ohne TSE nur bewusst ueber
- * `ALLOW_CASH_WITHOUT_TSE=true` freigeben (`isCashAllowed`). Bestehende
- * Organisationen mit Bestand bleiben unveraendert.
+ * `ALLOW_CASH_WITHOUT_TSE=true` freigeben (`isCashAllowed`).
  */
 export function initialOperatingMode(
   _country: string | null | undefined,
   _selfHosted: boolean,
 ): {
   operatingMode: OperatingMode;
-  operatingModeLegacy: boolean;
   operatingModeSince: Date;
 } {
   const operatingModeSince = new Date();
   return {
     operatingMode: 'full',
-    operatingModeLegacy: false,
     operatingModeSince,
   };
 }
@@ -254,8 +243,9 @@ export function initialOperatingMode(
 /**
  * Herstellerbescheinigung: Deutschland, solange OpenEOS fuer die
  * Organisation kein Bargeld erfassen kann — „Nur Bons“, „Bargeldlos“ und
- * „Alle Funktionen“ ohne aktive TSE (nicht Bestand). Mit aktiver TSE (oder
- * im Bestand) erfasst `full` Bargeld; dann gibt es keine Bescheinigung.
+ * „Alle Funktionen“ ohne aktive TSE. Mit aktiver TSE (oder mit
+ * `ALLOW_CASH_WITHOUT_TSE`) erfasst `full` Bargeld; dann gibt es keine
+ * Bescheinigung.
  */
 export function isCertificateAvailable(
   org: OperatingModeOrg | null | undefined,
@@ -345,7 +335,7 @@ export function paymentMethodNotAllowedCashlessError(
  * Weist Bargeld ab, wo es nicht erlaubt ist:
  * - `orders_only`: 403 ORDER_ONLY_MODE (gar keine Zahlung),
  * - `cashless`: 403 CASH_PAYMENTS_DISABLED,
- * - `full` in Deutschland ohne aktive TSE (ausser Bestand oder
+ * - `full` in Deutschland ohne aktive TSE (ausser mit
  *   `ALLOW_CASH_WITHOUT_TSE` auf einer eigenen Installation): 403
  *   TSE_REQUIRED_FOR_CASH.
  *

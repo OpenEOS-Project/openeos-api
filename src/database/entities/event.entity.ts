@@ -289,8 +289,8 @@ export class Event extends SoftDeleteEntity {
 
   /**
    * Gehoert die Cloud-TSE zu dieser Freischaltung? `true` bei „Alle
-   * Funktionen“ in Deutschland bzw. Bestand mit „Ja“ im Bezahldialog,
-   * `false` bei Bestand mit „Nein“, `null` wenn die Frage nicht anfaellt.
+   * Funktionen“ in Deutschland mit „Ja“ im Bezahldialog, `false` mit
+   * „Nein“, `null` wenn die Frage nicht anfaellt.
    * Waehrend einer offenen Zahlungsseite die dort gegebene Antwort.
    */
   @Column({ name: 'tse_included', type: 'boolean', nullable: true })

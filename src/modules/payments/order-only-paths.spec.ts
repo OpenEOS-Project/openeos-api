@@ -46,7 +46,6 @@ function organization(orderOnly: boolean): Organization {
     id: ORG_ID,
     country: 'CH',
     operatingMode: orderOnly ? 'orders_only' : 'full',
-    operatingModeLegacy: false,
     settings: {
       currency: 'EUR',
       integrations: { sumup: { enabled: true } },
