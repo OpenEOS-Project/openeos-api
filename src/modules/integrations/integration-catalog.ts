@@ -14,7 +14,12 @@ import { ErrorCodes } from '../../common/constants/error-codes';
  * - `tse`: Cloud-TSE (Kassensicherung, Cloud-TSE-Plan §8). Einschalten
  *   heisst „der Verein will eine Cloud-TSE“; angelegt wird sie erst mit
  *   einer bezahlten Veranstaltung (TseUnitService). Ausschalten geht nur
- *   ohne aktive TSE (409 TSE_ACTIVE_DEACTIVATE_FIRST).
+ *   ohne aktive TSE (409 TSE_ACTIVE_DEACTIVATE_FIRST). Seit 2026-12-19
+ *   steht `tse` nicht mehr im Katalog der Oberflaeche (eigene Seite /tse):
+ *   eingeschaltet wird beim Kauf mit Cloud-TSE (TseAutoActivationService),
+ *   ausgeschaltet beim endgueltigen Deaktivieren bzw. Storno. Den Schalter
+ *   hier nutzt die Seite nur noch zum Wiedereinschalten, wenn eine mit
+ *   Cloud-TSE gekaufte Veranstaltung ansteht.
  */
 export const INTEGRATION_IDS = ['sumup', 'tse'] as const;
 

@@ -16,6 +16,25 @@ import type { ChangelogEintrag } from './changelog.types';
  */
 export const CHANGELOG: ChangelogEintrag[] = [
   // ---------------------------------------------------------------------
+  // Cloud-TSE mit eigenem Menuepunkt (nach Release 2.0)
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-19',
+    art: 'verbessert',
+    titel: {
+      de: 'Cloud-TSE mit eigenem Menüpunkt',
+      en: 'Cloud-TSE has its own menu item',
+    },
+    kurz: {
+      de: 'Die Cloud-TSE findest du jetzt direkt in der Seitenleiste unter „Cloud-TSE“ statt im Katalog der Integrationen.',
+      en: 'You now find the Cloud-TSE directly in the sidebar under “Cloud TSE” instead of in the integrations catalog.',
+    },
+    text: {
+      de: 'Die Cloud-TSE ist keine Integration zum Einschalten mehr: Sie kommt mit dem Kauf einer Veranstaltung („Mit Cloud-TSE“ im Bezahldialog). Deshalb steht sie nicht mehr im Katalog unter „Integrationen“, sondern hat einen eigenen Eintrag „Cloud-TSE“ in der Seitenleiste, gleich neben „Rechtliches“. Dort siehst du wie bisher Status und Seriennummer, die Checkliste der Voraussetzungen, die Kassen-Nachschau mit DSFinV-K- und TSE-Export, das Archiv der Exporte und die Gefahrenzone zum Deaktivieren. Der Eintrag erscheint für Admins von Organisationen in Deutschland in der Betriebsart „Alle Funktionen“ – und überall dort, wo es schon einmal eine TSE gab, damit die Exporte erreichbar bleiben. Alte Links auf die frühere Seite führen automatisch zur neuen.',
+      en: 'The Cloud-TSE is no longer an integration you switch on: it comes with buying an event (“Mit Cloud-TSE” in the payment dialog). That is why it is no longer listed in the catalog under “Integrations” but has its own “Cloud TSE” item in the sidebar, right next to “Legal”. As before, it shows status and serial number, the checklist of requirements, the cash inspection with DSFinV-K and TSE export, the export archive and the danger zone for deactivation. The item appears for admins of organizations in Germany in the “All features” operating mode – and wherever there has been a TSE before, so the exports stay reachable. Old links to the previous page lead to the new one automatically.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // Veranstaltung anlegen: Festort, fester Verkaufsstart (nach Release 2.0)
   // ---------------------------------------------------------------------
   {

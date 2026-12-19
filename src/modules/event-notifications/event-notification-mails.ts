@@ -300,7 +300,7 @@ export function dayBeforeMail(o: DayBeforeMailInput): EventMail {
           ? 'Ohne aktive Cloud-TSE bleibt Bargeld in Deutschland gesperrt. Kassiere mit Karte oder online, oder wähle „Bargeldlos“ bzw. „Nur Bons“.'
           : null;
   const devicesUrl = `${o.appUrl}/devices`;
-  const tseUrl = `${o.appUrl}/integrations/tse`;
+  const tseUrl = `${o.appUrl}/tse`;
   const phone = o.emergencyPhone;
 
   const html = frame(
@@ -433,7 +433,7 @@ export function afterEventMail(o: AfterEventMailInput): EventMail {
   if (o.tseUsed) {
     links.push({
       text: 'Kassenabschlüsse und DSFinV-K',
-      url: `${app}/integrations/tse`,
+      url: `${app}/tse`,
       hinweis:
         'Für deine Unterlagen und eine mögliche Kassen-Nachschau des Finanzamts.',
     });

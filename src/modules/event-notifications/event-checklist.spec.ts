@@ -179,8 +179,12 @@ describe('buildChecklist', () => {
         else process.env.ALLOW_CASH_WITHOUT_TSE = saved.flag;
       }
     });
-    it('Integration aus', () =>
-      expect(full({}).title).toContain('einschalten'));
+    it('Integration aus: TSE kommt mit der Freischaltung', () => {
+      const item = full({});
+      expect(item.title).toBe('Cloud-TSE fehlt');
+      expect(item.detail).toContain('„Mit Cloud-TSE“');
+      expect(item.url).toBe(`${APP}/tse`);
+    });
     it('Stammdaten fehlen', () => {
       const item = full({
         integrationEnabled: true,

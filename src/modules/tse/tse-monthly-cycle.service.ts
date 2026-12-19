@@ -835,7 +835,7 @@ export class TseMonthlyCycleService {
         ],
         todo: {
           title: 'Was du tun solltest',
-          text: 'Prüfen, ob eine andere bezahlte Veranstaltung die TSE braucht; sonst die TSE in der Organisation unter Integrationen → Cloud-TSE von Hand deaktivieren.',
+          text: 'Prüfen, ob eine andere bezahlte Veranstaltung die TSE braucht; sonst die TSE in der Organisation auf der Seite „Cloud-TSE“ (Gefahrenzone) von Hand deaktivieren.',
         },
       });
       return 'failed';
@@ -1008,7 +1008,7 @@ export class TseMonthlyCycleService {
       ]),
       todo: {
         title: 'Was du tun solltest',
-        text: 'Status des TSE-Anbieters prüfen. Notfalls die TSE in der Organisation unter Integrationen → Cloud-TSE von Hand deaktivieren.',
+        text: 'Status des TSE-Anbieters prüfen. Notfalls die TSE in der Organisation auf der Seite „Cloud-TSE“ (Gefahrenzone) von Hand deaktivieren.',
       },
     });
     return overdue;
