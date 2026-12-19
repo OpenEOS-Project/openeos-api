@@ -31,9 +31,12 @@ import { FakeZammad } from './support.fake-spec';
  *
  *   TEST_SUPPORT_DATABASE_URL=postgres://openeos:openeos@127.0.0.1:55471/openeos_zf_test pnpm test support.db
  *
- * The name must end in `_test` or `_scratch`.
+ * The name must end in `_test` or `_scratch`. In CI the spec shares the
+ * throwaway database of the retention specs (it cleans up after itself).
  */
-const TEST_DB = process.env.TEST_SUPPORT_DATABASE_URL;
+const TEST_DB =
+  process.env.TEST_SUPPORT_DATABASE_URL ??
+  process.env.TEST_RETENTION_DATABASE_URL;
 const describeWithDb = TEST_DB ? describe : describe.skip;
 
 type Row = Record<string, unknown>;
