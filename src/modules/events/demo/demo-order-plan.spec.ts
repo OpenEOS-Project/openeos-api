@@ -2,6 +2,7 @@ import {
   DEMO_OPEN_KITCHEN_ORDERS,
   DEMO_OPEN_TABLE_ORDERS,
   demoOrderWindow,
+  demoTip,
   hasKitchenLine,
   planDemoOrders,
 } from './demo-order-plan';
@@ -104,5 +105,29 @@ describe('planDemoOrders', () => {
     const morning = new Date('2026-12-02T01:00:00Z'); // 02:00 Berlin
     const window = demoOrderWindow(morning, dayStart);
     expect(window.from.getTime()).toBeGreaterThanOrEqual(dayStart.getTime());
+  });
+
+  it('rounds up every second paid table order as a tip', () => {
+    const plans = planDemoOrders({
+      now: new Date('2026-06-13T18:00:00Z'),
+      dayStart: new Date('2026-06-12T22:00:00Z'),
+      mode: 'full',
+    });
+    const tipped = plans.filter((p) => p.tip);
+    expect(tipped.length).toBeGreaterThan(0);
+    for (const plan of tipped) {
+      expect(plan.channel).toBe('table');
+      expect(plan.payment).not.toBeNull();
+    }
+    expect(plans.filter((p) => p.payment === null).every((p) => !p.tip)).toBe(
+      true,
+    );
+  });
+
+  it('tips up to the next full euro, at least 30 cents', () => {
+    expect(demoTip(12.4)).toBe(0.6);
+    expect(demoTip(12.8)).toBe(1.2);
+    expect(demoTip(12)).toBe(1);
+    expect(demoTip(9.75)).toBe(1.25);
   });
 });
