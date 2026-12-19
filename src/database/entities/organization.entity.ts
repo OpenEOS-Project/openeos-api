@@ -54,7 +54,13 @@ export interface OrganizationSettings {
   receipt?: {
     headerText?: string;
     footerText?: string;
-    showTaxDetails: boolean;
+    showTaxDetails?: boolean;
+    /**
+     * Kleiner Hinweis „Kasse: OpenEOS - openeos.de“ als letzte Zeile auf
+     * gedruckten Belegen. Standard an (fehlt der Wert, gilt `true`); der
+     * Verein kann ihn abschalten. Digitale Belege zeigen ihn immer.
+     */
+    printAttribution?: boolean;
   };
   /**
    * Weist die Organisation Umsatzsteuer aus?

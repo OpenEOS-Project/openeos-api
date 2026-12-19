@@ -52,6 +52,8 @@ const settingsInput = z
         headerText: z.string().max(500),
         footerText: z.string().max(500),
         showTaxDetails: z.boolean(),
+        /** OpenEOS-Hinweis auf gedruckten Belegen (Standard an). */
+        printAttribution: z.boolean(),
       })
       .partial()
       .strict()
