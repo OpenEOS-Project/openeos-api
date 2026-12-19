@@ -3,7 +3,6 @@ import {
   NotFoundException,
   ForbiddenException,
   ConflictException,
-  BadRequestException,
   Logger,
   Inject,
   forwardRef,
@@ -254,16 +253,11 @@ export class CategoriesService {
       'products',
     );
 
-    const categoryIds = reorderDto.categoryIds;
-    if (
-      !Array.isArray(categoryIds) ||
-      categoryIds.length > MAX_REORDER_CATEGORIES
-    ) {
-      throw new BadRequestException({
-        code: ErrorCodes.VALIDATION_ERROR,
-        message: 'Ungültige Kategorienliste',
-      });
-    }
+    // Der DTO verlangt schon ein Array mit Obergrenze; zweite Linie, damit
+    // die Schleife nie ueber ein fremdes `.length` laeuft.
+    const categoryIds = Array.isArray(reorderDto.categoryIds)
+      ? reorderDto.categoryIds.slice(0, MAX_REORDER_CATEGORIES)
+      : [];
 
     for (let i = 0; i < categoryIds.length; i++) {
       await this.categoryRepository.update(

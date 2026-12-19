@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { ConflictException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { DataSource, IsNull, QueryFailedError, Repository } from 'typeorm';
@@ -91,21 +91,25 @@ describe('CategoriesService.reorder', () => {
     );
   });
 
-  it('rejects non-arrays and oversized lists without touching the database', async () => {
+  it('never loops over a non-array or beyond the limit', async () => {
     const { service, updateCategory } = setup({});
-    for (const categoryIds of [
-      { length: 1e9 },
-      Array.from({ length: MAX_REORDER_CATEGORIES + 1 }, () => CATEGORY),
-    ]) {
-      await expect(
-        service.reorder(
-          EVENT,
-          { categoryIds } as unknown as ReorderCategoriesDto,
-          user,
-        ),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    }
+    await service.reorder(
+      EVENT,
+      { categoryIds: { length: 1e9 } } as unknown as ReorderCategoriesDto,
+      user,
+    );
     expect(updateCategory).not.toHaveBeenCalled();
+    await service.reorder(
+      EVENT,
+      {
+        categoryIds: Array.from(
+          { length: MAX_REORDER_CATEGORIES + 5 },
+          () => CATEGORY,
+        ),
+      },
+      user,
+    );
+    expect(updateCategory).toHaveBeenCalledTimes(MAX_REORDER_CATEGORIES);
   });
 
   it('validates the DTO as a bounded array of UUIDs', async () => {

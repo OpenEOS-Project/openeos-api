@@ -45,17 +45,20 @@ export function escapeHtml(text: string): string {
  * verschwinden sie, und aus einer gegliederten Antwort wird ein Block.
  */
 /**
- * Text-Alternative einer HTML-Mail: Tags entfernen, Leerraum
- * zusammenfassen. Das Muster stoppt an jedem `<`, damit es auch bei
- * vielen offenen Klammern linear bleibt; uebrige spitze Klammern fallen
- * weg (Nutzertext steht im HTML ohnehin escaped als `&lt;`).
+ * Text-Alternative einer HTML-Mail: alles von `<` bis `>` faellt weg,
+ * Leerraum wird zusammengefasst. Ein Durchlauf ohne Rueckgriffe, also
+ * linear; danach steht keine spitze Klammer mehr im Text (Nutzertext
+ * steht im HTML ohnehin escaped als `&lt;`).
  */
 export function stripHtmlToText(html: string): string {
-  return html
-    .replace(/<[^<>]*>/g, '')
-    .replace(/[<>]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  let text = '';
+  let inTag = false;
+  for (const ch of html) {
+    if (ch === '<') inTag = true;
+    else if (ch === '>') inTag = false;
+    else if (!inTag) text += ch;
+  }
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 export function escapeHtmlMitUmbruechen(text: string): string {
