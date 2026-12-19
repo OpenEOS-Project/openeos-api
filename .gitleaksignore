@@ -1,0 +1,9 @@
+# Falschmeldungen von gitleaks (Testwerte in Specs, Beispiel in der MCP-Doku).
+# Format: <commit>:<datei>:<regel>:<zeile> — siehe .github/workflows/security.yml.
+15b3bd9eb0b83a0b543f524d3ad1db4f19011308:src/modules/mcp/mcp-docs.ts:generic-api-key:216
+4fbf4a66f67a671619a2df5d72a4eb640a8fcd76:src/modules/mcp/mcp-docs.ts:generic-api-key:216
+19cafb66d79882d575471950304d7cc9b6f337fc:src/modules/tse/provider/http-tse-provider.spec.ts:generic-api-key:35
+34a7ade64c283511cade11b14db1174d10159c02:src/modules/organizations/integration-credentials-backfill.service.spec.ts:generic-api-key:57
+34a7ade64c283511cade11b14db1174d10159c02:src/modules/organizations/integration-credentials-backfill.service.spec.ts:generic-api-key:58
+34a7ade64c283511cade11b14db1174d10159c02:src/common/services/integration-credentials.crypto.spec.ts:generic-api-key:27
+35c5818ca3d137b23366577107bf78bfb6760b5f:src/modules/organizations/organization-integrations.spec.ts:generic-api-key:20
