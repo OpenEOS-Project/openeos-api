@@ -32,6 +32,8 @@ export interface DemoOrderPlan {
   payment: DemoPaymentMethod | null;
   /** Kuechen-Positionen noch in Arbeit (Stationsanzeige). */
   kitchenOpen: boolean;
+  /** Gast rundet auf (Trinkgeld, `demoTip`) — nur bezahlte Tischbestellungen. */
+  tip: boolean;
 }
 
 export interface PlanDemoOrdersInput {
@@ -180,6 +182,7 @@ export function planDemoOrders(input: PlanDemoOrdersInput): DemoOrderPlan[] {
       lines,
       payment: null,
       kitchenOpen: false,
+      tip: false,
     };
     if (isTable) tableTurn += 1;
     plans.push(plan);
@@ -211,5 +214,25 @@ export function planDemoOrders(input: PlanDemoOrdersInput): DemoOrderPlan[] {
       input.mode === 'cashless' || i % 3 === 2 ? 'test_card' : 'test_cash';
   }
 
+  // Trinkgeld: jede zweite bezahlte Tischbestellung wird aufgerundet, damit
+  // Abrechnung und Live-Kassensturz der Bedienungen Trinkgeld zeigen.
+  let paidTables = 0;
+  for (const plan of plans) {
+    if (plan.channel !== 'table' || plan.payment === null) continue;
+    plan.tip = paidTables % 2 === 0;
+    paidTables += 1;
+  }
+
   return plans;
+}
+
+/**
+ * Trinkgeld der Demo: auf den naechsten vollen Euro aufrunden, unter 30 Cent
+ * noch einen Euro dazu (wie Gaeste am Tisch). Betraege in Euro.
+ */
+export function demoTip(total: number): number {
+  const totalCents = Math.round(total * 100);
+  let tipCents = Math.ceil(totalCents / 100) * 100 - totalCents;
+  if (tipCents < 30) tipCents += 100;
+  return tipCents / 100;
 }

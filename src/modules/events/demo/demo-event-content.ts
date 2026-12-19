@@ -29,7 +29,7 @@ export interface DemoProduct {
   price: number;
   /** Regelsatz (DE): Getraenke 19 %, Speisen zum Mitnehmen 7 %. */
   taxRate: number;
-  /** Produkt-Icon (`pos-icon:<id>`); null = Icon der Kategorie. */
+  /** Produkt-Icon (`pos-icon:<id>`, @openeos/pos-icons); jedes Demo-Produkt hat eins. */
   icon: string | null;
   /** Mit Becherpfand. */
   pfand: boolean;
@@ -349,7 +349,7 @@ const DE: DemoContent = {
       name: 'Kaffee',
       price: 2,
       taxRate: 19,
-      icon: null,
+      icon: 'pos-icon:kaffee',
       pfand: false,
     },
     {
@@ -358,7 +358,7 @@ const DE: DemoContent = {
       name: 'Stück Kuchen',
       price: 2.5,
       taxRate: 7,
-      icon: null,
+      icon: 'pos-icon:kuchen',
       pfand: false,
     },
   ],
@@ -655,7 +655,7 @@ const EN: DemoContent = {
       name: 'Coffee',
       price: 2,
       taxRate: 19,
-      icon: null,
+      icon: 'pos-icon:kaffee',
       pfand: false,
     },
     {
@@ -664,7 +664,7 @@ const EN: DemoContent = {
       name: 'Slice of Cake',
       price: 2.5,
       taxRate: 7,
-      icon: null,
+      icon: 'pos-icon:kuchen',
       pfand: false,
     },
   ],

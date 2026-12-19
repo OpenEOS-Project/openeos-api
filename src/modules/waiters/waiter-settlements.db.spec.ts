@@ -854,6 +854,11 @@ describeWithDb('Kellnerabrechnung against Postgres', () => {
       payments: 1,
       amount: 3,
     });
+    // Testmodus: die Trainings-Abrechnung zeigt die Zahlen der
+    // Testbuchungen, gekennzeichnet — ohne Nummer, ohne TSE.
+    expect(settlement.totals.trainingFigures).toBe(true);
+    expect(settlement.totals.payments?.total).toEqual({ count: 1, amount: 3 });
+    expect(settlement.tse).toBeNull();
 
     await ds.transaction((manager) =>
       new TestOrderCleanupService({} as GatewayService).purge(
@@ -867,6 +872,58 @@ describeWithDb('Kellnerabrechnung against Postgres', () => {
         settlement.id,
       ]),
     ).toEqual([]);
+  });
+
+  it('Live-Kassensturz in test mode: training rows with figures, kept apart from the real total', async () => {
+    const w = await world({ eventStatus: 'test' });
+    const anna = await waiter(w, 'Anna Berger');
+    const ben = await waiter(w, 'Ben Krause');
+    const t1 = await order(w, {
+      creator: anna.id,
+      total: 12,
+      paid: 12,
+      isTest: true,
+    });
+    await payment(t1, {
+      amount: 12,
+      tip: 0.5,
+      method: 'test_cash',
+      waiterId: anna.id,
+      deviceId: w.deviceA,
+    });
+    const t2 = await order(w, {
+      creator: ben.id,
+      total: 8,
+      paid: 8,
+      isTest: true,
+    });
+    await payment(t2, {
+      amount: 8,
+      tip: 1,
+      method: 'test_card',
+      waiterId: ben.id,
+      deviceId: w.deviceA,
+    });
+    const audit = new WaiterCashAuditService(ds, settlements);
+    const live = await audit.live(w.orgId, w.eventId);
+    expect(
+      live.rows.map((r) => [
+        r.subject.name,
+        r.training,
+        r.cashExpected,
+        r.payments?.card.amount,
+        r.tips,
+      ]),
+    ).toEqual([
+      ['Anna Berger', true, 12, 0, 0.5],
+      ['Ben Krause', true, 0, 8, 1],
+    ]);
+    expect(live.total).toEqual({ cashExpected: 0, payments: 0, tips: 0 });
+    expect(live.trainingTotal).toEqual({
+      cashExpected: 12,
+      payments: 20,
+      tips: 1.5,
+    });
   });
 
   it('shows only quantities in the „Nur Bons“ mode and does not block on open orders', async () => {

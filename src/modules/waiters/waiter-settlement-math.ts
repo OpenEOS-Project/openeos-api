@@ -87,6 +87,11 @@ export interface SettlementInput {
 }
 
 export const CASH_METHODS = new Set(['cash']);
+/** Testzahlarten und die Zahlart, die sie simulieren (nur Trainingszahlen). */
+const TEST_METHODS: Readonly<Record<string, string>> = {
+  test_cash: 'cash',
+  test_card: 'card',
+};
 /** Karte: SumUp-Terminal oder fremdes Kartengeraet. */
 export const CARD_METHODS = new Set(['card', 'sumup_terminal']);
 
@@ -115,6 +120,7 @@ function add(target: SettlementCount, count: number, amount: number): void {
 
 /** Hat der Zeitraum ueberhaupt etwas (echt oder Training)? */
 export function settlementIsEmpty(totals: SettlementTotals): boolean {
+  if (totals.trainingFigures) return false;
   const real =
     totals.taken.orders +
     totals.taken.items +
@@ -128,6 +134,7 @@ export function settlementIsEmpty(totals: SettlementTotals): boolean {
 
 /** Nur Testbuchungen (Training), nichts Echtes? */
 export function settlementIsTrainingOnly(totals: SettlementTotals): boolean {
+  if (totals.trainingFigures) return true;
   const real =
     totals.taken.orders +
     totals.taken.items +
@@ -136,6 +143,33 @@ export function settlementIsTrainingOnly(totals: SettlementTotals): boolean {
     (totals.pfandReturns?.count ?? 0) +
     (totals.tokens ? 1 : 0);
   return real === 0 && !settlementIsEmpty(totals);
+}
+
+/**
+ * Zahlen eines Zeitraums, der nur Testbuchungen hat (Testmodus, Demo):
+ * dieselbe Rechnung wie fuer echte Buchungen, aber aus den Testzeilen —
+ * gekennzeichnet mit `trainingFigures`, die Zaehler unter `training`
+ * bleiben die der Testbuchungen. Echte Zeilen fallen weg. Nur fuer die
+ * Anzeige und Trainings-Abrechnungen (siehe SettlementTotals).
+ */
+export function buildTrainingFigures(input: SettlementInput): SettlementTotals {
+  const real = buildSettlementTotals(input);
+  const asReal = <T extends { isTest: boolean }>(rows: T[] | undefined) =>
+    (rows ?? []).filter((r) => r.isTest).map((r) => ({ ...r, isTest: false }));
+  // „Bar (Test)“ zaehlt hier wie bar, „Karte (Test)“ wie Karte.
+  const method = <T extends { method: string }>(rows: T[]) =>
+    rows.map((r) => ({ ...r, method: TEST_METHODS[r.method] ?? r.method }));
+  const figures = buildSettlementTotals({
+    operatingMode: input.operatingMode,
+    payments: method(asReal(input.payments)),
+    refunds: method(asReal(input.refunds)),
+    pfandReturns: asReal(input.pfandReturns),
+    taken: asReal(input.taken),
+    items: asReal(input.items),
+    tokenRedemptions: asReal(input.tokenRedemptions),
+    tokenTransactions: method(asReal(input.tokenTransactions)),
+  });
+  return { ...figures, training: real.training, trainingFigures: true };
 }
 
 /**

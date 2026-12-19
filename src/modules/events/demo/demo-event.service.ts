@@ -89,6 +89,7 @@ import {
 import {
   DEMO_KITCHEN_PRODUCTS,
   demoOrderWindow,
+  demoTip,
   planDemoOrders,
 } from './demo-order-plan';
 
@@ -943,6 +944,9 @@ export class DemoEventService {
         items.reduce((s, i) => s + Number(i.depositAmount) * i.quantity, 0),
       );
       const total = round2(subtotal + pfandTotal);
+      // Trinkgeld wie an der Kasse: auf der Bestellung und in der Zahlung
+      // enthalten, ohne Umsatzsteuer (Testbuchung, zaehlt nicht).
+      const tip = paid && plan.tip ? demoTip(total) : 0;
       const taxTotal = orderTaxTotal(items, 0, vatExempt, null);
       const allDelivered = items.every(
         (i) => i.status === OrderItemStatus.DELIVERED,
@@ -979,9 +983,9 @@ export class DemoEventService {
           source: OrderSource.POS,
           subtotal,
           taxTotal,
-          total,
-          paidAmount: paid ? total : 0,
-          tipAmount: 0,
+          total: round2(total + tip),
+          paidAmount: paid ? round2(total + tip) : 0,
+          tipAmount: tip,
           serviceFee: 0,
           discountAmount: 0,
           refundedAmount: 0,
@@ -1002,7 +1006,7 @@ export class DemoEventService {
         await paymentRepo.save(
           paymentRepo.create({
             orderId: order.id,
-            amount: total,
+            amount: round2(total + tip),
             paymentMethod:
               plan.payment === 'test_card'
                 ? PaymentMethod.TEST_CARD
@@ -1011,7 +1015,7 @@ export class DemoEventService {
             status: PaymentTransactionStatus.CAPTURED,
             metadata: { demo: true },
             processedByWaiterId: waiter?.id ?? null,
-            tipAmount: 0,
+            tipAmount: tip,
             tokenAmount: 0,
             tokenLines: [],
             createdAt: new Date(at.getTime() + 60_000),
