@@ -2,7 +2,7 @@ import { Controller, Get, Query } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 
 import { Public } from '../../common/decorators';
-import { CHANGELOG, RELEASES } from './changelog.data';
+import { CHANGELOG, versionFuer } from './changelog.data';
 import type { ChangelogEintragMitVersion } from './changelog.types';
 
 /**
@@ -23,8 +23,13 @@ export class ChangelogController {
     description:
       'Entries are plain-language and bilingual. `since` returns only what is ' +
       'newer than that date — the signed-in app uses it to show a user what ' +
-      'arrived since their last visit. `latestVersion` is the release number ' +
-      'the website shows in its badge.',
+      'arrived since their last visit. Every entry carries `version` and ' +
+      '`versionType`: up to 2.0 (2026-12-18) these are the old release ' +
+      'numbers (`"2.0"`, `"legacy"`); since then OpenEOS ships as a rolling ' +
+      'release and the label is the date of the entry (`"2026.12.19"`, ' +
+      '`"date"`, matching git tag `v2026.12.19` and image tag `:2026.12.19`). ' +
+      '`latestVersion`/`latestVersionType` describe the newest entry the same ' +
+      'way, for the website badge.',
   })
   @ApiQuery({ name: 'since', required: false, description: 'JJJJ-MM-TT' })
   list(@Query('since') since?: string) {
@@ -37,18 +42,23 @@ export class ChangelogController {
 
     const eintraege: ChangelogEintragMitVersion[] = gefiltert.map((e) => ({
       ...e,
-      version: RELEASES[e.datum] ?? null,
+      ...versionFuer(e.datum),
     }));
 
     const neuestesDatum = CHANGELOG[0]?.datum ?? null;
+    const neuesteVersion = neuestesDatum
+      ? versionFuer(neuestesDatum)
+      : { version: null, versionType: null };
 
     return {
       data: {
         entries: eintraege,
         /** Neuester Stand insgesamt — der Client merkt sich diesen Wert. */
         latest: neuestesDatum,
-        /** Dieselbe Veroeffentlichung als Nummer, fuer das Badge der Website. */
-        latestVersion: neuestesDatum ? (RELEASES[neuestesDatum] ?? null) : null,
+        /** Dieselbe Veroeffentlichung als Kennung, fuer das Badge der
+            Website: '2.0' (legacy) oder '2026.12.19' (date). */
+        latestVersion: neuesteVersion.version,
+        latestVersionType: neuesteVersion.versionType,
       },
     };
   }

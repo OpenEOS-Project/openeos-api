@@ -1,4 +1,4 @@
-import type { ChangelogEintrag } from './changelog.types';
+import type { ChangelogEintrag, ChangelogVersionsArt } from './changelog.types';
 
 /**
  * Was sich in OpenEOS geändert hat — für Leute geschrieben, die das
@@ -1800,21 +1800,21 @@ export const CHANGELOG: ChangelogEintrag[] = [
 ];
 
 /**
- * Welche Version an welchem Tag erschienen ist.
+ * Welche Version an welchem Tag erschienen ist — nur die nummerierten
+ * Releases 1.0 bis 2.0. EINGEFROREN: hier kommt keine Zeile mehr dazu.
  *
  * Getrennt von den Eintraegen gehalten: drei Neuerungen desselben Tages
  * gehoeren zur selben Veroeffentlichung, und dreimal dieselbe Nummer
  * abzutippen heisst, dass sie irgendwann auseinanderlaufen.
  *
- * Die Zahl steigt nur bei einer Veroeffentlichung. Die Build-Nummer der
- * Oberflaeche (1.0.<Lauf>) taugt dafuer nicht: sie zaehlt auch nach einer
- * reinen Fehlerkorrektur weiter, und dem Besucher der Website eine neue
- * Version zu melden, die nichts Neues enthaelt, waere eine Luege.
- *
- * Neues Datum im Changelog -> hier eine Zeile ergaenzen, sonst steht der
- * Eintrag ohne Version da.
+ * Seit 2.0 gibt es keine Release-Nummern mehr, sondern eine fortlaufende
+ * Veroeffentlichung: Jede Uebernahme nach main bekommt ein Datum als
+ * Kennung (Git-Tag vJJJJ.MM.TT, Image-Tag :JJJJ.MM.TT). Eintraege nach
+ * LETZTES_LEGACY_RELEASE bekommen ihre Kennung deshalb automatisch aus
+ * dem eigenen Datum (siehe versionFuer) — niemand muss mehr etwas
+ * eintragen.
  */
-export const RELEASES: Record<string, string> = {
+export const LEGACY_RELEASES: Readonly<Record<string, string>> = {
   '2026-12-18': '2.0',
   '2026-11-19': '1.8',
   '2026-10-29': '1.7',
@@ -1826,3 +1826,29 @@ export const RELEASES: Record<string, string> = {
   '2026-09-09': '1.1',
   '2026-09-02': '1.0',
 };
+
+/** Datum des letzten nummerierten Releases (2.0). Danach zaehlt das Datum. */
+export const LETZTES_LEGACY_RELEASE = '2026-12-18';
+
+/**
+ * Die Version eines Changelog-Datums.
+ *
+ * - bis einschliesslich 2.0: die alte Nummer aus LEGACY_RELEASES
+ *   ('2026-12-18' -> '2.0', versionType 'legacy')
+ * - danach: das Datum selbst als Kennung ('2026-12-19' -> '2026.12.19',
+ *   versionType 'date') — dieselbe Schreibweise wie Git- und Image-Tags
+ *
+ * Ein altes Datum ohne Nummer gibt es nicht (der Test prueft das); falls
+ * doch, bleibt die Version leer statt eine falsche zu erfinden.
+ */
+export function versionFuer(datum: string): {
+  version: string | null;
+  versionType: ChangelogVersionsArt | null;
+} {
+  const legacy = LEGACY_RELEASES[datum];
+  if (legacy) return { version: legacy, versionType: 'legacy' };
+  if (datum > LETZTES_LEGACY_RELEASE && /^\d{4}-\d{2}-\d{2}$/.test(datum)) {
+    return { version: datum.replaceAll('-', '.'), versionType: 'date' };
+  }
+  return { version: null, versionType: null };
+}

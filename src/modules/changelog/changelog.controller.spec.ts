@@ -1,32 +1,61 @@
 import { ChangelogController } from './changelog.controller';
-import { CHANGELOG, RELEASES } from './changelog.data';
+import {
+  CHANGELOG,
+  LEGACY_RELEASES,
+  LETZTES_LEGACY_RELEASE,
+  versionFuer,
+} from './changelog.data';
 
 describe('ChangelogController', () => {
   const controller = new ChangelogController();
 
-  it('returns the newest release first, with its version', () => {
+  it('returns the newest entry first, with its version', () => {
     const { data } = controller.list();
 
-    const newestRelease = Object.keys(RELEASES).sort().at(-1)!;
     expect(data.latest).toBe(CHANGELOG[0].datum);
-    expect(data.latestVersion).toBe(RELEASES[CHANGELOG[0].datum] ?? null);
-    expect(data.entries[0].version).toBe(RELEASES[CHANGELOG[0].datum] ?? null);
-    expect(newestRelease >= '2026-12-18').toBe(true);
+    expect(data.latestVersion).toBeTruthy();
+    expect(data.latestVersion).toBe(data.entries[0].version);
+    expect(data.latestVersionType).toBe(data.entries[0].versionType);
 
     const release17 = data.entries.filter((e) => e.version === '1.7');
     expect(release17.length).toBeGreaterThan(0);
     expect(release17.every((e) => e.datum === '2026-10-29')).toBe(true);
+    expect(release17.every((e) => e.versionType === 'legacy')).toBe(true);
   });
 
-  it('only returns newer entries for since', () => {
+  it('labels entries after 2.0 with their date', () => {
     const { data } = controller.list('2026-12-18');
 
     expect(data.entries.length).toBeGreaterThan(0);
-    // Neuer als 2.0: entweder schon mit Versionsnummer oder noch ohne
-    // (die Nummer vergibt erst das Release, siehe RELEASES).
-    expect(
-      data.entries.every((e) => e.version !== '2.0' && e.datum > '2026-12-18'),
-    ).toBe(true);
+    for (const e of data.entries) {
+      expect(e.datum > '2026-12-18').toBe(true);
+      expect(e.versionType).toBe('date');
+      expect(e.version).toBe(e.datum.replaceAll('-', '.'));
+    }
+  });
+
+  it('derives versions from the date', () => {
+    expect(versionFuer('2026-12-18')).toEqual({
+      version: '2.0',
+      versionType: 'legacy',
+    });
+    expect(versionFuer('2026-09-02')).toEqual({
+      version: '1.0',
+      versionType: 'legacy',
+    });
+    expect(versionFuer('2026-12-19')).toEqual({
+      version: '2026.12.19',
+      versionType: 'date',
+    });
+    expect(versionFuer('2027-01-05')).toEqual({
+      version: '2027.01.05',
+      versionType: 'date',
+    });
+    // Vor 2.0 ohne Nummer: lieber keine Version als eine erfundene
+    expect(versionFuer('2026-10-01')).toEqual({
+      version: null,
+      versionType: null,
+    });
   });
 
   it('keeps the data consistent', () => {
@@ -34,11 +63,16 @@ describe('ChangelogController', () => {
       expect(CHANGELOG[i - 1].datum >= CHANGELOG[i].datum).toBe(true);
     }
 
-    // Eintraege bis zum letzten Release brauchen eine Version; neuere
-    // duerfen bis zum naechsten Release noch ohne Nummer dastehen.
-    const newestRelease = Object.keys(RELEASES).sort().at(-1)!;
+    // Die nummerierten Releases sind eingefroren: 2.0 war das letzte.
+    expect(Object.keys(LEGACY_RELEASES).sort().at(-1)).toBe(
+      LETZTES_LEGACY_RELEASE,
+    );
+
     for (const e of CHANGELOG) {
-      if (e.datum <= newestRelease) expect(RELEASES[e.datum]).toBeDefined();
+      expect(e.datum).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      // Jeder Eintrag hat eine Version: alte aus LEGACY_RELEASES, neue
+      // aus dem Datum.
+      expect(versionFuer(e.datum).version).toBeTruthy();
       expect(['neu', 'verbessert', 'behoben']).toContain(e.art);
       for (const feld of [e.titel, e.text, e.kurz]) {
         expect(feld?.de.trim()).toBeTruthy();
