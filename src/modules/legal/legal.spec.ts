@@ -57,8 +57,8 @@ describe('legal config', () => {
       false,
     );
     expect(config.versions.agb).toBe('2027-01-15');
-    expect(config.versions.avv).toBe('2026-11-18');
-    expect(config.versions.anlage1).toBe('2026-11-18');
+    expect(config.versions.avv).toBe(DEFAULT_LEGAL_VERSIONS.avv);
+    expect(config.versions.anlage1).toBe(DEFAULT_LEGAL_VERSIONS.anlage1);
     expect(config.reacceptanceEnabled).toBe(true);
     expect(config.initialVersion).toBe(LEGAL_INITIAL_VERSION);
     expect(
@@ -81,18 +81,42 @@ describe('legal config', () => {
   });
 });
 
+const BASELINE_VERSIONS: Record<keyof typeof DEFAULT_LEGAL_VERSIONS, string> = {
+  agb: LEGAL_INITIAL_VERSION,
+  avv: LEGAL_INITIAL_VERSION,
+  privacy: LEGAL_INITIAL_VERSION,
+  imprint: LEGAL_INITIAL_VERSION,
+  anlage1: LEGAL_INITIAL_VERSION,
+};
+const BASELINE_ENV = {
+  LEGAL_AGB_VERSION: LEGAL_INITIAL_VERSION,
+  LEGAL_AVV_VERSION: LEGAL_INITIAL_VERSION,
+  LEGAL_PRIVACY_VERSION: LEGAL_INITIAL_VERSION,
+  LEGAL_IMPRINT_VERSION: LEGAL_INITIAL_VERSION,
+  LEGAL_ANLAGE1_VERSION: LEGAL_INITIAL_VERSION,
+};
+
 describe('initial version (baseline)', () => {
-  const config = (versions: Partial<typeof DEFAULT_LEGAL_VERSIONS>) => ({
+  const config = (versions: Partial<typeof BASELINE_VERSIONS>) => ({
     initialVersion: '2026-11-18',
-    versions: { ...DEFAULT_LEGAL_VERSIONS, ...versions },
+    versions: { ...BASELINE_VERSIONS, ...versions },
   });
 
   it('is the 2026-11-18 set', () => {
     expect(LEGAL_INITIAL_VERSION).toBe('2026-11-18');
-    // Die eingebauten Fassungen loesen nie etwas aus.
-    for (const version of Object.values(DEFAULT_LEGAL_VERSIONS)) {
-      expect(isAfterInitialVersion(version)).toBe(false);
+  });
+
+  it('asks for the built-in 2026-12-18 AGB, AVV and Anlage 1 again', () => {
+    // Inkrafttreten ohne Ankuendigung: die Fassungen gelten ab dem Deploy.
+    const builtIn = legalConfigFromEnv({}, false);
+    for (const doc of ['agb', 'avv', 'anlage1'] as const) {
+      expect(builtIn.versions[doc]).toBe('2026-12-18');
+      expect(isAfterInitialVersion(builtIn.versions[doc])).toBe(true);
+      expect(reacceptanceNeeded(builtIn, doc, '2026-11-18')).toBe(true);
+      expect(reacceptanceNeeded(builtIn, doc, '2026-12-18')).toBe(false);
     }
+    expect(builtIn.versions.privacy).toBe('2026-12-18');
+    expect(builtIn.versions.imprint).toBe('2026-11-18');
   });
 
   it('only versions after it need announcement and re-acceptance', () => {
@@ -153,7 +177,7 @@ describe('acceptanceRows', () => {
     expect(rows).toEqual([
       expect.objectContaining({
         document: 'agb',
-        version: '2026-11-18',
+        version: DEFAULT_LEGAL_VERSIONS.agb,
         organizationId: 'o1',
         businessConfirmed: true,
         ipAddress: '203.0.113.7',
@@ -192,7 +216,11 @@ describe('LegalService.status / accept', () => {
     };
     const config = new ConfigService({
       legal: legalConfigFromEnv(
-        { APP_URL: 'https://app.staging.openeos.de', ...(opts.env ?? {}) },
+        {
+          APP_URL: 'https://app.staging.openeos.de',
+          ...BASELINE_ENV,
+          ...(opts.env ?? {}),
+        },
         opts.selfHosted ?? false,
       ),
     });

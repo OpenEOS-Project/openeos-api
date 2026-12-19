@@ -70,13 +70,13 @@ describe('IconSuggestionService', () => {
     const { service, extractStructured, reserve, settle } = setup({
       assignments: [
         { name: 'Hauswein', icon: 'wein', confidence: 'high' },
-        { name: 'Kaffee', icon: null, confidence: 'high' },
+        { name: 'Sushi', icon: null, confidence: 'high' },
       ],
     });
     const result = await service.suggest('org', 'user', [
       'Pils',
       'Hauswein',
-      'Kaffee',
+      'Sushi',
       'Hauswein',
     ]);
     expect(reserve).toHaveBeenCalledWith('org', 'user', 'icon_suggest', 2);
@@ -194,15 +194,15 @@ describe('IconSuggestionService', () => {
   it('keeps "no icon" when the model answers null or is unsure (issue #87)', async () => {
     const { service } = setup({
       assignments: [
-        { name: 'Kaffee', icon: null, confidence: 'high' },
-        { name: 'Flammkuchen', icon: 'steak-brot', confidence: 'low' },
-        { name: 'Kuchen', icon: 'striebele', confidence: 'medium' },
+        { name: 'Sushi', icon: null, confidence: 'high' },
+        { name: 'Zwiebelkuchen', icon: 'steak-brot', confidence: 'low' },
+        { name: 'Muffin', icon: 'striebele', confidence: 'medium' },
       ],
     });
     const result = await service.suggest('org', 'user', [
-      'Kaffee',
-      'Flammkuchen',
-      'Kuchen',
+      'Sushi',
+      'Zwiebelkuchen',
+      'Muffin',
     ]);
     expect(result[0].suggestions).toEqual([]);
     // low confidence counts as "none": only the weak lexical rest remains

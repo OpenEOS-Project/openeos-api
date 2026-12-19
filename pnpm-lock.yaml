@@ -177,8 +177,8 @@ importers:
         specifier: ^11.2.11
         version: 11.2.11(@nestjs/common@11.2.11(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@11.2.11)(@nestjs/platform-express@11.2.11)
       '@openeos/pos-icons':
-        specifier: 0.4.0
-        version: 0.4.0(react@19.3.1)
+        specifier: 0.5.0
+        version: 0.5.0(react@19.3.1)
       '@types/bcrypt':
         specifier: ^6.0.0
         version: 6.0.0
@@ -1183,8 +1183,8 @@ packages:
     resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
     engines: {node: ^14.21.3 || >=16}
 
-  '@openeos/pos-icons@0.4.0':
-    resolution: {integrity: sha512-aLCjqJYVXnq0QgNKQUWI5dNobWNNKPCGlx8WXvVhrhlC2e6mLiFo0KObneMKC5rMN3YH5VUhNpfKg2o62X1FQg==}
+  '@openeos/pos-icons@0.5.0':
+    resolution: {integrity: sha512-d/47CBJ3otClJKxAXXu89lnrYQe2RuTzvFypFa1OOuBZ1MXBpSMXX99gKsCY2iIitbSx6CmLsYp9QThGoegInQ==}
     peerDependencies:
       react: '>=18'
 
@@ -5473,7 +5473,7 @@ snapshots:
 
   '@noble/hashes@1.8.0': {}
 
-  '@openeos/pos-icons@0.4.0(react@19.3.1)':
+  '@openeos/pos-icons@0.5.0(react@19.3.1)':
     dependencies:
       react: 19.3.1
 

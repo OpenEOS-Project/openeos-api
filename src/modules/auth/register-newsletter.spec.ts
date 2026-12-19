@@ -142,7 +142,7 @@ describe('AuthService.register — AGB/AVV acceptance', () => {
     expect(legal?.rows).toEqual([
       expect.objectContaining({
         document: 'agb',
-        version: '2026-11-18',
+        version: '2026-12-18',
         context: 'registration',
         businessConfirmed: true,
         ipAddress: '203.0.113.9',
@@ -150,11 +150,11 @@ describe('AuthService.register — AGB/AVV acceptance', () => {
         userEmail: 'neu@example.org',
         organizationName: 'TSV Musterstadt',
       }),
-      expect.objectContaining({ document: 'avv', version: '2026-11-18' }),
+      expect.objectContaining({ document: 'avv', version: '2026-12-18' }),
       // Anlage 1 ist Teil der AGB; die Zeile haelt ihre Fassung fest.
       expect.objectContaining({
         document: 'anlage1',
-        version: '2026-11-18',
+        version: '2026-12-18',
         context: 'registration',
       }),
     ]);
