@@ -40,6 +40,10 @@ export interface RetentionConfig {
   supportMonths: number;
   /** Website-Anfragen: Monate nach Abschluss der Bearbeitung. */
   contactMonths: number;
+  /** Newsletter-Anmeldungen ohne Bestaetigung (Double-Opt-in): Tage. */
+  newsletterPendingDays: number;
+  /** Nachweis einer widerrufenen Newsletter-Einwilligung: Monate nach dem Widerruf. */
+  newsletterProofMonths: number;
   /** Widerrufe von Shop-Bestellungen (§ 356a BGB): Monate nach dem Eingang. */
   withdrawalMonths: number;
   /** Inhaltsmeldungen (DSA): Monate nach dem Abschluss der Pruefung. */
@@ -128,6 +132,8 @@ export function loadRetentionConfig(env: Env = process.env): RetentionConfig {
     staleCredentialDays: int(env, 'RETENTION_STALE_CREDENTIAL_DAYS', 90),
     supportMonths: int(env, 'RETENTION_SUPPORT_MONTHS', 12),
     contactMonths: int(env, 'RETENTION_CONTACT_MONTHS', 6),
+    newsletterPendingDays: int(env, 'RETENTION_NEWSLETTER_PENDING_DAYS', 7),
+    newsletterProofMonths: int(env, 'RETENTION_NEWSLETTER_PROOF_MONTHS', 36),
     withdrawalMonths: int(env, 'RETENTION_WITHDRAWAL_MONTHS', 36),
     contentReportMonths: int(env, 'RETENTION_CONTENT_REPORT_MONTHS', 12),
     inactiveOrganizationMonths: int(env, 'RETENTION_INACTIVE_ORG_MONTHS', 24),

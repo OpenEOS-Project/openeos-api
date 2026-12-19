@@ -65,6 +65,7 @@ import { PlatformSettingsModule } from './modules/platform-settings';
 import { ZammadModule } from './modules/zammad';
 import { SupportModule } from './modules/support';
 import { ContactModule } from './modules/contact';
+import { NewsletterModule } from './modules/newsletter';
 import { ContentReportsModule } from './modules/content-reports';
 import { LegalModule } from './modules/legal';
 import { ChangelogModule } from './modules/changelog';
@@ -226,6 +227,7 @@ import { WaiterCoreModule, WaitersModule } from './modules/waiters';
     ZammadModule,
     SupportModule,
     ContactModule,
+    NewsletterModule,
     ContentReportsModule,
     LegalModule,
     DeployGuardModule,

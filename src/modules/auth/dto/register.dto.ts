@@ -6,7 +6,13 @@ import {
   toCountryCode,
 } from '../../organizations/dto/operating-mode.dto';
 import {
+  NEWSLETTER_TOPICS,
+  type NewsletterTopic,
+} from '../../newsletter/newsletter-topics';
+import {
+  ArrayMaxSize,
   Equals,
+  IsArray,
   IsBoolean,
   IsEmail,
   IsIn,
@@ -90,13 +96,28 @@ export class RegisterDto {
 
   @ApiPropertyOptional({
     example: false,
+    deprecated: true,
     description:
-      'Einwilligung in gelegentliche Produkt-Neuigkeiten per E-Mail. ' +
-      'Gespeichert wird der Zeitpunkt der Einwilligung als Nachweis.',
+      'Veraltet (aeltere Oberflaechen): Einwilligung in „Neuigkeiten zu OpenEOS“. ' +
+      'Wird als Thema `releases` gespeichert. Neu: `newsletterTopics`.',
   })
   @IsOptional()
   @IsBoolean()
   newsletterOptIn?: boolean;
+
+  @ApiPropertyOptional({
+    enum: NEWSLETTER_TOPICS,
+    isArray: true,
+    example: ['releases'],
+    description:
+      'Freiwillige Einwilligung je Newsletter-Thema. Gespeichert werden Zeitpunkt ' +
+      'und Herkunft (registration); wirksam erst mit bestaetigter E-Mail-Adresse.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(NEWSLETTER_TOPICS.length)
+  @IsIn(NEWSLETTER_TOPICS, { each: true })
+  newsletterTopics?: NewsletterTopic[];
 
   @ApiProperty({
     example: true,

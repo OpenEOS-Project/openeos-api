@@ -1,5 +1,6 @@
 import { operatingModeView } from '../../common/utils/operating-mode.util';
 import { Organization, User } from '../../database/entities';
+import type { NewsletterTopic } from '../newsletter/newsletter-topics';
 
 /**
  * Was die Admin-Listen nach draußen geben dürfen.
@@ -22,17 +23,25 @@ export type RedigierterAdminUser = Pick<
   | 'isActive'
   | 'isSuperAdmin'
   | 'emailVerifiedAt'
-  | 'newsletterOptInAt'
-  | 'newsletterOptOutAt'
   | 'lastLoginAt'
   | 'lockedUntil'
   | 'failedLoginAttempts'
   | 'organizationLimit'
   | 'createdAt'
   | 'updatedAt'
-> & { userOrganizations?: User['userOrganizations'] };
+> & {
+  userOrganizations?: User['userOrganizations'];
+  /**
+   * Abonnierte Newsletter-Themen (ohne Zeitpunkte; den Nachweis sieht nur
+   * der Benutzer selbst in seinen Einstellungen).
+   */
+  newsletterTopics: NewsletterTopic[];
+};
 
-export function redigiereAdminUser(user: User): RedigierterAdminUser {
+export function redigiereAdminUser(
+  user: User,
+  newsletterTopics: NewsletterTopic[] = [],
+): RedigierterAdminUser {
   return {
     id: user.id,
     email: user.email,
@@ -42,8 +51,6 @@ export function redigiereAdminUser(user: User): RedigierterAdminUser {
     isActive: user.isActive,
     isSuperAdmin: user.isSuperAdmin,
     emailVerifiedAt: user.emailVerifiedAt,
-    newsletterOptInAt: user.newsletterOptInAt,
-    newsletterOptOutAt: user.newsletterOptOutAt,
     lastLoginAt: user.lastLoginAt,
     lockedUntil: user.lockedUntil,
     failedLoginAttempts: user.failedLoginAttempts,
@@ -52,6 +59,7 @@ export function redigiereAdminUser(user: User): RedigierterAdminUser {
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
     userOrganizations: user.userOrganizations,
+    newsletterTopics,
   };
 }
 
