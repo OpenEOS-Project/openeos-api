@@ -38,7 +38,6 @@ import {
 import { EmailService } from '../email/email.service';
 import { normalizeLegalSettings } from './legal/legal-settings.util';
 import { normalizeWaiterSettings } from '../waiters/waiter-settings';
-import { normalizeEventReminderSettings } from '../event-notifications/event-notification-settings';
 import {
   initialOperatingMode,
   keepCountryMirror,
@@ -450,13 +449,11 @@ export class OrganizationsService {
     if (incomingSettings && 'legal' in incomingSettings) {
       incomingSettings.legal = normalizeLegalSettings(incomingSettings.legal);
     }
+    /* Erinnerungen zu Veranstaltungen schaltet seit Ende 2026 jeder Admin
+       fuer sich (Einstellungen → Benachrichtigungen). Aeltere Oberflaechen
+       schicken den Abschnitt noch mit: annehmen, aber nicht speichern. */
     if (incomingSettings && 'eventReminders' in incomingSettings) {
-      incomingSettings.eventReminders = {
-        ...normalizeEventReminderSettings(
-          organization.settings?.eventReminders,
-        ),
-        ...normalizeEventReminderSettings(incomingSettings.eventReminders),
-      };
+      delete incomingSettings.eventReminders;
     }
     if (incomingSettings && 'waiters' in incomingSettings) {
       incomingSettings.waiters = normalizeWaiterSettings(

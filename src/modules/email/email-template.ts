@@ -223,7 +223,7 @@ export interface RahmenOptionen {
   /** Titel im Browser, wenn die Mail dort geöffnet wird. */
   titel?: string;
   appUrl: string;
-  /** Ziel des Links „Benachrichtigungen“ im Fuß (Standard: Einstellungen). */
+  /** Ziel des Links „Benachrichtigungen“ im Fuß (Standard: Einstellungen → Benachrichtigungen). */
   benachrichtigungenUrl?: string;
   /** Sprache von Rahmen und Fuß (Standard Deutsch). */
   sprache?: 'de' | 'en';
@@ -249,7 +249,7 @@ export function rahmen(o: RahmenOptionen): string {
   const kontoLink = o.ohneKontoLink
     ? ''
     : ` &nbsp;&middot;&nbsp;
-    <a href="${o.benachrichtigungenUrl ?? `${o.appUrl}/settings`}" style="color:${FARBE.mute};text-decoration:underline">${en ? 'Notifications' : 'Benachrichtigungen'}</a>`;
+    <a href="${o.benachrichtigungenUrl ?? `${o.appUrl}/settings?tab=notifications`}" style="color:${FARBE.mute};text-decoration:underline">${en ? 'Notifications' : 'Benachrichtigungen'}</a>`;
 
   return `<!doctype html>
 <html lang="${en ? 'en' : 'de'}">

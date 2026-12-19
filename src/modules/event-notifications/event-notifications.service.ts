@@ -48,7 +48,7 @@ import {
 } from './event-notification-mails';
 import { dueReminders, type PlanEvent } from './event-notification-plan';
 import type { ReminderSchedule } from './event-notification-schedule';
-import { userWantsEventReminders } from './event-notification-settings';
+import { userWantsEventReminder } from './event-notification-settings';
 
 /** Eine Veranstaltung, wie der Lauf sie liest. */
 export interface ReminderEventRow {
@@ -189,7 +189,6 @@ export class EventNotificationsService {
         const due = dueReminders(event satisfies PlanEvent, window, {
           billingEnabled: this.deployment.billingEnabled,
           timeZone,
-          organizationSettings: organization.settings,
           now,
         });
         for (const schedule of due) {
@@ -231,7 +230,10 @@ export class EventNotificationsService {
     if (!claim) return 'taken';
 
     try {
-      const recipients = await this.recipients(event.organizationId);
+      const recipients = await this.recipients(
+        event.organizationId,
+        schedule.kind,
+      );
       if (recipients.length === 0) {
         await this.finish(claim, 'skipped', 0, 'no_recipients', now);
         return 'skipped';
@@ -478,8 +480,14 @@ export class EventNotificationsService {
     });
   }
 
-  /** Admins mit aktivem Konto, die Erinnerungen wollen (Adressen ohne Dubletten). */
-  async recipients(organizationId: string): Promise<string[]> {
+  /**
+   * Admins mit aktivem Konto, die diese Erinnerung wollen (persoenlicher
+   * Schalter je Mail, Adressen ohne Dubletten).
+   */
+  async recipients(
+    organizationId: string,
+    kind: EventNotificationKind,
+  ): Promise<string[]> {
     const rows = await this.dataSource.query<
       { email: string | null; preferences: Record<string, unknown> | null }[]
     >(
@@ -496,7 +504,7 @@ export class EventNotificationsService {
     const result: string[] = [];
     for (const row of rows) {
       if (!row.email) continue;
-      if (!userWantsEventReminders(row.preferences as never)) continue;
+      if (!userWantsEventReminder(row.preferences as never, kind)) continue;
       const key = row.email.trim().toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);

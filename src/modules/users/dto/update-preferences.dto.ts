@@ -63,10 +63,57 @@ export class DashboardPreferencesDto {
   sizes?: DashboardWidgetSizeDto[];
 }
 
-export class NotificationPreferencesDto {
+export class EventReminderPreferencesDto {
   @ApiPropertyOptional({
     example: true,
-    description: 'E-Mail-Benachrichtigungen',
+    description: 'Checkliste eine Woche vor dem Fest',
+  })
+  @IsOptional()
+  @IsBoolean()
+  weekBefore?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Erinnerung am Tag vor dem Verkaufsstart',
+  })
+  @IsOptional()
+  @IsBoolean()
+  dayBefore?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Rückblick nach dem Fest',
+  })
+  @IsOptional()
+  @IsBoolean()
+  afterEvent?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      '„Noch nicht freigeschaltet“, 10 Tage vorher (nur mit Abrechnung)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  notBooked?: boolean;
+}
+
+export class NotificationPreferencesDto {
+  @ApiPropertyOptional({
+    type: EventReminderPreferencesDto,
+    description:
+      'Erinnerungen zu Veranstaltungen per E-Mail, je Mail ein Schalter (nur Admins bekommen sie; fehlt ein Wert, ist die Mail an). Nur die mitgeschickten Schalter ändern sich.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EventReminderPreferencesDto)
+  reminders?: EventReminderPreferencesDto;
+
+  @ApiPropertyOptional({
+    example: true,
+    deprecated: true,
+    description:
+      'Veraltet: früherer Hauptschalter für E-Mail-Benachrichtigungen. Wird noch angenommen und gilt dann für alle Erinnerungen in `reminders`.',
   })
   @IsOptional()
   @IsBoolean()
@@ -74,7 +121,9 @@ export class NotificationPreferencesDto {
 
   @ApiPropertyOptional({
     example: true,
-    description: 'Push-Benachrichtigungen',
+    deprecated: true,
+    description:
+      'Veraltet: ohne Wirkung (es gibt keine Push-Benachrichtigungen).',
   })
   @IsOptional()
   @IsBoolean()
@@ -82,8 +131,9 @@ export class NotificationPreferencesDto {
 
   @ApiPropertyOptional({
     example: true,
+    deprecated: true,
     description:
-      'Erinnerungen zu Veranstaltungen per E-Mail (nur Admins: Checkliste eine Woche vorher, Vortag, Rückblick)',
+      'Veraltet: früherer Schalter für alle Erinnerungen zu Veranstaltungen. Wird noch angenommen und gilt dann für alle Erinnerungen in `reminders`.',
   })
   @IsOptional()
   @IsBoolean()

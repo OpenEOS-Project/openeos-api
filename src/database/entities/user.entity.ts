@@ -20,14 +20,30 @@ export interface UserPreferences {
   theme: 'light' | 'dark' | 'system';
   locale: 'de' | 'en';
   notifications: {
-    email: boolean;
-    push: boolean;
     /**
-     * Erinnerungen zu Veranstaltungen (nur Admins: Checkliste, Vortag,
-     * Rueckblick). Fehlt der Wert, sind sie an; `email: false` schaltet
-     * sie ebenfalls ab.
+     * @deprecated Hat nur die Erinnerungen zu Veranstaltungen gesteuert und
+     * wird nicht mehr gelesen; steckt jetzt in `reminders`. Aeltere
+     * Oberflaechen schicken ihn noch — dann gilt er fuer alle Erinnerungen.
      */
+    email: boolean;
+    /** @deprecated Es gibt keine Push-Benachrichtigungen; nicht mehr angezeigt. */
+    push: boolean;
+    /** @deprecated Wie `email`, siehe `reminders`. */
     eventReminders?: boolean;
+    /**
+     * Erinnerungen zu Veranstaltungen per E-Mail, je Mail ein Schalter (nur
+     * Admins bekommen sie). Fehlt ein Wert, ist die Mail an.
+     */
+    reminders?: {
+      /** Checkliste eine Woche vor dem Fest. */
+      weekBefore?: boolean;
+      /** Erinnerung am Tag vor dem Verkaufsstart. */
+      dayBefore?: boolean;
+      /** Rückblick nach dem Fest. */
+      afterEvent?: boolean;
+      /** „Noch nicht freigeschaltet“ (nur mit Abrechnung). */
+      notBooked?: boolean;
+    };
   };
   dashboard?: {
     /** Ordered list of enabled dashboard widget ids */

@@ -16,6 +16,25 @@ import type { ChangelogEintrag } from './changelog.types';
  */
 export const CHANGELOG: ChangelogEintrag[] = [
   // ---------------------------------------------------------------------
+  // Benachrichtigungen an einem Ort (nach Release 2.0)
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-19',
+    art: 'verbessert',
+    titel: {
+      de: 'Benachrichtigungen an einem Ort',
+      en: 'Notifications in one place',
+    },
+    kurz: {
+      de: 'Erinnerungen zu Veranstaltungen und Newsletter stellst du jetzt gemeinsam unter Einstellungen → Benachrichtigungen ein – jede Mail einzeln, nur für dich.',
+      en: 'Event reminders and the newsletter now live together under Settings → Notifications – every email separately, just for you.',
+    },
+    text: {
+      de: 'Bisher waren die Mails von OpenEOS auf drei Stellen verteilt: der Newsletter unter „Konto“, ein Schalter „E-Mail-Benachrichtigungen“ unter „Einstellungen“ und die Erinnerungen zu Veranstaltungen zusätzlich für die ganze Organisation. Jetzt gibt es dafür einen eigenen Reiter „Benachrichtigungen“ in deinen persönlichen Einstellungen. Dort schaltest du jede Erinnerung einzeln: die Checkliste eine Woche vorher, die Erinnerung am Vortag, den Rückblick nach dem Fest und – bei OpenEOS in der Cloud – den Hinweis „noch nicht freigeschaltet“. Das gilt nur für dich; die anderen Admins deiner Organisation entscheiden selbst. Was du oder deine Organisation vorher abgeschaltet hattet, bleibt aus. Darunter wählst du die Newsletter-Themen. Mails zu Abrechnung, Sicherheit, TSE und Rechtstexten bekommst du weiterhin immer. Der Reiter „Benachrichtigungen“ unter Organisation entfällt, ebenso der Schalter für Push-Benachrichtigungen, der nie etwas bewirkt hat.',
+      en: 'Until now, emails from OpenEOS were spread over three places: the newsletter under “Account”, an “Email notifications” switch under “Preferences” and event reminders also for the whole organization. Now there is one “Notifications” tab in your personal settings. There you switch every reminder separately: the checklist a week before, the reminder the day before, the review after the event and – with OpenEOS in the cloud – the “not unlocked yet” notice. This applies only to you; the other admins of your organization decide for themselves. Whatever you or your organization had switched off stays off. Below you choose your newsletter topics. Emails about billing, security, the TSE and legal texts always arrive. The “Notifications” tab under Organization is gone, as is the push notification switch, which never did anything.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // Newsletter-Themen (nach Release 2.0)
   // ---------------------------------------------------------------------
   {
@@ -30,8 +49,8 @@ export const CHANGELOG: ChangelogEintrag[] = [
       en: 'Instead of one switch you now pick separately: new features, tips & guides, seasonal reminders. All optional, unsubscribe any time.',
     },
     text: {
-      de: 'Unter Einstellungen → Konto wählst du jetzt einzeln, welche E-Mails von uns du bekommen möchtest: „Neue Funktionen & Releases“, „Tipps & Ratgeber“ (neue Ratgeber-Artikel und Anleitungen) und „Saison-Erinnerungen“ (etwa vor der Festsaison oder zum Jahresende). Nichts davon ist vorausgewählt. Hattest du bisher „Neuigkeiten zu OpenEOS“ angehakt, gilt das weiter für „Neue Funktionen & Releases“ – für die anderen Themen fragen wir dich nicht automatisch mit an. Hast du dich noch nie entschieden, fragen wir einmal freundlich auf dem Dashboard; „Nicht jetzt“ reicht, dann kommt der Hinweis nicht wieder. Jede Mail hat einen Abmeldelink, mit dem du einzelne Themen oder alles abbestellst. Pflichtmitteilungen zu deinem Konto, zur Abrechnung, zur Sicherheit, zur TSE und zu Änderungen der Rechtstexte sind kein Newsletter und kommen weiterhin. Ohne Konto kannst du dich auf openeos.de/newsletter anmelden; dort bestätigst du die Anmeldung per Link aus einer E-Mail.',
-      en: 'Under Settings → Account you now choose separately which emails from us you want: “New features & releases”, “Tips & guides” (new guide articles and how-tos) and “Seasonal reminders” (e.g. before the festival season or at year end). None of them is preselected. If you had ticked “OpenEOS news” before, that still counts for “New features & releases” – we do not sign you up for the other topics automatically. If you never decided, we ask once on the dashboard; “Not now” is enough and the hint will not come back. Every email has an unsubscribe link for single topics or everything. Mandatory messages about your account, billing, security, the TSE and changes to the legal texts are not a newsletter and keep coming. Without an account you can sign up at openeos.de/newsletter; you confirm the signup via a link in an email.',
+      de: 'Unter Einstellungen → Benachrichtigungen wählst du jetzt einzeln, welche E-Mails von uns du bekommen möchtest: „Neue Funktionen & Releases“, „Tipps & Ratgeber“ (neue Ratgeber-Artikel und Anleitungen) und „Saison-Erinnerungen“ (etwa vor der Festsaison oder zum Jahresende). Nichts davon ist vorausgewählt. Hattest du bisher „Neuigkeiten zu OpenEOS“ angehakt, gilt das weiter für „Neue Funktionen & Releases“ – für die anderen Themen fragen wir dich nicht automatisch mit an. Hast du dich noch nie entschieden, fragen wir einmal freundlich auf dem Dashboard; „Nicht jetzt“ reicht, dann kommt der Hinweis nicht wieder. Jede Mail hat einen Abmeldelink, mit dem du einzelne Themen oder alles abbestellst. Pflichtmitteilungen zu deinem Konto, zur Abrechnung, zur Sicherheit, zur TSE und zu Änderungen der Rechtstexte sind kein Newsletter und kommen weiterhin. Ohne Konto kannst du dich auf openeos.de/newsletter anmelden; dort bestätigst du die Anmeldung per Link aus einer E-Mail.',
+      en: 'Under Settings → Notifications you now choose separately which emails from us you want: “New features & releases”, “Tips & guides” (new guide articles and how-tos) and “Seasonal reminders” (e.g. before the festival season or at year end). None of them is preselected. If you had ticked “OpenEOS news” before, that still counts for “New features & releases” – we do not sign you up for the other topics automatically. If you never decided, we ask once on the dashboard; “Not now” is enough and the hint will not come back. Every email has an unsubscribe link for single topics or everything. Mandatory messages about your account, billing, security, the TSE and changes to the legal texts are not a newsletter and keep coming. Without an account you can sign up at openeos.de/newsletter; you confirm the signup via a link in an email.',
     },
   },
   // ---------------------------------------------------------------------

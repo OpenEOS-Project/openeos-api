@@ -99,8 +99,9 @@ describe('weekBeforeMail', () => {
     expect(mail.html).toContain('TSV &lt;Musterstadt&gt;');
     expect(mail.html).not.toContain('TSV <Musterstadt>');
     expect(mail.html).toContain('Herbstfest &amp; Kerwe');
-    expect(mail.text).toContain(`${APP}/settings?tab=preferences`);
-    expect(mail.text).toContain(`${APP}/settings?tab=org-notifications`);
+    expect(mail.text).toContain(`${APP}/settings?tab=notifications`);
+    expect(mail.html).toContain(`${APP}/settings?tab=notifications`);
+    expect(mail.text).not.toContain('org-notifications');
   });
 
   it('ohne Datumsphasen kein Testbetrieb-Hinweis', () => {

@@ -51,7 +51,6 @@ describe('event reminders – permanent events', () => {
       const plan = planReminder(kind, permanent, window, {
         billingEnabled: false,
         timeZone: TZ,
-        organizationSettings: {},
         now,
       });
       expect(plan.schedule).toBeNull();
@@ -67,7 +66,6 @@ describe('event reminders – permanent events', () => {
       {
         billingEnabled: false,
         timeZone: TZ,
-        organizationSettings: {},
         now: new Date('2026-12-02T12:00:00Z'),
       },
     );
