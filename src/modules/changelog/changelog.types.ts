@@ -19,10 +19,18 @@ export interface ChangelogEintrag {
 }
 
 /**
+ * Woher die Version stammt:
+ * - 'legacy': nummeriertes Release 1.0 bis 2.0 ("Version 2.0")
+ * - 'date':   fortlaufende Veroeffentlichung, Kennung = Datum ("2026.12.19")
+ */
+export type ChangelogVersionsArt = 'legacy' | 'date';
+
+/**
  * Ein Eintrag, wie ihn die API herausgibt: mit der Version, in der er
  * erschienen ist. Die steht nicht in den Daten selbst, sondern kommt aus
- * der Zuordnung Datum -> Version.
+ * dem Datum (siehe versionFuer in changelog.data.ts).
  */
 export interface ChangelogEintragMitVersion extends ChangelogEintrag {
   version: string | null;
+  versionType: ChangelogVersionsArt | null;
 }
