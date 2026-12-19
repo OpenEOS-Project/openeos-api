@@ -210,20 +210,32 @@ export function planDemoOrders(input: PlanDemoOrdersInput): DemoOrderPlan[] {
       openTables += 1;
       continue;
     }
+    // Tischbestellungen abwechselnd bar und Karte, damit jede Bedienung
+    // beides hat (Live-Kassensturz, Kartentrinkgeld).
+    const card =
+      plan.channel === 'table'
+        ? Math.floor(tableTurnOf(plans, i) / 2) % 2 === 1
+        : i % 3 === 2;
     plan.payment =
-      input.mode === 'cashless' || i % 3 === 2 ? 'test_card' : 'test_cash';
+      input.mode === 'cashless' || card ? 'test_card' : 'test_cash';
   }
 
-  // Trinkgeld: jede zweite bezahlte Tischbestellung wird aufgerundet, damit
-  // Abrechnung und Live-Kassensturz der Bedienungen Trinkgeld zeigen.
+  // Trinkgeld: zwei von drei bezahlten Tischbestellungen werden
+  // aufgerundet — reihum ueber die Bedienungen, damit Abrechnung und
+  // Live-Kassensturz bei jeder Trinkgeld zeigen.
   let paidTables = 0;
   for (const plan of plans) {
     if (plan.channel !== 'table' || plan.payment === null) continue;
-    plan.tip = paidTables % 2 === 0;
+    plan.tip = paidTables % 3 !== 2;
     paidTables += 1;
   }
 
   return plans;
+}
+
+/** Wievielte Tischbestellung (0, 1, …) der Plan an Stelle `index` ist. */
+function tableTurnOf(plans: DemoOrderPlan[], index: number): number {
+  return plans.slice(0, index).filter((p) => p.channel === 'table').length;
 }
 
 /**
