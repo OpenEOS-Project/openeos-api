@@ -14,14 +14,42 @@ function matches(row: Row, where: Row | undefined): boolean {
   if (!where) return true;
   return Object.entries(where).every(([key, expected]) => {
     const actual: unknown = row[key];
-    if (expected && typeof expected === 'object' && '_type' in expected) {
-      const op = expected as { _type: string; _value: unknown };
-      if (op._type === 'in') return (op._value as unknown[]).includes(actual);
-      if (op._type === 'isNull') return actual === null || actual === undefined;
-      throw new Error(`operator ${op._type} not supported`);
-    }
-    return actual === expected;
+    return matchesValue(actual, expected);
   });
+}
+
+function comparable(value: unknown): unknown {
+  return value instanceof Date ? value.getTime() : value;
+}
+
+function matchesValue(actual: unknown, expected: unknown): boolean {
+  if (expected && typeof expected === 'object' && '_type' in expected) {
+    const op = expected as { _type: string; _value: unknown };
+    if (op._type === 'in') return (op._value as unknown[]).includes(actual);
+    if (op._type === 'isNull') return actual === null || actual === undefined;
+    if (op._type === 'lessThan') {
+      return (
+        actual !== null &&
+        actual !== undefined &&
+        (comparable(actual) as number) < (comparable(op._value) as number)
+      );
+    }
+    if (op._type === 'lessThanOrEqual') {
+      return (
+        actual !== null &&
+        actual !== undefined &&
+        (comparable(actual) as number) <= (comparable(op._value) as number)
+      );
+    }
+    if (op._type === 'or') {
+      return (op._value as unknown[]).some((v) => matchesValue(actual, v));
+    }
+    throw new Error(`operator ${op._type} not supported`);
+  }
+  if (expected instanceof Date) {
+    return actual instanceof Date && actual.getTime() === expected.getTime();
+  }
+  return actual === expected;
 }
 
 /** Just enough of TypeORM's Repository for the support services. */
@@ -101,15 +129,26 @@ export class MemoryRepo<T extends Row> {
     );
   }
 
+  /** Insert or update by the given key columns (like ON CONFLICT). */
+  upsert(value: Partial<T>, keys: string[]): Promise<void> {
+    const existing = this.rows.find((r) =>
+      keys.every((k) => r[k] === (value as Row)[k]),
+    );
+    if (existing) Object.assign(existing, value, { updatedAt: new Date() });
+    else this.rows.push({ updatedAt: new Date(), ...value } as T);
+    return Promise.resolve();
+  }
+
   count(options: { where?: Row } = {}): Promise<number> {
     return Promise.resolve(this.filter(options).length);
   }
 
-  update(where: Row, changes: Partial<T>): Promise<void> {
-    for (const row of this.rows.filter((r) => matches(r, where))) {
+  update(where: Row, changes: Partial<T>): Promise<{ affected: number }> {
+    const hit = this.rows.filter((r) => matches(r, where));
+    for (const row of hit) {
       Object.assign(row, changes);
     }
-    return Promise.resolve();
+    return Promise.resolve({ affected: hit.length });
   }
 
   delete(where: Row): Promise<void> {
@@ -173,13 +212,21 @@ export interface FakeBody {
   body?: string;
   content_type?: string;
   internal?: boolean;
+  attachments?: FakeUpload[];
   article?: {
     sender: string;
     type: string;
     body: string;
     content_type: string;
     internal: boolean;
+    attachments?: FakeUpload[];
   };
+}
+
+export interface FakeUpload {
+  filename: string;
+  data: string;
+  'mime-type': string;
 }
 
 export interface FakeTicket {
@@ -218,6 +265,7 @@ export class FakeZammad {
     formTag: 'openeos-formular',
     agentUrl: 'https://zammad.test',
     timeoutMs: 1000,
+    webhookSecret: 'hook-secret',
   };
 
   client(): ZammadClient {
@@ -256,7 +304,16 @@ export class FakeZammad {
       ...fields,
     };
     this.articles.get(ticketId)!.push(article);
+    const ticket = this.tickets.get(ticketId);
+    if (ticket) ticket.updated_at = new Date().toISOString();
     return article;
+  }
+
+  /** Files sent with a new ticket or article, as Zammad would store them. */
+  private uploads(list: FakeUpload[] | undefined) {
+    return (list ?? []).map((u) =>
+      this.file(u.filename, u['mime-type'], Buffer.from(u.data, 'base64')),
+    );
   }
 
   file(filename: string, type: string, data: Buffer, cid?: string) {
@@ -342,6 +399,7 @@ export class FakeZammad {
         body: article.body,
         content_type: article.content_type,
         internal: article.internal,
+        attachments: this.uploads(article.attachments),
       });
       return respond(201, ticket);
     }
@@ -373,6 +431,7 @@ export class FakeZammad {
           body: body!.body,
           content_type: body!.content_type,
           internal: body!.internal,
+          attachments: this.uploads(body!.attachments),
         }),
       );
     }

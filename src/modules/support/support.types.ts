@@ -37,6 +37,13 @@ export interface SupportTicketSummaryDto {
   createdByName: string | null;
   /** Created by the requesting user. */
   own: boolean;
+  /**
+   * The newest public message is from the support team and the ticket is
+   * still `new`/`open` — the app shows "answered" instead of the state.
+   */
+  answered: boolean;
+  /** A support reply the requesting user has not opened yet. */
+  unread: boolean;
 }
 
 export interface SupportTicketAttachmentDto {

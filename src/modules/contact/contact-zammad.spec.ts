@@ -15,7 +15,7 @@ interface TicketInput {
 }
 
 describe('Contact form with Zammad', () => {
-  function setup(enabled = true) {
+  function setup(enabled = true, targetLimits?: unknown) {
     const repo = {
       create: jest.fn((v: unknown) => v),
       save: jest.fn((v: object) => Promise.resolve({ id: 'c1', ...v })),
@@ -23,6 +23,9 @@ describe('Contact form with Zammad', () => {
     };
     const email = {
       sendAdminContactRequestNotification: jest.fn(() => Promise.resolve(true)),
+      sendContactRequestReceipt: jest.fn((_options: unknown) =>
+        Promise.resolve(true),
+      ),
     };
     const settings = {
       resolveNotificationTarget: jest.fn(() =>
@@ -41,7 +44,7 @@ describe('Contact form with Zammad', () => {
       repo as never,
       email as never,
       settings as never,
-      undefined,
+      targetLimits as never,
       delivery as never,
     );
     return { service, repo, email, delivery };
@@ -71,7 +74,9 @@ describe('Contact form with Zammad', () => {
       contactRequestId: 'c1',
       source: 'website',
       customerEmail: 'nina@example.org',
-      title: 'Demo-Anfrage: Musikverein: Wir möchten OpenEOS ausprobieren.',
+      // Zammad takes no customer name through POST /tickets: it is in the title.
+      title:
+        'Demo-Anfrage: Nina Beispiel (Musikverein): Wir möchten OpenEOS ausprobieren.',
     });
     const payload = input.buildPayload('t1');
     expect(payload).toMatchObject({
@@ -111,5 +116,58 @@ describe('Contact form with Zammad', () => {
     await service.submit(dto as never);
     expect(delivery.createTicket).not.toHaveBeenCalled();
     expect(email.sendAdminContactRequestNotification).toHaveBeenCalled();
+  });
+
+  describe('receipt to the sender', () => {
+    it('confirms receipt without echoing the message (DE/EN)', async () => {
+      const { service, email } = setup();
+      await service.submit(dto as never, { ip: '203.0.113.7' });
+      await service.submit({ ...dto, locale: 'en-GB' } as never);
+
+      expect(email.sendContactRequestReceipt.mock.calls).toEqual([
+        [{ to: 'nina@example.org', locale: 'de', kind: 'demo' }],
+        [{ to: 'nina@example.org', locale: 'en', kind: 'demo' }],
+      ]);
+    });
+
+    it('sends no receipt for spam and honours the limits per address and IP', async () => {
+      const counts = new Map<string, number>();
+      const limits = {
+        allow: jest.fn(
+          (scope: string, target: string, limit: { limit: number }) => {
+            const key = `${scope}:${target}`;
+            const next = (counts.get(key) ?? 0) + 1;
+            counts.set(key, next);
+            return Promise.resolve(next <= limit.limit);
+          },
+        ),
+      };
+      const { service, email } = setup(true, limits);
+      await service.submit({ ...dto, website: 'spam' } as never);
+      expect(email.sendContactRequestReceipt).not.toHaveBeenCalled();
+
+      for (let i = 0; i < 3; i++) {
+        await service.submit(dto as never, { ip: '203.0.113.7' });
+      }
+      // contactSender (3/h) lets all three through, the receipt only two.
+      expect(email.sendContactRequestReceipt).toHaveBeenCalledTimes(2);
+
+      for (let i = 0; i < 6; i++) {
+        await service.submit(
+          { ...dto, email: `other${i}@example.org` } as never,
+          { ip: '198.51.100.9' },
+        );
+      }
+      // Five per IP and day.
+      expect(email.sendContactRequestReceipt).toHaveBeenCalledTimes(7);
+    });
+
+    it('a failing receipt does not change the answer', async () => {
+      const { service, email } = setup();
+      email.sendContactRequestReceipt.mockRejectedValueOnce(new Error('smtp'));
+      await expect(service.submit(dto as never)).resolves.toHaveProperty(
+        'message',
+      );
+    });
   });
 });

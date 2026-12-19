@@ -71,6 +71,8 @@ export * from './platform-setting.entity';
 export * from './support-message.entity';
 export * from './support-ticket.entity';
 export * from './support-outbox.entity';
+export * from './support-ticket-read.entity';
+export * from './support-attachment.entity';
 
 // Auth & Security
 export * from './trusted-device.entity';

@@ -52,9 +52,32 @@ export function referenceLine(ticketId: string): string {
   return `${REFERENCE_LABEL}: ${ticketId}`;
 }
 
-/** Text of a buffered reply (`{ body }`). */
+/** Text of a buffered reply (`{ body, author? }`), as the user wrote it. */
 export function outboxReplyText(payload: Record<string, unknown>): string {
   return typeof payload.body === 'string' ? payload.body : '';
+}
+
+/** `Max Muster (Admin) schreibt:` — first line of an app reply in Zammad. */
+export function authorLine(name: string, role: string): string {
+  const clean = name.replace(/\s+/g, ' ').trim().slice(0, 100) || 'Unbekannt';
+  return `${clean} (${role}) schreibt:`;
+}
+
+/** Matches the author line written by authorLine() plus the blank line. */
+const AUTHOR_LINE_RE =
+  /^[^\n]{1,120} \((?:Admin|Mitglied)\) schreibt:\r?\n(?:\r?\n)?/;
+
+/** The article text without the author line (for the app's own view). */
+export function stripAuthorLine(body: string): string {
+  return body.replace(AUTHOR_LINE_RE, '');
+}
+
+/** Article text for Zammad: author line (if any), blank line, message. */
+export function outboxReplyArticle(payload: Record<string, unknown>): string {
+  const body = outboxReplyText(payload);
+  return typeof payload.author === 'string' && payload.author
+    ? `${payload.author}\n\n${body}`
+    : body;
 }
 
 /** Full article text (incl. context) of a buffered new ticket. */
