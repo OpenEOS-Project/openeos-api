@@ -35,6 +35,7 @@ import {
   round2,
   settlementIsEmpty,
   settlementIsTrainingOnly,
+  buildTrainingFigures,
   type ItemGroupRow,
   type PaymentGroupRow,
   type PfandGroupRow,
@@ -354,7 +355,7 @@ export class WaiterSettlementsService {
       ),
     );
 
-    const totals = buildSettlementTotals({
+    const input = {
       operatingMode: mode,
       payments,
       refunds,
@@ -363,7 +364,14 @@ export class WaiterSettlementsService {
       items,
       tokenRedemptions,
       tokenTransactions,
-    });
+    };
+    const realTotals = buildSettlementTotals(input);
+    // Nur Testbuchungen (Testmodus, Demo): deren Zahlen zeigen, deutlich
+    // als Training gekennzeichnet — eine echte Abrechnung entsteht daraus
+    // nie (settle: `isTest`, ohne Nummer und TSE).
+    const totals = settlementIsTrainingOnly(realTotals)
+      ? buildTrainingFigures(input)
+      : realTotals;
     const openTables =
       mode === 'orders_only'
         ? []
@@ -1221,7 +1229,7 @@ export function summaryPrintData(
   return {
     title: 'ZWISCHENSTAND',
     number: null,
-    is_test: false,
+    is_test: summary.totals.trainingFigures === true,
     reprint: false,
     waiter_name: summary.subject.name,
     event_name: summary.eventName,

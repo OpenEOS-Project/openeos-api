@@ -17,8 +17,11 @@
  * | `ended`    | ab `realSalesUntil`                          | keine neuen Bestellungen; Kassieren, Erstatten, Tische schliessen geht weiter |
  *
  * Das Fenster fuer echte Verkaeufe:
- * - beginnt `earlyStartHours` (Standard 12, `EVENT_EARLY_START_HOURS`) vor
- *   dem ersten Geschaeftstag — „16.11.“ heisst: echt ab 15.11. 18 Uhr;
+ * - beginnt `earlyStartHours` (fest 12, `EVENT_EARLY_START_HOURS`) vor dem
+ *   ersten Geschaeftstag — „16.11.“ heisst: echt ab 15.11. 18 Uhr. Seit
+ *   2026-12-19 laesst sich der Vorlauf weder je Veranstaltung noch per
+ *   Umgebungsvariable aendern (TSE-Anlage, Testmodus und Mails rechnen mit
+ *   dem Vorabend); ein altes `settings.sales.earlyStartHours` zaehlt nicht;
  * - endet `graceHours` (Standard 6, `EVENT_GRACE_HOURS`) nach dem Ende des
  *   letzten Geschaeftstags — „17.11.“ endet am 18.11. um 6 Uhr, verkauft
  *   wird bis 12 Uhr (Kulanz fuer spaete Deckel).
@@ -66,20 +69,27 @@ export interface EventPhaseSettings {
   billingEnabled: boolean;
   /** Tageswechsel (`BUSINESS_DAY_START_HOUR`, Standard 6). */
   dayStartHour: number;
-  /** Vorlauf vor dem ersten Geschaeftstag (`EVENT_EARLY_START_HOURS`). */
+  /**
+   * Vorlauf vor dem ersten Geschaeftstag. Im Betrieb immer
+   * `EVENT_EARLY_START_HOURS` (12); nur Tests setzen hier anderes.
+   */
   earlyStartHours: number;
-  /** Obergrenze fuer den Vorlauf je Veranstaltung (`EVENT_EARLY_START_MAX_HOURS`). */
-  maxEarlyStartHours: number;
   /** Kulanz nach dem letzten Geschaeftstag (`EVENT_GRACE_HOURS`). */
   graceHours: number;
 }
+
+/**
+ * Fester Vorlauf in Stunden: echte Verkaeufe beginnen am Vorabend des ersten
+ * Geschaeftstags (Tageswechsel 6 Uhr → 18 Uhr). Nicht einstellbar
+ * (Entscheidung 2026-12-19).
+ */
+export const EVENT_EARLY_START_HOURS = 12;
 
 export const DEFAULT_EVENT_PHASE_SETTINGS: EventPhaseSettings = {
   enabled: true,
   billingEnabled: true,
   dayStartHour: 6,
-  earlyStartHours: 12,
-  maxEarlyStartHours: 24,
+  earlyStartHours: EVENT_EARLY_START_HOURS,
   graceHours: 6,
 };
 
@@ -92,7 +102,7 @@ export interface EventPhaseEvent {
   /** Dauerbetrieb: ohne `endDate` offen, statt am Starttag zu enden. */
   isPermanent?: boolean | null;
   settings?: {
-    sales?: { earlyStartHours?: unknown; presale?: unknown } | null;
+    sales?: { presale?: unknown; [key: string]: unknown } | null;
     [key: string]: unknown;
   } | null;
 }
@@ -131,7 +141,7 @@ export interface EventPhaseInfo {
   timeZone: string;
   /** Der Geschaeftstag um „jetzt“: Datum und Grenzen (ISO, Ende exklusiv). */
   currentBusinessDay: { date: string; from: string; to: string };
-  /** Wirksamer Vorlauf in Stunden (Einstellung der Veranstaltung oder Standard). */
+  /** Vorlauf in Stunden (fest, `EVENT_EARLY_START_HOURS`). */
   earlyStartHours: number;
   /** Wirksame Kulanz in Stunden. */
   graceHours: number;
@@ -156,17 +166,32 @@ function clampHours(value: unknown, max: number): number | null {
   return Math.min(Math.max(0, n), Math.max(0, max));
 }
 
-/** Vorlauf der Veranstaltung: eigene Einstellung (0..max) oder Standard. */
+/**
+ * Vorlauf der Veranstaltung. Fest fuer alle Veranstaltungen — ein im Bestand
+ * gespeichertes `settings.sales.earlyStartHours` (bis 2026-12-19 je
+ * Veranstaltung einstellbar) wird ignoriert.
+ */
 export function effectiveEarlyStartHours(
-  event: Pick<EventPhaseEvent, 'settings'>,
+  _event: Pick<EventPhaseEvent, 'settings'>,
   settings: EventPhaseSettings,
 ): number {
-  const own = clampHours(
-    event.settings?.sales?.earlyStartHours,
-    settings.maxEarlyStartHours,
-  );
-  if (own !== null) return own;
-  return clampHours(settings.earlyStartHours, settings.maxEarlyStartHours) ?? 0;
+  return clampHours(settings.earlyStartHours, 48) ?? 0;
+}
+
+/**
+ * `settings.sales.earlyStartHours` (bis 2026-12-19 je Veranstaltung
+ * einstellbar) entfernen — der Vorlauf ist fest. Beim Speichern, Anlegen und
+ * Kopieren, damit kein Altwert weiterwandert.
+ */
+export function withoutLegacyEarlyStart<T extends { sales?: object | null }>(
+  settings: T,
+): T {
+  if (!settings.sales || !('earlyStartHours' in settings.sales)) {
+    return settings;
+  }
+  const sales = { ...settings.sales } as Record<string, unknown>;
+  delete sales.earlyStartHours;
+  return { ...settings, sales };
 }
 
 export function isPresaleEnabled(

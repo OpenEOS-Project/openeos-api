@@ -261,6 +261,9 @@ export class EventsShopPublicController {
         description: p.description,
         price: Number(p.price),
         imageUrl: p.imageUrl,
+        // Produktbild aus @openeos/pos-icons (`pos-icon:<id>`) — seit dem
+        // Icon-Umbau steht es hier und nicht mehr in `imageUrl`.
+        icon: p.icon,
         categoryId: p.categoryId,
         sortOrder: p.sortOrder,
         options: p.options,

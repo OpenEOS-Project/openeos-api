@@ -46,6 +46,17 @@ export interface LiveCashAuditRow {
   /** Arbeitnehmer (Lohnkonto): noch nicht ausgezahltes Kartentrinkgeld. */
   openCardTips: number | null;
   lastSettlement: WaiterSummaryView['lastSettlement'];
+  /**
+   * Nur Testbuchungen (Testmodus, Demo): die Betraege sind Training und
+   * zaehlen nicht — nicht in `total`, sondern in `trainingTotal`.
+   */
+  training: boolean;
+}
+
+export interface LiveCashAuditTotal {
+  cashExpected: number;
+  payments: number;
+  tips: number;
 }
 
 export interface LiveCashAudit {
@@ -53,7 +64,10 @@ export interface LiveCashAudit {
   eventId: string | null;
   eventName: string | null;
   rows: LiveCashAuditRow[];
-  total: { cashExpected: number; payments: number; tips: number };
+  /** Summe der echten Zeilen (ohne Training). */
+  total: LiveCashAuditTotal;
+  /** Summe der Trainingszeilen; null ohne Training. */
+  trainingTotal: LiveCashAuditTotal | null;
 }
 
 export interface TipPayoutView {
@@ -107,6 +121,7 @@ export class WaiterCashAuditService {
         eventName: null,
         rows: [],
         total: { cashExpected: 0, payments: 0, tips: 0 },
+        trainingTotal: null,
       };
     }
     const subjects = rowsOf<{
@@ -170,21 +185,27 @@ export class WaiterCashAuditService {
               )
             : null,
         lastSettlement: summary.lastSettlement,
+        training: t.trainingFigures === true,
       });
     }
     rows.sort((a, b) => a.subject.name.localeCompare(b.subject.name, 'de'));
-    const sum = (pick: (r: LiveCashAuditRow) => number | null | undefined) =>
-      euros(rows.reduce((acc, r) => acc + cents(pick(r) ?? 0), 0));
+    const totalOf = (part: LiveCashAuditRow[]): LiveCashAuditTotal => {
+      const sum = (pick: (r: LiveCashAuditRow) => number | null | undefined) =>
+        euros(part.reduce((acc, r) => acc + cents(pick(r) ?? 0), 0));
+      return {
+        cashExpected: sum((r) => r.cashExpected),
+        payments: sum((r) => r.payments?.total.amount),
+        tips: sum((r) => r.tips),
+      };
+    };
+    const trainingRows = rows.filter((r) => r.training);
     return {
       generatedAt: now.toISOString(),
       eventId: event.id,
       eventName: event.name,
       rows,
-      total: {
-        cashExpected: sum((r) => r.cashExpected),
-        payments: sum((r) => r.payments?.total.amount),
-        tips: sum((r) => r.tips),
-      },
+      total: totalOf(rows.filter((r) => !r.training)),
+      trainingTotal: trainingRows.length ? totalOf(trainingRows) : null,
     };
   }
 

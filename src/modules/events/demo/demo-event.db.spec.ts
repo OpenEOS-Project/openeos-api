@@ -178,7 +178,7 @@ describeWithDb('DemoEventService against Postgres', () => {
     expect(
       await count(
         `SELECT count(*) AS n FROM orders o
-          WHERE o.event_id = $1 AND o.total <> o.subtotal + o.pfand_total`,
+          WHERE o.event_id = $1 AND o.total <> o.subtotal + o.pfand_total + o.tip_amount`,
         [eventId],
       ),
     ).toBe(0);
@@ -190,6 +190,16 @@ describeWithDb('DemoEventService against Postgres', () => {
         [eventId],
       ),
     ).toBe(0);
+    // Bedienungen haben Trinkgeld (auf Bestellung und Zahlung gleich).
+    expect(
+      await count(
+        `SELECT count(*) AS n FROM payments p JOIN orders o ON o.id = p.order_id
+          WHERE o.event_id = $1 AND p.tip_amount > 0
+            AND p.processed_by_waiter_id IS NOT NULL
+            AND p.tip_amount = o.tip_amount`,
+        [eventId],
+      ),
+    ).toBeGreaterThan(0);
     // Kueche hat offene Positionen; Getraenke tragen Pfand.
     expect(
       await count(

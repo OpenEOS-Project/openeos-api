@@ -370,7 +370,8 @@ describe('event copy helpers', () => {
     expect(settings).toEqual({
       orderingMode: 'tab',
       tables: { mode: 'predefined', areaIds: [area] },
-      sales: { earlyStartHours: 4, presale: true },
+      // Der fruehere eigene Vorlauf wandert nicht mit (fest 12 Stunden).
+      sales: { presale: true },
       shop: {
         enabled: true,
         hoursMode: 'event',
@@ -1009,6 +1010,105 @@ describe('EventsService – create with template', () => {
   });
 });
 
+describe('EventsService – create: venue and fixed early start', () => {
+  const VENUE = {
+    name: 'Festplatz am See',
+    street: 'Seeweg 3',
+    zip: '12345',
+    city: 'Musterstadt',
+  };
+  const setVenue = (db: FakeDb, id: string) =>
+    Object.assign(db.rows<Event>(Event).find((e) => e.id === id)!, {
+      venue: { ...VENUE, name: 'Alter Festort' },
+    });
+
+  it('stores the venue given on create (trimmed)', async () => {
+    const db = new FakeDb();
+    seedSource(db);
+    const { service } = buildEventsService(db, {
+      role: OrganizationRole.ADMIN,
+    });
+    const event = await service.create(
+      ORG,
+      {
+        name: 'Seefest',
+        startDate: '2027-03-13T00:00:00+01:00',
+        venue: { ...VENUE, city: ' Musterstadt ' },
+      },
+      USER,
+    );
+    expect(event.venue).toEqual(VENUE);
+  });
+
+  it('an explicit venue (or null) wins over the template venue', async () => {
+    const db = new FakeDb();
+    const s = seedSource(db);
+    setVenue(db, s.source.id);
+    const { service } = buildEventsService(db, {
+      role: OrganizationRole.ADMIN,
+    });
+    const own = await service.create(
+      ORG,
+      {
+        name: 'Seefest',
+        startDate: '2027-03-13T00:00:00+01:00',
+        copyFromEventId: s.source.id,
+        venue: VENUE,
+      },
+      USER,
+    );
+    expect(own.venue).toEqual(VENUE);
+    const home = await service.create(
+      ORG,
+      {
+        name: 'Vereinsheim',
+        startDate: '2027-04-13T00:00:00+02:00',
+        copyFromEventId: s.source.id,
+        venue: null,
+      },
+      USER,
+    );
+    expect(home.venue).toBeNull();
+  });
+
+  it('without venue a template still passes its venue on (older clients)', async () => {
+    const db = new FakeDb();
+    const s = seedSource(db);
+    setVenue(db, s.source.id);
+    const { service } = buildEventsService(db, {
+      role: OrganizationRole.ADMIN,
+    });
+    const event = await service.create(
+      ORG,
+      {
+        name: 'Seefest',
+        startDate: '2027-03-13T00:00:00+01:00',
+        copyFromEventId: s.source.id,
+      },
+      USER,
+    );
+    expect(event.venue).toEqual({ ...VENUE, name: 'Alter Festort' });
+  });
+
+  it('accepts but drops settings.sales.earlyStartHours (fixed 12 h)', async () => {
+    const db = new FakeDb();
+    seedSource(db);
+    const { service } = buildEventsService(db, {
+      role: OrganizationRole.ADMIN,
+    });
+    const event = await service.create(
+      ORG,
+      {
+        name: 'Alter Client',
+        startDate: '2027-03-13T00:00:00+01:00',
+        settings: { sales: { presale: true, earlyStartHours: 20 } },
+      },
+      USER,
+    );
+    expect(event.settings.sales).toEqual({ presale: true });
+  });
+});
+
 describe('EventsController – duplicate', () => {
   it('lets the new PINs through the response redaction', () => {
     expect(
@@ -1125,7 +1225,7 @@ describe('EventsService – duplicate', () => {
     expect(result.event.settings).toEqual({
       orderingMode: 'tab',
       tables: { mode: 'predefined', areaIds: [s.area.id] },
-      sales: { earlyStartHours: 3, presale: true },
+      sales: { presale: true },
       shop: {
         enabled: true,
         hoursMode: 'event',

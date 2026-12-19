@@ -88,14 +88,8 @@ export class EventPhaseService {
       dayStartHour: normalizeBusinessDayStartHour(
         this.configService.get<number>('billing.businessDayStartHour'),
       ),
-      earlyStartHours: read(
-        'eventPhases.earlyStartHours',
-        DEFAULT_EVENT_PHASE_SETTINGS.earlyStartHours,
-      ),
-      maxEarlyStartHours: read(
-        'eventPhases.maxEarlyStartHours',
-        DEFAULT_EVENT_PHASE_SETTINGS.maxEarlyStartHours,
-      ),
+      // Fest 12 Stunden (Vorabend), nicht einstellbar.
+      earlyStartHours: DEFAULT_EVENT_PHASE_SETTINGS.earlyStartHours,
       graceHours: read(
         'eventPhases.graceHours',
         DEFAULT_EVENT_PHASE_SETTINGS.graceHours,
