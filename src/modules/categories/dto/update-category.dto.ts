@@ -1,4 +1,6 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsString,
   MinLength,
   MaxLength,
@@ -89,6 +91,9 @@ export class UpdateCategoryDto {
   productionStationId?: string | null;
 }
 
+/** Obergrenze fuer eine Sortierung — weit ueber jeder echten Karte. */
+export const MAX_REORDER_CATEGORIES = 1000;
+
 export class ReorderCategoriesDto {
   @ApiPropertyOptional({
     example: [
@@ -97,6 +102,8 @@ export class ReorderCategoriesDto {
     ],
     description: 'Sortierte Liste der Kategorie-IDs',
   })
+  @IsArray()
+  @ArrayMaxSize(MAX_REORDER_CATEGORIES)
   @IsUUID('4', { each: true })
   categoryIds: string[];
 }

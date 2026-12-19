@@ -44,6 +44,20 @@ export function escapeHtml(text: string): string {
  * Nachrichten werden mit Zeilenumbrüchen geschrieben; in HTML gegossen
  * verschwinden sie, und aus einer gegliederten Antwort wird ein Block.
  */
+/**
+ * Text-Alternative einer HTML-Mail: Tags entfernen, Leerraum
+ * zusammenfassen. Das Muster stoppt an jedem `<`, damit es auch bei
+ * vielen offenen Klammern linear bleibt; uebrige spitze Klammern fallen
+ * weg (Nutzertext steht im HTML ohnehin escaped als `&lt;`).
+ */
+export function stripHtmlToText(html: string): string {
+  return html
+    .replace(/<[^<>]*>/g, '')
+    .replace(/[<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function escapeHtmlMitUmbruechen(text: string): string {
   return escapeHtml(text)
     .replace(/(?:\r?\n){2,}/g, '<br /><br />')

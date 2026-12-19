@@ -1,4 +1,6 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { DataSource, IsNull, QueryFailedError, Repository } from 'typeorm';
 import {
   Category,
@@ -10,6 +12,7 @@ import {
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import { GatewayService } from '../gateway/gateway.service';
 import { CategoriesService } from './categories.service';
+import { MAX_REORDER_CATEGORIES, ReorderCategoriesDto } from './dto';
 
 const EVENT = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
 const CATEGORY = '11111111-1111-4111-8111-111111111111';
@@ -29,11 +32,13 @@ function setup(options: { activeProducts?: number; deleteError?: Error }) {
     ),
   } as unknown as DataSource;
   const removeCategory = jest.fn();
+  const updateCategory = jest.fn(() => Promise.resolve({ affected: 1 }));
   const categoryRepository = {
     findOne: jest.fn(() =>
       Promise.resolve({ id: CATEGORY, eventId: EVENT, name: 'Vom Grill' }),
     ),
     remove: removeCategory,
+    update: updateCategory,
   } as unknown as Repository<Category>;
   const countProducts = jest.fn(() =>
     Promise.resolve(options.activeProducts ?? 0),
@@ -42,6 +47,7 @@ function setup(options: { activeProducts?: number; deleteError?: Error }) {
     count: countProducts,
   } as unknown as Repository<Product>;
   const notifyCategoryDeleted = jest.fn();
+  const notifyMenuRefresh = jest.fn();
   const service = new CategoriesService(
     categoryRepository,
     {
@@ -55,7 +61,7 @@ function setup(options: { activeProducts?: number; deleteError?: Error }) {
       ),
     } as unknown as Repository<Event>,
     productRepository,
-    { notifyCategoryDeleted } as unknown as GatewayService,
+    { notifyCategoryDeleted, notifyMenuRefresh } as unknown as GatewayService,
     dataSource,
   );
   return {
@@ -64,8 +70,59 @@ function setup(options: { activeProducts?: number; deleteError?: Error }) {
     countProducts,
     removeCategory,
     notifyCategoryDeleted,
+    updateCategory,
   };
 }
+
+describe('CategoriesService.reorder', () => {
+  it('updates the sort order in the given order', async () => {
+    const { service, updateCategory } = setup({});
+    const other = '22222222-2222-4222-8222-222222222222';
+    await service.reorder(EVENT, { categoryIds: [other, CATEGORY] }, user);
+    expect(updateCategory).toHaveBeenNthCalledWith(
+      1,
+      { id: other, eventId: EVENT },
+      { sortOrder: 0 },
+    );
+    expect(updateCategory).toHaveBeenNthCalledWith(
+      2,
+      { id: CATEGORY, eventId: EVENT },
+      { sortOrder: 1 },
+    );
+  });
+
+  it('rejects non-arrays and oversized lists without touching the database', async () => {
+    const { service, updateCategory } = setup({});
+    for (const categoryIds of [
+      { length: 1e9 },
+      Array.from({ length: MAX_REORDER_CATEGORIES + 1 }, () => CATEGORY),
+    ]) {
+      await expect(
+        service.reorder(
+          EVENT,
+          { categoryIds } as unknown as ReorderCategoriesDto,
+          user,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(updateCategory).not.toHaveBeenCalled();
+  });
+
+  it('validates the DTO as a bounded array of UUIDs', async () => {
+    const errors = async (categoryIds: unknown) =>
+      (await validate(plainToInstance(ReorderCategoriesDto, { categoryIds })))
+        .length;
+    expect(await errors([CATEGORY])).toBe(0);
+    expect(
+      await errors({ length: 2, 0: CATEGORY, 1: CATEGORY }),
+    ).toBeGreaterThan(0);
+    expect(
+      await errors(
+        Array.from({ length: MAX_REORDER_CATEGORIES + 1 }, () => CATEGORY),
+      ),
+    ).toBeGreaterThan(0);
+  });
+});
 
 describe('CategoriesService.remove (issue #88)', () => {
   it('hard-deletes soft-deleted products first, then the category', async () => {

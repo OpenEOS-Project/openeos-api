@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ForbiddenException,
   ConflictException,
+  BadRequestException,
   Logger,
   Inject,
   forwardRef,
@@ -22,6 +23,7 @@ import {
   CreateCategoryDto,
   UpdateCategoryDto,
   ReorderCategoriesDto,
+  MAX_REORDER_CATEGORIES,
 } from './dto';
 import { GatewayService } from '../gateway/gateway.service';
 import {
@@ -252,9 +254,20 @@ export class CategoriesService {
       'products',
     );
 
-    for (let i = 0; i < reorderDto.categoryIds.length; i++) {
+    const categoryIds = reorderDto.categoryIds;
+    if (
+      !Array.isArray(categoryIds) ||
+      categoryIds.length > MAX_REORDER_CATEGORIES
+    ) {
+      throw new BadRequestException({
+        code: ErrorCodes.VALIDATION_ERROR,
+        message: 'Ungültige Kategorienliste',
+      });
+    }
+
+    for (let i = 0; i < categoryIds.length; i++) {
       await this.categoryRepository.update(
-        { id: reorderDto.categoryIds[i], eventId },
+        { id: categoryIds[i], eventId },
         { sortOrder: i },
       );
     }

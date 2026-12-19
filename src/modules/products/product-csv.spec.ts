@@ -157,3 +157,14 @@ describe('product CSV import – tax rate column', () => {
     expect(parsed.rows[0].error).toBe('Ungültiger Steuersatz');
   });
 });
+
+describe('parseProductCsv input type', () => {
+  it('treats non-string input as an empty file', () => {
+    for (const input of [{ length: 1e9 }, ['name;price'], undefined]) {
+      expect(parseProductCsv(input as unknown as string)).toEqual({
+        rows: [],
+        fatalError: 'Die Datei ist leer.',
+      });
+    }
+  });
+});

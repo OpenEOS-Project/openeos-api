@@ -13,6 +13,7 @@ import {
   ueberschrift,
   zitat,
   fussnote,
+  stripHtmlToText,
 } from './email-template';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
@@ -195,10 +196,7 @@ export class EmailService {
   }
 
   private stripHtml(html: string): string {
-    return html
-      .replace(/<[^>]*>/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
+    return stripHtmlToText(html);
   }
 
   // ============ Rechtstexte: Registrierung und Buchung ============
