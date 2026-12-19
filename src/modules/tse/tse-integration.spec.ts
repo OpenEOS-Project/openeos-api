@@ -27,7 +27,6 @@ describe('hasActiveTse (Integration an UND TSE aktiv)', () => {
     id: 'o',
     country: 'DE',
     operatingMode: 'full',
-    operatingModeLegacy: false,
   };
   it.each([
     [

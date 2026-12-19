@@ -40,8 +40,7 @@ const admin = { id: 'user-1', email: 'admin@example.org' } as User;
 type Kind =
   | 'de-full'
   | 'de-full-yes'
-  | 'de-legacy-yes'
-  | 'de-legacy-no'
+  | 'de-full-no'
   | 'de-cashless'
   | 'de-orders-only'
   | 'at-full';
@@ -68,7 +67,6 @@ function orgFor(kind: Kind): Organization {
     tseActive: false,
     country: 'DE',
     operatingMode: 'full',
-    operatingModeLegacy: false,
     operatingModeSince: new Date('2026-10-01T10:00:00Z'),
     settings: {
       timezone: 'Europe/Berlin',
@@ -82,10 +80,8 @@ function orgFor(kind: Kind): Organization {
   switch (kind) {
     case 'de-full':
     case 'de-full-yes':
+    case 'de-full-no':
       return base;
-    case 'de-legacy-yes':
-    case 'de-legacy-no':
-      return { ...base, operatingModeLegacy: true } as Organization;
     case 'de-cashless':
       return { ...base, operatingMode: 'cashless' } as Organization;
     case 'de-orders-only':
@@ -96,11 +92,7 @@ function orgFor(kind: Kind): Organization {
 }
 
 const answerOf = (kind: Kind): boolean | undefined =>
-  kind === 'de-legacy-yes' || kind === 'de-full-yes'
-    ? true
-    : kind === 'de-legacy-no'
-      ? false
-      : undefined;
+  kind === 'de-full-yes' ? true : kind === 'de-full-no' ? false : undefined;
 
 function setup(
   kind: Kind,
@@ -141,7 +133,6 @@ function setup(
         {
           country: org.country,
           operating_mode: org.operatingMode,
-          operating_mode_legacy: org.operatingModeLegacy,
           tse_active: false,
           settings: org.settings,
         },
@@ -158,13 +149,6 @@ function setup(
         ...(settings.integrations ?? {}),
         tse: JSON.parse(params[1] as string) as { enabled: boolean },
       };
-      return Promise.resolve([{ id: ORG }]);
-    }
-    if (sql.includes('operating_mode_legacy = false')) {
-      if (org.operatingMode !== 'full' || !org.operatingModeLegacy) {
-        return Promise.resolve([]);
-      }
-      org.operatingModeLegacy = false;
       return Promise.resolve([{ id: ORG }]);
     }
     if (sql.includes('SELECT id, settings, country FROM organizations')) {
@@ -410,16 +394,15 @@ afterAll(() => {
 describe('Cloud-TSE all inclusive: organization × unlock path', () => {
   const expectations: Record<
     Kind,
-    { enabled: boolean; modeSwitched: boolean; included: boolean | null }
+    { enabled: boolean; included: boolean | null }
   > = {
     // Seit 2026-11-20: „Alle Funktionen“ ohne ausdrueckliches Ja → keine TSE.
-    'de-full': { enabled: false, modeSwitched: false, included: false },
-    'de-full-yes': { enabled: true, modeSwitched: false, included: true },
-    'de-legacy-yes': { enabled: true, modeSwitched: true, included: true },
-    'de-legacy-no': { enabled: false, modeSwitched: false, included: false },
-    'de-cashless': { enabled: false, modeSwitched: false, included: null },
-    'de-orders-only': { enabled: false, modeSwitched: false, included: null },
-    'at-full': { enabled: false, modeSwitched: false, included: null },
+    'de-full': { enabled: false, included: false },
+    'de-full-yes': { enabled: true, included: true },
+    'de-full-no': { enabled: false, included: false },
+    'de-cashless': { enabled: false, included: null },
+    'de-orders-only': { enabled: false, included: null },
+    'at-full': { enabled: false, included: null },
   };
   const kinds = Object.keys(expectations) as Kind[];
   const paths: Path[] = ['checkout', 'invoice', 'waived'];
@@ -477,20 +460,9 @@ describe('Cloud-TSE all inclusive: organization × unlock path', () => {
           expect(t.audit).toHaveLength(0);
         }
 
-        expect(t.org.operatingModeLegacy).toBe(
-          kind.startsWith('de-legacy') && !want.modeSwitched,
-        );
-        if (want.modeSwitched) {
-          expect(t.history).toEqual([
-            expect.objectContaining({
-              fromMode: 'full_legacy',
-              toMode: 'full',
-              reason: 'Cloud-TSE beim Kauf von „Weihnachtsmarkt“ gewählt',
-            }),
-          ]);
-        } else {
-          expect(t.history).toHaveLength(0);
-        }
+        // Die Betriebsart aendert der Kauf nie.
+        expect(t.history).toHaveLength(0);
+        expect(t.org.operatingMode).toBe(orgFor(kind).operatingMode);
       });
     }
   }
@@ -525,29 +497,27 @@ describe('Cloud-TSE all inclusive: organization × unlock path', () => {
   });
 
   it('is idempotent: a second unlock signal changes nothing', async () => {
-    const t = setup('de-legacy-yes');
+    const t = setup('de-full-yes');
     await t.unlock('checkout');
     await t.billing.settleStripePayment('cs_1');
     expect(
       t.audit.filter((a) => a.action === ('tse_integration_enabled' as never)),
     ).toHaveLength(1);
-    expect(t.history).toHaveLength(1);
+    expect(t.history).toHaveLength(0);
   });
 
-  it('a legacy organization keeps cash without TSE when it does not answer', async () => {
-    const t = setup('de-legacy-no');
+  it('full in DE without an answer: no Cloud-TSE', async () => {
+    const t = setup('de-full-no');
     await t.unlock('checkout', undefined);
-    expect(t.org.operatingModeLegacy).toBe(true);
     expect(t.integration()).toBeNull();
     expect(t.event.tseIncluded).toBe(false);
   });
 
   it('waive falls back to the answer of an earlier checkout page', async () => {
-    const t = setup('de-legacy-yes');
+    const t = setup('de-full');
     t.event.tseIncluded = true; // aus einer frueheren Zahlungsseite
     t.event.billingStatus = 'waived';
     await t.billing.afterWaive(t.event, undefined, 'support-1');
-    expect(t.org.operatingModeLegacy).toBe(false);
     expect(t.integration()).toMatchObject({ enabled: true });
   });
 });
@@ -618,7 +588,7 @@ describe('Cloud-TSE price hook TSE_EVENT_SURCHARGE_EUR', () => {
   });
 
   it('> 0 € → invoice gets the surcharge, the charged amount includes it', async () => {
-    const t = setup('de-legacy-yes', { surcharge: 4.5 });
+    const t = setup('de-full-yes', { surcharge: 4.5 });
     await t.unlock('invoice');
     expect(t.invoiceService.issue).toHaveBeenCalledWith(
       expect.objectContaining({ tseSurcharge: 4.5 }),
@@ -630,10 +600,10 @@ describe('Cloud-TSE price hook TSE_EVENT_SURCHARGE_EUR', () => {
     });
   });
 
-  it('> 0 € but full or legacy without a yes / cashless / AT → no surcharge', async () => {
+  it('> 0 € but full without a yes / cashless / AT → no surcharge', async () => {
     for (const kind of [
       'de-full',
-      'de-legacy-no',
+      'de-full-no',
       'de-cashless',
       'at-full',
     ] as Kind[]) {
@@ -660,7 +630,7 @@ describe('Cloud-TSE price hook TSE_EVENT_SURCHARGE_EUR', () => {
   });
 
   it('price preview carries the TSE terms (offer, surcharge, missing master data)', async () => {
-    const t = setup('de-legacy-no', { surcharge: 4.5 });
+    const t = setup('de-full-no', { surcharge: 4.5 });
     (t.org.settings as unknown as Record<string, unknown>).taxNumber = '';
     const preview = await t.billing.previewPrice(
       ORG,

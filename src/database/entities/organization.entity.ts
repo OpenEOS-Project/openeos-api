@@ -350,8 +350,8 @@ export class Organization extends SoftDeleteEntity {
   /**
    * Land der Organisation (ISO 3166-1 alpha-2), einzige Quelle dafuer —
    * `settings.address.country` ist nur eine Kopie. Pflicht fuer neue
-   * Organisationen; Bestandsorganisationen ohne Land setzen es einmal
-   * selbst. Danach aendert es nur der Support (mit Grund, protokolliert).
+   * Organisationen; aeltere Organisationen ohne Land setzen es einmal
+   * selbst (Admins werden beim Anmelden gefragt). Danach aendert es nur der Support (mit Grund, protokolliert).
    * Steuert, welche Betriebsarten waehlbar sind (in Deutschland Bargeld nur
    * mit TSE, operating-mode.util.ts), und die Steuersaetze.
    */
@@ -373,17 +373,13 @@ export class Organization extends SoftDeleteEntity {
   })
   operatingMode: OperatingMode;
 
-  /**
-   * Bestand: Organisationen, die es vor den Betriebsarten (2026-11) schon
-   * gab, verhalten sich als `full` ohne TSE, auch in Deutschland, bis sie
-   * selbst eine Betriebsart waehlen. Jede Wahl hebt das auf.
+  /*
+   * `operating_mode_legacy` (frueher „Alle Funktionen (Bestand)“) steht
+   * noch in der Tabelle, ist aber seit 2026-12-19 fuer alle `false` und
+   * wird nicht mehr gelesen (Migration EndLegacyOperatingMode). Bewusst
+   * nicht mehr in der Entity: aeltere Instanzen lesen die Spalte waehrend
+   * des Rollouts noch; entfernt wird sie in einem spaeteren Schritt.
    */
-  @Column({
-    name: 'operating_mode_legacy',
-    type: 'boolean',
-    default: false,
-  })
-  operatingModeLegacy: boolean;
 
   /** Letzter Wechsel der Betriebsart (oder Anlage der Organisation). */
   @Column({

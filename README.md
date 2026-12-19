@@ -670,9 +670,8 @@ Installation: Bargeld und TSE“).
   erlassen), schaltet der Server die Integration `tse` selbst ein
   (Protokoll „automatisch beim Kauf“, `settings.integrations.tse.auto`) und
   die Automatik legt die TSE am ersten Veranstaltungstag an — sofort, wenn
-  die Veranstaltung schon läuft. Bestandsorganisationen (Bargeld ohne TSE)
-  fragt der Bezahldialog (`withTse`); „Ja“ stellt auf „Alle Funktionen“
-  um. „Alle Funktionen“ ist in Deutschland ohne aktive TSE wählbar, sobald
+  die Veranstaltung schon läuft — nur mit „Ja“ auf die Frage „Mit
+  Cloud-TSE?“ im Bezahldialog (`withTse`). „Alle Funktionen“ ist in Deutschland ohne aktive TSE wählbar, sobald
   eine bezahlte Veranstaltung ansteht (die TSE folgt automatisch, Bargeld
   erst mit aktiver TSE). Preis: derzeit inklusive
   (`TSE_EVENT_SURCHARGE_EUR=0`).
@@ -773,8 +772,8 @@ Finanzamt:
 - **Assistent, SumUp, E-Mail**: mit eigenen Zugangsdaten (KI-Schlüssel,
   SumUp-Konto, SMTP).
 
-**Bargeld.** Neue Organisationen starten wie im gehosteten Betrieb in
-„Alle Funktionen“ ohne Bestand: in Deutschland ist Bargeld ohne aktive TSE
+**Bargeld.** Organisationen starten wie im gehosteten Betrieb in
+„Alle Funktionen“: in Deutschland ist Bargeld ohne aktive TSE
 gesperrt (`assertCashAllowed`, 403 `TSE_REQUIRED_FOR_CASH`); Karte,
 Online-Zahlung und Testzahlungen gehen. Ohne TSE passen „Bargeldlos“ oder
 „Nur Bons“.
@@ -789,9 +788,20 @@ Oberfläche zeigt den Admins eine dauerhafte Warnung. **Bargeld ohne
 zertifizierte TSE verstößt in Deutschland gegen § 146a AO; die Verantwortung
 liegt beim Betreiber bzw. Verein.** Das ist keine Steuerberatung.
 
-Organisationen, die vor dieser Änderung auf einer eigenen Installation
-angelegt wurden, laufen als „Alle Funktionen (Bestand)“ unverändert weiter
-(Bargeld geht); die Oberfläche weist sie jetzt aber auf die fehlende TSE hin.
+**Upgrade-Hinweis (ab 2026-12-19): „Alle Funktionen (Bestand)“ entfällt.**
+Organisationen, die vor den Betriebsarten (2026-11) angelegt wurden, liefen
+bisher als „Alle Funktionen (Bestand)“ und nahmen auch in Deutschland
+Bargeld ohne TSE an. Die Migration `EndLegacyOperatingMode1846200000000`
+beendet das für alle Organisationen (Betriebsart bleibt „Alle Funktionen“,
+Verlaufszeile `full_legacy` → `full`). Danach gilt für deutsche
+Organisationen ohne aktive TSE die normale Regel: **kein Bargeld**, Karte und
+online gehen. Wer auf einer eigenen Installation Bargeld ohne TSE weiter
+annehmen will, muss das jetzt bewusst mit `ALLOW_CASH_WITHOUT_TSE=true`
+freigeben (siehe oben, § 146a AO). Organisationen ohne Land verhalten sich
+wie bisher (Bargeld geht), bis ein Admin das Land festlegt — die Oberfläche
+fragt Admins danach beim nächsten Anmelden. Die Spalte
+`organizations.operating_mode_legacy` bleibt vorerst (für ältere Instanzen
+während des Rollouts) und wird nicht mehr gelesen.
 
 Eine Herstellerbescheinigung („OpenEOS erfasst kein Bargeld“) gibt es auf
 eigenen Installationen weiterhin nicht: Der Betreiber kontrolliert Server,

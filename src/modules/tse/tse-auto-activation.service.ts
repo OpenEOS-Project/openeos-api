@@ -9,10 +9,8 @@ import {
   SYSTEM_AUDIT_IP,
   type AuditLogDetails,
 } from '../../database/entities/admin-audit-log.entity';
-import { OrganizationOperatingModeChange } from '../../database/entities/organization-operating-mode-change.entity';
 import type { Organization } from '../../database/entities/organization.entity';
 import {
-  LEGACY_FULL,
   getOperatingMode,
   type OperatingModeOrg,
 } from '../../common/utils/operating-mode.util';
@@ -39,7 +37,7 @@ import {
  * - `included`: nicht mehr vergeben (bis 2026-11-19: „Alle Funktionen“ in
  *   Deutschland bekam die TSE automatisch). Bleibt im Typ fuer aeltere
  *   Oberflaechen.
- * - `optional`: Deutschland, „Alle Funktionen“ (auch Bestand) — der Dialog
+ * - `optional`: Deutschland, „Alle Funktionen“ — der Dialog
  *   fragt „Mit Cloud-TSE (Bargeld rechtssicher)?“. Ohne ausdrueckliches Ja
  *   keine TSE und kein Zuschlag (Entscheidung 2026-11-20: „Alle Funktionen“
  *   ist seitdem Standard fuer neue Organisationen).
@@ -91,8 +89,6 @@ export interface TseSetupPlan {
 export interface TseAutoResult {
   /** Integration durch diesen Aufruf eingeschaltet. */
   integrationEnabled: boolean;
-  /** Bestand → „Alle Funktionen“ (ausdruecklich) umgestellt. */
-  modeSwitched: boolean;
   /** Die Integration ist (jetzt oder schon vorher) an. */
   tseFollows: boolean;
   /** TSE sofort angestossen (Veranstaltung laeuft schon / beginnt heute). */
@@ -102,7 +98,6 @@ export interface TseAutoResult {
 
 const NOTHING: TseAutoResult = {
   integrationEnabled: false,
-  modeSwitched: false,
   tseFollows: false,
   creationStarted: false,
   plan: null,
@@ -118,7 +113,6 @@ export const AUTO_REASON_CANCELLATION =
 interface LockedOrg {
   country: string | null;
   operating_mode: string;
-  operating_mode_legacy: boolean;
   tse_active: boolean | null;
   settings: Organization['settings'] | null;
 }
@@ -136,9 +130,9 @@ function offerWithTse(organization: OperatingModeOrg): TseCheckoutOffer {
  * Veranstaltung (Zahlung, Rechnung oder erlassen), schaltet OpenEOS die
  * Integration `tse` selbst ein; die Automatik (`TseUnitService.autoCreate`)
  * legt die TSE am ersten Geschaeftstag an — sofort, wenn die Veranstaltung
- * schon laeuft. Bestandsorganisationen werden im Bezahldialog gefragt; ein
- * „Ja“ stellt sie auf „Alle Funktionen“ (ausdruecklich) um. Dasselbe gilt
- * beim Wechsel auf „Alle Funktionen“ mit bezahlter Veranstaltung.
+ * schon laeuft — nur mit ausdruecklichem „Ja“ im Bezahldialog. Dasselbe
+ * gilt beim Wechsel auf „Alle Funktionen“ mit bezahlter Veranstaltung
+ * (mit Cloud-TSE gekauft).
  *
  * Fehler hier duerfen eine Zahlung nie zurueckdrehen: die Aufrufer fangen
  * sie und protokollieren nur.
@@ -197,7 +191,7 @@ export class TseAutoActivationService {
 
   /**
    * Gehoert die TSE zu dieser Freischaltung? `included` → ja, `optional` →
-   * die Antwort (ohne Antwort: nein, der Bestand bleibt), sonst `null`.
+   * die Antwort (ohne Antwort: nein), sonst `null`.
    */
   inclusionFor(
     organization: OperatingModeOrg,
@@ -223,8 +217,8 @@ export class TseAutoActivationService {
 
   /**
    * Nach dem Freischalten (Stripe bezahlt, Rechnung ausgestellt, erlassen).
-   * `withTse` ist die Antwort einer Bestandsorganisation im Bezahldialog;
-   * fuer „Alle Funktionen“ ohne Bedeutung. Idempotent.
+   * `withTse` ist die Antwort auf „Mit Cloud-TSE?“ im Bezahldialog; nur
+   * ein ausdrueckliches Ja schaltet die Integration ein. Idempotent.
    */
   async onEventUnlocked(params: {
     organizationId: string;
@@ -235,19 +229,13 @@ export class TseAutoActivationService {
     actorUserId: string | null;
   }): Promise<TseAutoResult> {
     if (!this.config.enabled) return NOTHING;
-    const outcome = await this.dataSource.transaction(async (manager) => {
+    const enabled = await this.dataSource.transaction(async (manager) => {
       const org = await this.lock(manager, params.organizationId);
       if (!org || (org.country ?? '').toUpperCase() !== 'DE') return null;
       if (org.operating_mode !== 'full') return null;
       // Nur mit ausdruecklichem Ja beim Kauf (auch in „Alle Funktionen“).
       if (params.withTse !== true) return null;
-      const legacy = org.operating_mode_legacy === true;
-
-      let modeSwitched = false;
-      if (legacy) {
-        modeSwitched = await this.switchLegacyToFull(manager, params);
-      }
-      const enabled = await this.enableIntegration(
+      return this.enableIntegration(
         manager,
         params.organizationId,
         {
@@ -259,20 +247,18 @@ export class TseAutoActivationService {
         },
         params.actorUserId,
       );
-      return { modeSwitched, enabled };
     });
-    if (!outcome) return NOTHING;
+    if (enabled === null) return NOTHING;
 
-    if (outcome.enabled || outcome.modeSwitched) {
+    if (enabled) {
       this.notify.settingsChanged(params.organizationId);
       this.logger.log(
         `Cloud-TSE integration enabled automatically for org ${params.organizationId} ` +
-          `(purchase of event ${params.eventId} via ${params.path}${outcome.modeSwitched ? ', legacy → full' : ''})`,
+          `(purchase of event ${params.eventId} via ${params.path})`,
       );
     }
     return {
-      integrationEnabled: outcome.enabled,
-      modeSwitched: outcome.modeSwitched,
+      integrationEnabled: enabled,
       tseFollows: true,
       ...(await this.startIfDue(params.organizationId)),
     };
@@ -299,9 +285,7 @@ export class TseAutoActivationService {
     const enabled = await this.dataSource.transaction(async (manager) => {
       const org = await this.lock(manager, organizationId);
       if (!org || (org.country ?? '').toUpperCase() !== 'DE') return null;
-      if (org.operating_mode !== 'full' || org.operating_mode_legacy) {
-        return null;
-      }
+      if (org.operating_mode !== 'full') return null;
       return this.enableIntegration(
         manager,
         organizationId,
@@ -324,7 +308,6 @@ export class TseAutoActivationService {
     }
     return {
       integrationEnabled: enabled,
-      modeSwitched: false,
       tseFollows: true,
       ...(await this.startIfDue(organizationId)),
     };
@@ -510,60 +493,6 @@ export class TseAutoActivationService {
     return true;
   }
 
-  /** Bestand → „Alle Funktionen“ (ausdruecklich), mit Verlauf und Protokoll. */
-  private async switchLegacyToFull(
-    manager: EntityManager,
-    params: {
-      organizationId: string;
-      eventName: string;
-      actorUserId: string | null;
-    },
-  ): Promise<boolean> {
-    const changedAt = new Date();
-    const rows = rowsOf<{ id: string }>(
-      await manager.query(
-        `UPDATE organizations
-            SET operating_mode_legacy = false, operating_mode_since = $2,
-                updated_at = now()
-          WHERE id = $1 AND operating_mode = 'full' AND operating_mode_legacy = true
-          RETURNING id`,
-        [params.organizationId, changedAt],
-      ),
-    );
-    if (rows.length === 0) return false;
-    const reason = `Cloud-TSE beim Kauf von „${params.eventName}“ gewählt`;
-    await manager.insert(OrganizationOperatingModeChange, {
-      organizationId: params.organizationId,
-      fromMode: LEGACY_FULL,
-      toMode: 'full',
-      reason,
-      bySupport: false,
-      changedByUserId: params.actorUserId,
-      changedByName: 'OpenEOS (Cloud-TSE)',
-      createdAt: changedAt,
-    });
-    const audit = manager.getRepository(AdminAuditLog);
-    await audit.save(
-      audit.create({
-        adminUserId: params.actorUserId,
-        organizationId: params.organizationId,
-        action: AdminAction.SET_OPERATING_MODE,
-        resourceType: 'organization',
-        resourceId: params.organizationId,
-        details: {
-          before: { operatingMode: LEGACY_FULL },
-          after: { operatingMode: 'full' },
-          bySupport: false,
-          automatic: true,
-        } as AuditLogDetails,
-        reason,
-        ipAddress: SYSTEM_AUDIT_IP,
-        userAgent: null,
-      }),
-    );
-    return true;
-  }
-
   /**
    * Laeuft die Veranstaltung schon (bzw. beginnt sie im heutigen
    * Geschaeftstag), die TSE gleich anlegen statt auf den naechsten
@@ -601,7 +530,7 @@ export class TseAutoActivationService {
   ): Promise<LockedOrg | null> {
     const [row] = rowsOf<LockedOrg>(
       await manager.query(
-        `SELECT country, operating_mode, operating_mode_legacy, tse_active, settings
+        `SELECT country, operating_mode, tse_active, settings
            FROM organizations
           WHERE id = $1 AND deleted_at IS NULL
           FOR UPDATE`,

@@ -46,7 +46,6 @@ export interface ChecklistFacts {
   organization: {
     country: string | null;
     operatingMode: 'orders_only' | 'cashless' | 'full';
-    operatingModeLegacy: boolean;
     /** Impressum und Datenschutzhinweis hinterlegt. */
     legalComplete: boolean;
   };
@@ -106,15 +105,11 @@ function plural(n: number, one: string, many: string): string {
 
 /** Braucht die Organisation fuer diese Veranstaltung eine Cloud-TSE? */
 export function needsCloudTse(
-  org: Pick<
-    ChecklistFacts['organization'],
-    'country' | 'operatingMode' | 'operatingModeLegacy'
-  >,
+  org: Pick<ChecklistFacts['organization'], 'country' | 'operatingMode'>,
 ): boolean {
   return (
     (org.country ?? '').toUpperCase() === 'DE' &&
     org.operatingMode === 'full' &&
-    !org.operatingModeLegacy &&
     // Eigene Installation mit ALLOW_CASH_WITHOUT_TSE: Bargeld laeuft ohne
     // TSE (die Oberflaeche warnt), keine TSE-Erinnerung.
     !isCashWithoutTseAllowedByOperator()
@@ -311,16 +306,6 @@ export function buildChecklist(facts: ChecklistFacts): ChecklistItem[] {
       title: 'Land und Betriebsart festlegen',
       detail:
         'Für deine Organisation ist noch kein Land hinterlegt. Davon hängt ab, welche Zahlungsarten an der Kasse gehen.',
-      url: `${app}/settings?tab=org-mode`,
-      linkLabel: 'Betriebsart',
-    });
-  } else if (org.operatingModeLegacy) {
-    items.push({
-      id: 'operating_mode',
-      status: 'todo',
-      title: 'Betriebsart wählen',
-      detail:
-        'Deine Organisation läuft noch als „Alle Funktionen (Bestand)“. Wähle „Nur Bons“, „Bargeldlos“ oder „Alle Funktionen“.',
       url: `${app}/settings?tab=org-mode`,
       linkLabel: 'Betriebsart',
     });

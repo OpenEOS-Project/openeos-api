@@ -16,9 +16,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { EventVenueDto } from './event-venue.dto';
 
 const WITH_TSE_DESCRIPTION =
-  'Nur Bestandsorganisationen in Deutschland (Bargeld ohne TSE): Antwort auf „Mit Cloud-TSE (Bargeld rechtssicher)?“. ' +
-  '`true` stellt beim Freischalten auf „Alle Funktionen“ um, schaltet die Integration `tse` ein und die TSE wird automatisch angelegt; ' +
-  '`false` oder fehlend: alles bleibt, wie es ist. Bei „Alle Funktionen“ in Deutschland gehört die TSE immer dazu, sonst wird der Wert ignoriert.';
+  'Deutschland, „Alle Funktionen“ (`tse.offer = optional`): Antwort auf „Mit Cloud-TSE (Bargeld rechtssicher)?“. ' +
+  '`true` schaltet beim Freischalten die Integration `tse` ein und die TSE wird automatisch angelegt; ' +
+  '`false` oder fehlend: ohne Cloud-TSE (Bargeld bleibt gesperrt, Karte und online gehen). Sonst wird der Wert ignoriert.';
 
 export class OrderInvoiceBillingAddressDto {
   @ApiProperty({ example: 'Musterstraße 1' })

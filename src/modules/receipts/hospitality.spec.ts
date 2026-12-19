@@ -306,7 +306,6 @@ describe('HospitalityReceiptsService.issue', () => {
             name: 'TSV',
             country: 'DE',
             operatingMode: 'full',
-            operatingModeLegacy: true,
             billingAddress: null,
             settings: {
               vatExempt: false,

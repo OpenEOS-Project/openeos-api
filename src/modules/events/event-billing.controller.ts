@@ -144,8 +144,8 @@ export class EventBillingController {
   @ApiOperation({
     summary: 'Stripe-Zahlungsseite für die Freischaltung anlegen',
     description:
-      'Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, ' +
-      'Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` ' +
+      'Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ antwortet der Dialog ' +
+      'mit `withTse` (nur `true` bucht die TSE). Nach der Zahlung schaltet der Server die Integration `tse` ' +
       'automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). ' +
       'Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. ' +
       'Monatsdeckel: ist nichts zu zahlen (alles im Deckel, unter 0,50 €), wird ohne Zahlungsseite freigeschaltet ' +

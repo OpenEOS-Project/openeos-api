@@ -16,6 +16,25 @@ import type { ChangelogEintrag } from './changelog.types';
  */
 export const CHANGELOG: ChangelogEintrag[] = [
   // ---------------------------------------------------------------------
+  // Ende von „Alle Funktionen (Bestand)“ (nach Release 2.0)
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-19',
+    art: 'verbessert',
+    titel: {
+      de: 'Betriebsart: der Hinweis „Bestand“ entfällt',
+      en: 'Operating mode: the “legacy” notice is gone',
+    },
+    kurz: {
+      de: 'Seit die Cloud-TSE da ist, gelten für alle Organisationen dieselben Regeln. Die Betriebsart „Alle Funktionen (Bestand)“ und ihr Hinweis entfallen.',
+      en: 'Now that the Cloud-TSE is here, the same rules apply to every organization. The operating mode “Alle Funktionen (Bestand)” (all features, legacy) and its notice are gone.',
+    },
+    text: {
+      de: 'Organisationen, die es schon vor den Betriebsarten gab, liefen bisher als „Alle Funktionen (Bestand)“. Das ist vorbei: Deine Organisation bleibt in „Alle Funktionen“, der Hinweis im Dashboard und in den Einstellungen entfällt, und es gelten die normalen Regeln. In Deutschland nimmst du Bargeld mit der Cloud-TSE an – nimm sie beim Kauf einer Veranstaltung mit „Ja“ dazu. Ist für deine Organisation noch kein Land hinterlegt, fragt OpenEOS eine Admin-Person beim nächsten Anmelden einmal danach. Betreibst du OpenEOS selbst: Lies vor dem Update den Upgrade-Hinweis in der Doku („Gehostet oder selbst betreiben“) – Bargeld ohne TSE geht in Deutschland danach nur noch, wenn du es bewusst freigibst.',
+      en: 'Organizations that existed before the operating modes ran as “Alle Funktionen (Bestand)” (all features, legacy) until now. That is over: your organization stays in “Alle Funktionen”, the notice on the dashboard and in the settings is gone, and the normal rules apply. In Germany you take cash with the Cloud-TSE – add it with “Ja” when you buy an event. If no country is set for your organization yet, OpenEOS asks an admin once at the next sign-in. If you run OpenEOS yourself: read the upgrade note in the docs (“Hosted or self-hosted”) before updating – in Germany, cash without a TSE then only works if you explicitly allow it.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // Veranstaltung anlegen: Festort, fester Verkaufsstart (nach Release 2.0)
   // ---------------------------------------------------------------------
   {

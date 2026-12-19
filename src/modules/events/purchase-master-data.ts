@@ -129,7 +129,7 @@ export function purchaseMasterDataOf(org: OrgLike): PurchaseMasterDataValues {
 
 /**
  * Was vor dem Kauf fehlt. `withTse`: die Freischaltung bringt die
- * Cloud-TSE mit (DE, „Alle Funktionen“ oder Bestand mit „Ja“) — dann auch
+ * Cloud-TSE mit (DE, „Alle Funktionen“ mit „Ja“) — dann auch
  * die Anschrift der Organisation (DSFinV-K-Stammdaten) und in Deutschland
  * die Steuernummer (mit Bundesland beim Laenderformat) und der Auftrag zur
  * Uebermittlung (`mandate`; ohne Angabe nicht geprueft). Andere Laender:

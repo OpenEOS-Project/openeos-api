@@ -266,7 +266,7 @@ export class DeviceApiController {
         settings: organization.settings,
         // Abgeleitete Felder wie jede Organisations-Antwort
         // (OrganizationViewService): country, operatingMode,
-        // operatingModeLegacy, operatingModeSince, tseActive, cashAllowed,
+        // operatingModeSince, tseActive, cashAllowed,
         // pricesVisible, tse. Die Kasse richtet Preise, Zahlarten und
         // Abschluss danach; der Server prueft jede Zahlung trotzdem selbst.
         ...(await this.organizationView.derived(organization)),

@@ -12,6 +12,10 @@ import { tseStatus } from '../../../common/utils/tse.util';
 import { OrganizationsService } from '../organizations.service';
 import { CountryService } from '../country/country.service';
 import { OperatingModeService } from './operating-mode.service';
+import {
+  END_LEGACY_REASON,
+  EndLegacyOperatingMode1846200000000,
+} from '../../../database/migrations/1846200000000-EndLegacyOperatingMode';
 
 /**
  * Betriebsarten gegen ein echtes Postgres: Uebernahme der Zwischenstaende
@@ -159,13 +163,42 @@ describeWithDb('Operating modes: migration of the interim states', () => {
       [id],
     );
 
-  it('legacy organizations stay full (legacy), without a history row', async () => {
+  it('legacy organizations end as full (2026-12-19), with one history row', async () => {
     for (const id of [ids.deLegacy, ids.noCountry]) {
       expect(await row(id)).toMatchObject({
         operating_mode: 'full',
-        operating_mode_legacy: true,
+        operating_mode_legacy: false,
       });
-      expect(await history(id)).toEqual([]);
+      expect(await history(id)).toEqual([
+        {
+          from_mode: 'full_legacy',
+          to_mode: 'full',
+          reason: END_LEGACY_REASON,
+          by_support: true,
+        },
+      ]);
+    }
+  });
+
+  it('EndLegacyOperatingMode: down restores the legacy flag, up ends it again', async () => {
+    const migration = new EndLegacyOperatingMode1846200000000();
+    const runner = ds.createQueryRunner();
+    try {
+      await migration.down(runner);
+      for (const id of [ids.deLegacy, ids.noCountry]) {
+        expect((await row(id)).operating_mode_legacy).toBe(true);
+        expect(await history(id)).toEqual([]);
+      }
+      // Nie Bestand gewesen: bleibt so.
+      expect((await row(ids.atNew)).operating_mode_legacy).toBe(false);
+      await migration.up(runner);
+      for (const id of [ids.deLegacy, ids.noCountry]) {
+        expect((await row(id)).operating_mode_legacy).toBe(false);
+        expect(await history(id)).toHaveLength(1);
+      }
+      expect(await history(ids.atNew)).toEqual([]);
+    } finally {
+      await runner.release();
     }
   });
 
@@ -330,7 +363,7 @@ describeWithDb('Operating modes against Postgres', () => {
   async function org(
     country: string | null,
     mode = 'full',
-    legacy = true,
+    legacy = false,
   ): Promise<string> {
     const id = randomUUID();
     orgIds.push(id);
@@ -347,12 +380,11 @@ describeWithDb('Operating modes against Postgres', () => {
     return id;
   }
 
-  it('a DE legacy club picks cashless: columns, history and audit are written', async () => {
+  it('a DE club picks cashless: columns, history and audit are written', async () => {
     const id = await org('DE');
     const state = await modes.setByMember(id, 'cashless', admin);
     expect(state).toMatchObject({
       operatingMode: 'cashless',
-      operatingModeLegacy: false,
       cashAllowed: false,
       certificateAvailable: true,
     });
@@ -369,7 +401,7 @@ describeWithDb('Operating modes against Postgres', () => {
     const view = await modes.getForMember(id, admin);
     expect(view.history).toHaveLength(1);
     expect(view.history[0]).toMatchObject({
-      fromMode: 'full_legacy',
+      fromMode: 'full',
       toMode: 'cashless',
       bySupport: false,
       reason: null,
@@ -381,13 +413,30 @@ describeWithDb('Operating modes against Postgres', () => {
     expect(audit).toEqual([{ action: 'set_operating_mode' }]);
     expect(gateway.notifyOrganizationSettingsUpdated).toHaveBeenCalledWith(id);
 
-    await expect(modes.setByMember(id, 'full', admin)).rejects.toMatchObject({
-      response: { code: 'TSE_REQUIRED_FOR_CASH' },
+    // Zurueck auf „Alle Funktionen“ geht auch ohne TSE — Bargeld erst mit.
+    await expect(modes.setByMember(id, 'full', admin)).resolves.toMatchObject({
+      operatingMode: 'full',
+      cashAllowed: false,
     });
+    await modes.setByMember(id, 'cashless', admin);
     tseStatus.isActive = () => true;
     await expect(modes.setByMember(id, 'full', admin)).resolves.toMatchObject({
       operatingMode: 'full',
       cashAllowed: true,
+    });
+  });
+
+  it('a leftover legacy flag in the column is ignored (DE: no cash without TSE)', async () => {
+    const id = await org('DE', 'full', true);
+    const view = await modes.getForMember(id, admin);
+    expect(view).toMatchObject({
+      operatingMode: 'full',
+      cashAllowed: false,
+      certificateAvailable: true,
+    });
+    expect(view).not.toHaveProperty('operatingModeLegacy');
+    await expect(modes.setByMember(id, 'full', admin)).rejects.toMatchObject({
+      response: { reason: 'OPERATING_MODE_UNCHANGED' },
     });
   });
 

@@ -81,7 +81,6 @@ describe('organization responses', () => {
     stripeSubscriptionId: 'sub_1',
     country: 'DE',
     operatingMode: 'full',
-    operatingModeLegacy: false,
     operatingModeSince: null,
     tseActive: false,
     userOrganizations: [storedMember],

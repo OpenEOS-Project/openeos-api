@@ -19,7 +19,6 @@ import {
   ErrorReasons,
 } from '../../../common/constants/error-codes';
 import {
-  LEGACY_FULL,
   OPERATING_MODES,
   getOperatingMode,
   isCertificateAvailable,
@@ -79,7 +78,6 @@ export interface OperatingModeState extends OperatingModeView {
 interface LockedRow {
   country: string | null;
   operating_mode: string;
-  operating_mode_legacy: boolean;
   operating_mode_since: Date | null;
   // Fuer hasActiveTse: `full` in Deutschland nur mit aktiver Cloud-TSE.
   tse_active?: boolean | null;
@@ -91,7 +89,6 @@ function rowToOrg(id: string, row: LockedRow): OperatingModeOrg {
     id,
     country: row.country,
     operatingMode: row.operating_mode,
-    operatingModeLegacy: row.operating_mode_legacy,
     operatingModeSince: row.operating_mode_since,
     tseActive: row.tse_active ?? false,
     settings: row.settings ?? null,
@@ -269,8 +266,7 @@ export class OperatingModeService {
         });
       }
       const from = getOperatingMode(before);
-      const legacy = before.operatingModeLegacy === true;
-      if (from === mode && !legacy) {
+      if (from === mode) {
         throw new BadRequestException({
           code: ErrorCodes.VALIDATION_ERROR,
           reason: ErrorReasons.OPERATING_MODE_UNCHANGED,
@@ -283,13 +279,12 @@ export class OperatingModeService {
       await manager.query(
         `UPDATE organizations
             SET operating_mode = $2,
-                operating_mode_legacy = false,
                 operating_mode_since = $3,
                 updated_at = now()
           WHERE id = $1`,
         [organizationId, mode, changedAt],
       );
-      const fromValue = from === 'full' && legacy ? LEGACY_FULL : from;
+      const fromValue = from;
       await manager.insert(OrganizationOperatingModeChange, {
         organizationId,
         fromMode: fromValue,
@@ -325,7 +320,6 @@ export class OperatingModeService {
         {
           ...before,
           operatingMode: mode,
-          operatingModeLegacy: false,
           operatingModeSince: changedAt,
         },
         planBefore,
@@ -358,7 +352,7 @@ export class OperatingModeService {
     organizationId: string,
   ): Promise<LockedRow> {
     const [row] = await manager.query<LockedRow[]>(
-      `SELECT country, operating_mode, operating_mode_legacy, operating_mode_since,
+      `SELECT country, operating_mode, operating_mode_since,
               tse_active, settings
          FROM organizations
         WHERE id = $1 AND deleted_at IS NULL

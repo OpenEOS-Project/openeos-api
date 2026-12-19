@@ -310,7 +310,6 @@ describe('POST /device-api/payments/split', () => {
       id: ORG_ID,
       country: 'AT',
       operatingMode: 'full',
-      operatingModeLegacy: false,
       settings: { currency: 'EUR' },
     } as unknown as Organization;
     const event = { id: 'event-1', status: EventStatus.ACTIVE };

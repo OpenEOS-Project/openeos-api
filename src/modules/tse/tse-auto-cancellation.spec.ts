@@ -59,7 +59,6 @@ function setup(
           {
             country: 'DE',
             operating_mode: 'full',
-            operating_mode_legacy: false,
             tse_active: options.tseActive ?? false,
             settings,
           },

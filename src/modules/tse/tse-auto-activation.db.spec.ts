@@ -215,7 +215,7 @@ describeWithDb('Cloud-TSE all inclusive (database)', () => {
     expect(created).toEqual([]);
   });
 
-  it('DE legacy + yes: explicit full, history, integration on; running event → TSE now', async () => {
+  it('DE full + yes (leftover legacy flag ignored): integration on, no mode change; running event → TSE now', async () => {
     const id = await org('DE', 'full', true);
     const eventId = await event(id, new Date(Date.now() - 3600_000));
     const result = await auto.onEventUnlocked({
@@ -226,27 +226,27 @@ describeWithDb('Cloud-TSE all inclusive (database)', () => {
       withTse: true,
       actorUserId: null,
     });
-    expect(result).toMatchObject({ modeSwitched: true, creationStarted: true });
+    expect(result).toMatchObject({
+      integrationEnabled: true,
+      creationStarted: true,
+    });
+    expect(result).not.toHaveProperty('modeSwitched');
     expect(created).toEqual([id]);
     const row = await orgRow(id);
-    expect(row).toMatchObject({
-      operating_mode: 'full',
-      operating_mode_legacy: false,
-    });
+    expect(row.operating_mode).toBe('full');
     const history = await ds.query<{ from_mode: string; to_mode: string }[]>(
       `SELECT from_mode, to_mode FROM organization_operating_mode_changes WHERE organization_id = $1`,
       [id],
     );
-    expect(history).toEqual([{ from_mode: 'full_legacy', to_mode: 'full' }]);
-    expect((await audits(id)).map((a) => a.action).sort()).toEqual([
-      'set_operating_mode',
+    expect(history).toEqual([]);
+    expect((await audits(id)).map((a) => a.action)).toEqual([
       'tse_integration_enabled',
     ]);
   });
 
-  it('DE legacy + no, cashless, AT: nothing changes', async () => {
+  it('DE full + no, cashless, AT: nothing changes', async () => {
     const cases = [
-      { country: 'DE', mode: 'full', legacy: true, withTse: false },
+      { country: 'DE', mode: 'full', legacy: false, withTse: false },
       { country: 'DE', mode: 'cashless', legacy: false, withTse: true },
       { country: 'DE', mode: 'orders_only', legacy: false, withTse: true },
       { country: 'AT', mode: 'full', legacy: false, withTse: true },

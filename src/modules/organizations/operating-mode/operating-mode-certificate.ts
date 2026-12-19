@@ -112,6 +112,7 @@ export function modeShortLabel(mode: string): string {
       return '„Bargeldlos“';
     case 'full':
       return '„Alle Funktionen“';
+    // Nur noch im Verlauf (bis 2026-12-19).
     case 'full_legacy':
       return '„Alle Funktionen (Bestand)“';
     default:

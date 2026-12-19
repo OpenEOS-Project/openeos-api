@@ -20,7 +20,7 @@ export type OrganizationLike = OperatingModeOrg &
 /**
  * Organisation, wie sie jede Antwort an Oberflaeche und Kasse traegt:
  * gespeicherte Felder plus die abgeleiteten — Land und Betriebsart
- * (`operatingMode`, `operatingModeLegacy`, `operatingModeSince`), `tseActive`,
+ * (`operatingMode`, `operatingModeSince`), `tseActive`,
  * `cashAllowed`, `pricesVisible` (operating-mode.util.ts) und die Cloud-TSE
  * (`tse: { available, integrationEnabled, active, state, serialNumber,
  * clientId }`, Cloud-TSE-Plan §8).

@@ -24,8 +24,8 @@ import { transactionManager } from './testing/transaction-manager';
  * Betriebsart „Alle Funktionen“ (`full`) in Deutschland: Bargeld nur mit
  * aktiver Cloud-TSE (tse.util.ts). Ohne TSE antwortet jeder Einstieg, der
  * Bargeld bucht oder auszahlt, mit 403 TSE_REQUIRED_FOR_CASH; Karte geht
- * weiter. Bestand (`operatingModeLegacy`), aktive TSE und andere Laender
- * wie bisher. Wechsel und Bescheinigung: operating-mode.db.spec.ts.
+ * weiter. Aktive TSE und andere Laender wie bisher; ehemalige
+ * Bestandsorganisationen (alte Spalte `operating_mode_legacy`) wie neue. Wechsel und Bescheinigung: operating-mode.db.spec.ts.
  */
 
 jest.mock('uuid', () => ({
@@ -52,7 +52,8 @@ function organization(kind: Kind): Organization {
     id: ORG_ID,
     country: kind === 'at' ? 'AT' : 'DE',
     operatingMode: 'full',
-    operatingModeLegacy: kind === 'de_legacy',
+    // Die alte Bestand-Spalte zaehlt seit 2026-12-19 nicht mehr.
+    ...(kind === 'de_legacy' ? { operatingModeLegacy: true } : {}),
     settings: {
       currency: 'EUR',
       integrations: { sumup: { enabled: true } },
@@ -276,7 +277,22 @@ describe('Alle Funktionen in Deutschland ohne TSE — Kasse (DeviceApiController
     expect(gatewayService.sendOpenCashDrawer).not.toHaveBeenCalled();
   });
 
-  it.each(['de_legacy', 'de_tse', 'at'] as const)(
+  it('de_legacy (former legacy org): cash and drawer blocked like a new one', async () => {
+    const { controller, paymentRepository, gatewayService } =
+      setup('de_legacy');
+    await expectBlocked(
+      controller.createPayment(device, {
+        orderId: 'order-1',
+        amount: 10,
+        paymentMethod: PaymentMethod.CASH,
+      }),
+    );
+    await expectBlocked(controller.openCashDrawer(device));
+    expect(paymentRepository.save).not.toHaveBeenCalled();
+    expect(gatewayService.sendOpenCashDrawer).not.toHaveBeenCalled();
+  });
+
+  it.each(['de_tse', 'at'] as const)(
     '%s: cash, drawer and Pfand payout work as before',
     async (kind) => {
       const { controller, paymentRepository, gatewayService } = setup(kind);
@@ -315,7 +331,6 @@ describe('Alle Funktionen in Deutschland ohne TSE — Kasse (DeviceApiController
     expect(data).toMatchObject({
       country: 'DE',
       operatingMode: 'full',
-      operatingModeLegacy: false,
       tseActive: false,
       cashAllowed: false,
       pricesVisible: true,
@@ -356,7 +371,7 @@ describe('Alle Funktionen in Deutschland ohne TSE — Sammelzahlung (PaymentsBat
     expect(manager.find).not.toHaveBeenCalled();
   });
 
-  it('loads country, mode and legacy flag with the organization', async () => {
+  it('loads country, mode and TSE flag with the organization', async () => {
     const { manager, service } = batch('de_new');
     await service
       .payBatch(ORG_ID, 'device-1', {
@@ -372,8 +387,9 @@ describe('Alle Funktionen in Deutschland ohne TSE — Sammelzahlung (PaymentsBat
     expect(options.select).toMatchObject({
       country: true,
       operatingMode: true,
-      operatingModeLegacy: true,
+      tseActive: true,
     });
+    expect(options.select).not.toHaveProperty('operatingModeLegacy');
   });
 });
 

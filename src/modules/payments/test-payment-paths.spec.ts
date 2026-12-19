@@ -42,7 +42,6 @@ function organization(
     id: ORG_ID,
     country,
     operatingMode: mode,
-    operatingModeLegacy: false,
     tseActive: false,
     // Kein SumUp: Testzahlungen brauchen keine Integration.
     settings: { currency: 'EUR' },

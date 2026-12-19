@@ -12,7 +12,6 @@ function facts(overrides: Partial<ChecklistFacts> = {}): ChecklistFacts {
     organization: {
       country: 'DE',
       operatingMode: 'cashless',
-      operatingModeLegacy: false,
       legalComplete: false,
     },
     posDevices: 2,
@@ -65,7 +64,6 @@ describe('buildChecklist', () => {
           organization: {
             country: null,
             operatingMode: 'full',
-            operatingModeLegacy: false,
             legalComplete: false,
           },
         }),
@@ -114,7 +112,6 @@ describe('buildChecklist', () => {
       organization: {
         country: 'DE',
         operatingMode: 'orders_only',
-        operatingModeLegacy: false,
         legalComplete: false,
       },
     });
@@ -136,12 +133,12 @@ describe('buildChecklist', () => {
     expect(items.products.detail).toContain('2 davon haben noch keinen Preis');
   });
 
-  it('Bestand: Betriebsart noch nicht gewaehlt', () => {
+  it('ohne Land: Land und Betriebsart festlegen', () => {
     const f = facts();
     f.organization = {
       ...f.organization,
+      country: null,
       operatingMode: 'full',
-      operatingModeLegacy: true,
     };
     expect(byId(buildChecklist(f)).operating_mode.status).toBe('todo');
     expect(byId(buildChecklist(f)).tse).toBeUndefined();

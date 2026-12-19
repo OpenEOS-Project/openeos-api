@@ -1263,7 +1263,7 @@ paths:
       tags: *a16
   /api/organizations/{id}/operating-mode:
     get:
-      description: "Betriebsart (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“), Bestand (`operatingModeLegacy`), Land, TSE, abgeleitete Werte (`cashAllowed`, `cashWithoutTseByOperator` = Bargeld nur wegen ALLOW_CASH_WITHOUT_TSE der eigenen Installation, `pricesVisible`), wählbare Betriebsarten (`options`, Grund `unavailableReason`: `country_required`; `full` ist auch in Deutschland ohne TSE wählbar, Bargeld dann gesperrt, bis eine TSE aktiv ist — siehe `cashAllowed`), Herstellerbescheinigung (`certificateAvailable`: DE, solange kein Bargeld möglich ist) und Verlauf."
+      description: "Betriebsart (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“), Land, TSE, abgeleitete Werte (`cashAllowed`, `cashWithoutTseByOperator` = Bargeld nur wegen ALLOW_CASH_WITHOUT_TSE der eigenen Installation, `pricesVisible`), wählbare Betriebsarten (`options`, Grund `unavailableReason`: `country_required`; `full` ist auch in Deutschland ohne TSE wählbar, Bargeld dann gesperrt, bis eine TSE aktiv ist — siehe `cashAllowed`), Herstellerbescheinigung (`certificateAvailable`: DE, solange kein Bargeld möglich ist) und Verlauf (frühere Einträge `full_legacy` = „Alle Funktionen (Bestand)“, bis 2026-12-19)."
       operationId: organizations_getOperatingMode
       parameters:
         - name: id
@@ -5816,7 +5816,7 @@ paths:
       tags: *a59
   /api/organizations/{organizationId}/events/{eventId}/checkout:
     post:
-      description: "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ gehört die TSE immer dazu, Bestandsorganisationen antworten mit `withTse`. Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Monatsdeckel: ist nichts zu zahlen (alles im Deckel, unter 0,50 €), wird ohne Zahlungsseite freigeschaltet (`unlockedWithoutPayment: true`, `checkoutUrl` = Erfolgsseite der App, `priceCharged` 0). Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut) – nur mit automatischer Kassenmeldung (`masterData.kassenmeldung.automatic`), sonst wird der Auftrag nicht verlangt."
+      description: "Deutschland mit Cloud-TSE (`tse.offer` in GET …/billing): bei „Alle Funktionen“ antwortet der Dialog mit `withTse` (nur `true` bucht die TSE). Nach der Zahlung schaltet der Server die Integration `tse` automatisch ein; die TSE wird am ersten Veranstaltungstag angelegt (sofort, wenn die Veranstaltung schon läuft). Mit `TSE_EVENT_SURCHARGE_EUR` > 0 kommt eine Position „Cloud-TSE“ je Veranstaltung dazu. Monatsdeckel: ist nichts zu zahlen (alles im Deckel, unter 0,50 €), wird ohne Zahlungsseite freigeschaltet (`unlockedWithoutPayment: true`, `checkoutUrl` = Erfolgsseite der App, `priceCharged` 0). Fehlen Pflichtangaben (`masterData` in GET …/billing): 400 `PURCHASE_MASTER_DATA_REQUIRED` mit `params.missing` (`legalName`, `street`, `zip`, `city`, `taxNumber`, `taxState`, `vatId`, `transmissionMandate`). Deutschland mit Cloud-TSE: Steuernummer Pflicht (USt-IdNr. ersetzt sie nicht), im Länderformat mit Bundesland; Auftrag zur Übermittlung erteilt (nie erteilt oder widerrufen → `transmissionMandate` fehlt, der Kauf fragt erneut) – nur mit automatischer Kassenmeldung (`masterData.kassenmeldung.automatic`), sonst wird der Auftrag nicht verlangt."
       operationId: eventBilling_createCheckout
       parameters:
         - name: organizationId
@@ -8199,7 +8199,7 @@ paths:
       tags: *a80
   /api/admin/events/{id}/waive:
     post:
-      description: "Wie ein Kauf: in Deutschland mit „Alle Funktionen“ schaltet der Server danach die Cloud-TSE ein; Bestandsorganisationen nur mit `withTse: true` (sonst gilt die Antwort einer früheren Zahlungsseite)."
+      description: "Wie ein Kauf: in Deutschland mit „Alle Funktionen“ schaltet der Server danach die Cloud-TSE ein, nur mit `withTse: true` (sonst gilt die Antwort einer früheren Zahlungsseite)."
       operationId: adminEvents_waive
       parameters:
         - name: id
@@ -16471,7 +16471,7 @@ components:
           $ref: "#/components/schemas/OrderInvoiceBillingAddressDto"
         withTse:
           type: boolean
-          description: "Nur Bestandsorganisationen in Deutschland (Bargeld ohne TSE): Antwort auf „Mit Cloud-TSE (Bargeld rechtssicher)?“. `true` stellt beim Freischalten auf „Alle Funktionen“ um, schaltet die Integration `tse` ein und die TSE wird automatisch angelegt; `false` oder fehlend: alles bleibt, wie es ist. Bei „Alle Funktionen“ in Deutschland gehört die TSE immer dazu, sonst wird der Wert ignoriert."
+          description: "Deutschland, „Alle Funktionen“ (`tse.offer = optional`): Antwort auf „Mit Cloud-TSE (Bargeld rechtssicher)?“. `true` schaltet beim Freischalten die Integration `tse` ein und die TSE wird automatisch angelegt; `false` oder fehlend: ohne Cloud-TSE (Bargeld bleibt gesperrt, Karte und online gehen). Sonst wird der Wert ignoriert."
       required:
         - billingName
         - billingEmail
@@ -16481,7 +16481,7 @@ components:
       properties:
         withTse:
           type: boolean
-          description: "Nur Bestandsorganisationen in Deutschland (Bargeld ohne TSE): Antwort auf „Mit Cloud-TSE (Bargeld rechtssicher)?“. `true` stellt beim Freischalten auf „Alle Funktionen“ um, schaltet die Integration `tse` ein und die TSE wird automatisch angelegt; `false` oder fehlend: alles bleibt, wie es ist. Bei „Alle Funktionen“ in Deutschland gehört die TSE immer dazu, sonst wird der Wert ignoriert."
+          description: "Deutschland, „Alle Funktionen“ (`tse.offer = optional`): Antwort auf „Mit Cloud-TSE (Bargeld rechtssicher)?“. `true` schaltet beim Freischalten die Integration `tse` ein und die TSE wird automatisch angelegt; `false` oder fehlend: ohne Cloud-TSE (Bargeld bleibt gesperrt, Karte und online gehen). Sonst wird der Wert ignoriert."
     CreateCategoryDto:
       type: object
       properties:
@@ -17266,7 +17266,7 @@ components:
       properties:
         withTse:
           type: boolean
-          description: "Nur Bestandsorganisationen in Deutschland (Bargeld ohne TSE): Antwort auf „Mit Cloud-TSE (Bargeld rechtssicher)?“. `true` stellt beim Freischalten auf „Alle Funktionen“ um, schaltet die Integration `tse` ein und die TSE wird automatisch angelegt; `false` oder fehlend: alles bleibt, wie es ist. Bei „Alle Funktionen“ in Deutschland gehört die TSE immer dazu, sonst wird der Wert ignoriert."
+          description: "Deutschland, „Alle Funktionen“ (`tse.offer = optional`): Antwort auf „Mit Cloud-TSE (Bargeld rechtssicher)?“. `true` schaltet beim Freischalten die Integration `tse` ein und die TSE wird automatisch angelegt; `false` oder fehlend: ohne Cloud-TSE (Bargeld bleibt gesperrt, Karte und online gehen). Sonst wird der Wert ignoriert."
         overrideMasterData:
           type: boolean
           description: Fehlen Pflichtangaben (400 `PURCHASE_MASTER_DATA_REQUIRED`), trotzdem erlassen. Nur mit `overrideReason` (protokolliert als `event_master_data_override`).
