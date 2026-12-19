@@ -149,8 +149,12 @@ export interface OrganizationSettings {
   /** Bedienungen (Kassenprofile mit PIN), bedienungen-plan.md §4. */
   waiters?: OrganizationWaiterSettings;
   /**
-   * „Erinnerungen zu Veranstaltungen“ an die Admins, je Mail ein Schalter
-   * (Standard an). Siehe modules/event-notifications.
+   * @deprecated Frueher „Erinnerungen zu Veranstaltungen“ fuer alle Admins.
+   * Seit Ende 2026 schaltet jeder Admin selbst
+   * (`users.preferences.notifications.reminders`); die Migration
+   * MoveEventRemindersToUserPreferences hat ausgeschaltete Mails dorthin
+   * uebertragen. Wird weder gelesen noch geschrieben (PATCH ignoriert den
+   * Abschnitt); vorhandene Werte bleiben fuer ein Zurueckrollen stehen.
    */
   eventReminders?: {
     weekBefore?: boolean;

@@ -438,33 +438,43 @@ describeWithDb('Event reminders against Postgres', () => {
     expect(mailsFor(name)).toHaveLength(0);
   });
 
-  it('Schalter: Organisation aus → keine Mail und kein Merker; Admin abgemeldet → nur die anderen', async () => {
-    const off = await organization({
+  it('Schalter je Admin und Mail: nur wer die Mail will, bekommt sie; alte Organisations-Schalter zaehlen nicht mehr', async () => {
+    // Alter Schalter der Organisation: wird nicht mehr gelesen.
+    const legacyName = `Alt ${randomUUID().slice(0, 6)}`;
+    const legacy = await organization({
       settings: { eventReminders: { weekBefore: false } },
     });
-    const offEvent = await event(off);
+    await event(legacy, { name: legacyName });
     await service().run(WEEK_BEFORE);
-    expect(await markers(offEvent)).toHaveLength(0);
+    expect(mailsFor(legacyName)).toHaveLength(1);
 
     const mixed = await organization({
       admins: [
+        // will die Woche vorher nicht
         {
-          preferences: {
-            notifications: { email: true, eventReminders: false },
-          },
+          preferences: { notifications: { reminders: { weekBefore: false } } },
         },
-        { preferences: { notifications: { email: false } } },
+        // will nur den Rueckblick nicht
+        {
+          preferences: { notifications: { reminders: { afterEvent: false } } },
+        },
+        // inaktiv
         { active: false },
+        // Vorgabe: alles an
         {},
       ],
     });
     const name = `Gemischt ${randomUUID().slice(0, 6)}`;
     await event(mixed, { name });
     await service().run(WEEK_BEFORE);
-    expect(mailsFor(name)).toHaveLength(1);
+    expect(mailsFor(name)).toHaveLength(2);
 
     const nobody = await organization({
-      admins: [{ preferences: { notifications: { email: false } } }],
+      admins: [
+        {
+          preferences: { notifications: { reminders: { weekBefore: false } } },
+        },
+      ],
     });
     const nobodyEvent = await event(nobody);
     await service().run(WEEK_BEFORE);

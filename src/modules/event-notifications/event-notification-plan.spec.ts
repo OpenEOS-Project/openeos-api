@@ -10,9 +10,9 @@ import {
   type PlanEvent,
 } from './event-notification-plan';
 import {
-  isReminderEnabled,
   normalizeEventReminderSettings,
-  userWantsEventReminders,
+  remindersFromLegacyNotificationSwitches,
+  userWantsEventReminder,
 } from './event-notification-settings';
 
 const TZ = 'Europe/Berlin';
@@ -40,11 +40,10 @@ function event(overrides: Partial<PlanEvent> = {}): PlanEvent {
   };
 }
 
-function kinds(e: PlanEvent, now: Date, billingEnabled = true, settings = {}) {
+function kinds(e: PlanEvent, now: Date, billingEnabled = true) {
   return dueReminders(e, WINDOW, {
     billingEnabled,
     timeZone: TZ,
-    organizationSettings: settings,
     now,
   }).map((s) => s.kind);
 }
@@ -134,25 +133,13 @@ describe('dueReminders', () => {
       planReminder('not_booked', e, WINDOW, {
         billingEnabled: true,
         timeZone: TZ,
-        organizationSettings: {},
         now: NOT_BOOKED,
       }).skip,
     ).toBe('not_eligible');
   });
 
-  it('Schalter der Organisation: ausgeschaltete Mails fallen weg, Rest bleibt', () => {
-    const off = { eventReminders: { weekBefore: false } };
-    expect(kinds(event(), WEEK_BEFORE, true, off)).toEqual([]);
-    expect(kinds(event(), DAY_BEFORE, true, off)).toEqual(['day_before']);
-    const notBookedOff = { eventReminders: { notBooked: false } };
-    expect(
-      kinds(
-        event({ status: 'test', billingStatus: 'none' }),
-        NOT_BOOKED,
-        true,
-        notBookedOff,
-      ),
-    ).toEqual([]);
+  it('alte Schalter der Organisation zaehlen nicht mehr (persoenlich je Admin)', () => {
+    expect(kinds(event(), WEEK_BEFORE, true)).toEqual(['week_before']);
   });
 });
 
@@ -169,27 +156,53 @@ describe('Einstellungen', () => {
     expect(normalizeEventReminderSettings(null)).toEqual({});
   });
 
-  it('isReminderEnabled: Standard an', () => {
-    expect(isReminderEnabled({}, 'week_before')).toBe(true);
-    expect(isReminderEnabled(null, 'after_event')).toBe(true);
+  it('userWantsEventReminder: Schalter je Mail, Standard an', () => {
+    expect(userWantsEventReminder(null, 'week_before')).toBe(true);
     expect(
-      isReminderEnabled(
-        { eventReminders: { afterEvent: false } },
+      userWantsEventReminder(
+        { notifications: { email: true, push: false } },
         'after_event',
       ),
-    ).toBe(false);
+    ).toBe(true);
+    const prefs = {
+      notifications: { reminders: { weekBefore: false, dayBefore: true } },
+    };
+    expect(userWantsEventReminder(prefs, 'week_before')).toBe(false);
+    expect(userWantsEventReminder(prefs, 'day_before')).toBe(true);
+    expect(userWantsEventReminder(prefs, 'after_event')).toBe(true);
+    expect(userWantsEventReminder(prefs, 'not_booked')).toBe(true);
   });
 
-  it('userWantsEventReminders: E-Mail aus oder Erinnerungen aus → nein', () => {
-    expect(userWantsEventReminders(null)).toBe(true);
+  it('userWantsEventReminder: alte Hauptschalter liest nur noch die Migration', () => {
     expect(
-      userWantsEventReminders({ notifications: { email: true, push: false } }),
+      userWantsEventReminder({ notifications: { email: false } }, 'day_before'),
     ).toBe(true);
-    expect(userWantsEventReminders({ notifications: { email: false } })).toBe(
-      false,
-    );
+  });
+
+  it('remindersFromLegacyNotificationSwitches: alter Schalter gilt fuer alle Mails', () => {
+    expect(remindersFromLegacyNotificationSwitches({})).toBeNull();
+    expect(remindersFromLegacyNotificationSwitches({ email: false })).toEqual({
+      weekBefore: false,
+      dayBefore: false,
+      afterEvent: false,
+      notBooked: false,
+    });
     expect(
-      userWantsEventReminders({ notifications: { eventReminders: false } }),
+      remindersFromLegacyNotificationSwitches({
+        email: true,
+        eventReminders: true,
+      }),
+    ).toEqual({
+      weekBefore: true,
+      dayBefore: true,
+      afterEvent: true,
+      notBooked: true,
+    });
+    expect(
+      remindersFromLegacyNotificationSwitches({
+        email: true,
+        eventReminders: false,
+      })?.weekBefore,
     ).toBe(false);
   });
 });

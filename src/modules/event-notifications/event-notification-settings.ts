@@ -1,9 +1,10 @@
 import type { EventNotificationKind } from '../../database/entities/event-notification.entity';
 
 /**
- * Schalter „Erinnerungen zu Veranstaltungen“ der Organisation
- * (`organizations.settings.eventReminders`), je Mail einer. Fehlt ein
- * Wert, ist die Mail an.
+ * Schalter „Erinnerungen zu Veranstaltungen“, je Mail einer. Seit Ende 2026
+ * persoenlich je Admin (`users.preferences.notifications.reminders`); die
+ * fruehere Ablage in `organizations.settings.eventReminders` wird nicht mehr
+ * gelesen. Fehlt ein Wert, ist die Mail an.
  */
 export interface EventReminderSettings {
   /** „Dein Fest rückt näher“ mit Checkliste, 7 Tage vorher. */
@@ -41,13 +42,22 @@ export function normalizeEventReminderSettings(
   return result;
 }
 
-/** Ist die Mail fuer die Organisation eingeschaltet (Standard an)? */
-export function isReminderEnabled(
-  settings: object | null | undefined,
+/**
+ * Will dieser Admin die Mail persoenlich? Jede Erinnerung hat einen eigenen
+ * Schalter unter `preferences.notifications.reminders` (Einstellungen →
+ * Benachrichtigungen). Fehlt der Wert, ist die Mail an.
+ *
+ * Frueher gab es dafuer Schalter der Organisation
+ * (`organizations.settings.eventReminders`) und die beiden persoenlichen
+ * Hauptschalter `notifications.email` / `notifications.eventReminders`.
+ * Die Migration MoveEventRemindersToUserPreferences hat beides in die
+ * Schalter je Mail uebertragen; gelesen wird hier nur noch `reminders`.
+ */
+export function userWantsEventReminder(
+  preferences: { notifications?: Record<string, unknown> | null } | null,
   kind: EventNotificationKind,
 ): boolean {
-  const reminders = (settings as { eventReminders?: unknown } | null)
-    ?.eventReminders;
+  const reminders = preferences?.notifications?.reminders;
   if (!reminders || typeof reminders !== 'object') return true;
   return (
     (reminders as Record<string, unknown>)[
@@ -57,13 +67,20 @@ export function isReminderEnabled(
 }
 
 /**
- * Will der Admin persoenlich Erinnerungen? Nein, wenn er E-Mail-
- * Benachrichtigungen allgemein oder die Erinnerungen ausgeschaltet hat.
+ * Aeltere Oberflaechen schicken noch die Hauptschalter `email` bzw.
+ * `eventReminders`. Beide haben nur die Erinnerungen gesteuert — deshalb
+ * gilt ein solcher Wert jetzt fuer alle Erinnerungs-Mails, statt still
+ * ignoriert zu werden.
  */
-export function userWantsEventReminders(
-  preferences: { notifications?: Record<string, unknown> | null } | null,
-): boolean {
-  const n = preferences?.notifications;
-  if (!n || typeof n !== 'object') return true;
-  return n.email !== false && n.eventReminders !== false;
+export function remindersFromLegacyNotificationSwitches(notifications: {
+  email?: boolean;
+  eventReminders?: boolean;
+}): EventReminderSettings | null {
+  const values = [notifications.email, notifications.eventReminders].filter(
+    (v): v is boolean => typeof v === 'boolean',
+  );
+  if (values.length === 0) return null;
+  // Ein „aus“ gewinnt: wer einen der beiden Schalter ausmacht, will keine Mails.
+  const on = values.every(Boolean);
+  return Object.fromEntries(KEYS.map((key) => [key, on]));
 }

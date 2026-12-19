@@ -130,27 +130,22 @@ function inDays(days: number): string {
 
 // ---------------------------------------------------------------- Fuss
 
-function settingsLinks(appUrl: string) {
-  return {
-    personal: `${appUrl}/settings?tab=preferences`,
-    organization: `${appUrl}/settings?tab=org-notifications`,
-  };
+/** Persoenliche Benachrichtigungen: dort hat jede Erinnerung ihren Schalter. */
+function notificationsUrl(appUrl: string): string {
+  return `${appUrl}/settings?tab=notifications`;
 }
 
 function footerHtml(o: MailBase): string {
-  const links = settingsLinks(o.appUrl);
   return fussnote(
-    `Du bekommst diese Mail als Admin von „${escapeHtml(o.organizationName)}“. Abschalten kannst du die Erinnerungen <a href="${links.personal}" style="color:#1e5433">für dich</a> oder <a href="${links.organization}" style="color:#1e5433">für alle Admins deiner Organisation</a>.`,
+    `Du bekommst diese Mail als Admin von „${escapeHtml(o.organizationName)}“. Welche Erinnerungen du bekommst, stellst du in deinen <a href="${notificationsUrl(o.appUrl)}" style="color:#1e5433">Benachrichtigungen</a> ein.`,
     true,
   );
 }
 
 function footerText(o: MailBase): string {
-  const links = settingsLinks(o.appUrl);
   return [
     `Du bekommst diese Mail als Admin von „${o.organizationName}“.`,
-    `Erinnerungen für dich abschalten: ${links.personal}`,
-    `Für alle Admins: ${links.organization}`,
+    `Welche Erinnerungen du bekommst, stellst du hier ein: ${notificationsUrl(o.appUrl)}`,
   ].join('\n');
 }
 
@@ -167,7 +162,7 @@ function frame(
     preheader,
     empfaenger: o.to,
     appUrl: o.appUrl,
-    benachrichtigungenUrl: settingsLinks(o.appUrl).organization,
+    benachrichtigungenUrl: notificationsUrl(o.appUrl),
     inhalt,
   });
 }
