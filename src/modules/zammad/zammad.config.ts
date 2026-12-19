@@ -21,6 +21,12 @@ export interface ZammadConfig {
   /** Optional agent UI URL for links in the super-admin area. */
   agentUrl: string;
   timeoutMs: number;
+  /**
+   * Shared secret of the Zammad webhook (HMAC signature in
+   * `X-Hub-Signature`). Empty: the webhook endpoint answers 404 and new
+   * replies are found by polling only.
+   */
+  webhookSecret: string;
 }
 
 /** Accepts `https://host`, `https://host/` and `https://host/api/v1`. */
@@ -45,6 +51,7 @@ export function zammadConfigFromEnv(
     formTag: env.ZAMMAD_TAG_FORM?.trim() || 'openeos-formular',
     agentUrl: (env.ZAMMAD_AGENT_URL ?? '').trim().replace(/\/+$/, ''),
     timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 10_000,
+    webhookSecret: (env.ZAMMAD_WEBHOOK_SECRET ?? '').trim(),
   };
 }
 

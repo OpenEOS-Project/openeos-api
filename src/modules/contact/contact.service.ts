@@ -50,7 +50,10 @@ export class ContactService {
     @Optional() private readonly supportDelivery?: SupportDeliveryService,
   ) {}
 
-  async submit(dto: CreateContactRequestDto): Promise<{ message: string }> {
+  async submit(
+    dto: CreateContactRequestDto,
+    meta: { ip?: string | null } = {},
+  ): Promise<{ message: string }> {
     const successResponse = { message: 'Vielen Dank! Wir melden uns zeitnah.' };
 
     const website = dto.website?.trim();
@@ -99,6 +102,8 @@ export class ContactService {
       this.logger.log('Kontaktanfrage gespeichert, ohne Benachrichtigung');
       return successResponse;
     }
+
+    await this.sendReceipt(dto, email, meta.ip);
 
     /* Mit Ticketsystem wird die Zuschrift ein Ticket (Zammad benachrichtigt
        das Team selbst) — keine zusaetzliche Admin-Mail. Ist Zammad nicht
@@ -171,8 +176,16 @@ export class ContactService {
   ): Promise<void> {
     const delivery = this.supportDelivery!;
     const typeLabel = CONTACT_TYPE_LABELS[dto.type];
+    /* Zammad legt den Kunden per `guess:` nur mit der Adresse an — einen
+       Namen nimmt POST /tickets nicht, und /users ist ueber den Proxy
+       nicht freigegeben. Der Name steht deshalb im Titel (und im Kontext). */
     const title = buildTicketTitle(
-      [typeLabel, fields.organization ?? fields.name],
+      [
+        typeLabel,
+        fields.organization
+          ? `${fields.name} (${fields.organization})`
+          : fields.name,
+      ],
       fields.message,
     );
     await delivery.createTicket({
@@ -206,6 +219,49 @@ export class ContactService {
         },
       }),
     });
+  }
+
+  /**
+   * Eingangsbestaetigung an den Absender. Die Adresse ist nicht geprueft,
+   * deshalb: kein Text aus dem Formular in der Mail, hoechstens zwei je
+   * Adresse und fuenf je IP am Tag. Fehler aendern nichts an der Antwort.
+   */
+  private async sendReceipt(
+    dto: CreateContactRequestDto,
+    email: string,
+    ip: string | null | undefined,
+  ): Promise<void> {
+    try {
+      if (this.targetLimits) {
+        const allowed =
+          (await this.targetLimits.allow(
+            'contact-receipt',
+            email,
+            TARGET_LIMITS.contactReceipt,
+          )) &&
+          (!ip ||
+            (await this.targetLimits.allow(
+              'contact-receipt-ip',
+              ip,
+              TARGET_LIMITS.contactReceiptIp,
+            ))) &&
+          (await this.targetLimits.allow(
+            'contact-receipt-total',
+            'all',
+            TARGET_LIMITS.contactReceiptTotal,
+          ));
+        if (!allowed) return;
+      }
+      await this.emailService.sendContactRequestReceipt({
+        to: email,
+        locale: dto.locale?.toLowerCase().startsWith('en') ? 'en' : 'de',
+        kind: dto.type,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Eingangsbestätigung (Kontaktanfrage) fehlgeschlagen: ${(error as Error).message}`,
+      );
+    }
   }
 
   private async notificationAllowed(email: string): Promise<boolean> {

@@ -10,6 +10,7 @@ export interface ZammadTicket {
   updated_at?: string;
   last_contact_at?: string | null;
   customer?: string;
+  group?: string;
 }
 
 export interface ZammadAttachment {
@@ -49,7 +50,15 @@ export interface ZammadCreateTicketBody {
     type: 'web';
     sender: 'Customer';
     internal: false;
+    attachments?: ZammadUploadAttachment[];
   };
+}
+
+/** A file sent along with a new ticket or article (base64). */
+export interface ZammadUploadAttachment {
+  filename: string;
+  data: string;
+  'mime-type': string;
 }
 
 export interface ZammadAttachmentContent {

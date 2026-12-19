@@ -5,8 +5,10 @@ import {
   Event,
   Organization,
   SupportMessage,
+  SupportAttachment,
   SupportOutbox,
   SupportTicket,
+  SupportTicketRead,
   User,
   UserOrganization,
 } from '../../database/entities';
@@ -18,6 +20,7 @@ import { DeviceEmergencySupportController } from './device-emergency-support.con
 import { SupportTicketsService } from './support-tickets.service';
 import { SupportDeliveryService } from './support-delivery.service';
 import { SupportReadCache } from './support-read-cache';
+import { ZammadWebhookController } from './zammad-webhook.controller';
 
 @Module({
   imports: [
@@ -25,6 +28,8 @@ import { SupportReadCache } from './support-read-cache';
       SupportMessage,
       SupportTicket,
       SupportOutbox,
+      SupportTicketRead,
+      SupportAttachment,
       Organization,
       // Fuer DeviceAuthGuard (Notfall-Support an der Kasse).
       Device,
@@ -37,6 +42,7 @@ import { SupportReadCache } from './support-read-cache';
     SupportController,
     SupportAdminController,
     DeviceEmergencySupportController,
+    ZammadWebhookController,
   ],
   providers: [
     SupportService,

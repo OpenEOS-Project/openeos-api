@@ -11,6 +11,7 @@ import type {
   ZammadAttachmentContent,
   ZammadCreateTicketBody,
   ZammadTicket,
+  ZammadUploadAttachment,
 } from './zammad.types';
 
 /** Attachments larger than this are not proxied (Zammad's default limit is lower). */
@@ -64,6 +65,7 @@ export class ZammadClient {
   async addArticle(input: {
     ticketId: number;
     body: string;
+    attachments?: ZammadUploadAttachment[];
   }): Promise<ZammadArticle> {
     return this.json<ZammadArticle>('POST', '/ticket_articles', {
       ticket_id: input.ticketId,
@@ -72,6 +74,7 @@ export class ZammadClient {
       type: 'web',
       sender: 'Customer',
       internal: false,
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     });
   }
 

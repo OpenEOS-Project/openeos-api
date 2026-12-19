@@ -174,3 +174,27 @@ export function inlineAttachmentIds(html: string): Set<number> {
   }
   return ids;
 }
+
+/**
+ * Short plain-text excerpt of an article (for notification mails): the
+ * sanitized HTML without tags, quotes and signatures already removed.
+ */
+export function articlePreview(article: ZammadArticle, max = 400): string {
+  const html = renderArticleHtml(article)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|tr|blockquote|pre)>/gi, '\n');
+  const text = sanitizeHtml(html, { allowedTags: [], allowedAttributes: {} })
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
