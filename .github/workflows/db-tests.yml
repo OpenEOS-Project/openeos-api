@@ -1,0 +1,86 @@
+name: DB tests
+
+# Die Specs, die gegen ein echtes Postgres laufen (`*.db.spec.ts` und der
+# DB-Teil von payment-credentials.spec.ts). Im normalen Testlauf
+# (build-push.yml, `pnpm test:cov`) sind sie uebersprungen, weil dort keine
+# TEST_*_DATABASE_URL gesetzt ist.
+
+on:
+  pull_request:
+    branches:
+      - main
+      - dev
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  db-specs:
+    name: DB specs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Superuser `postgres`: einige Specs legen neben der Testdatenbank eine
+    # `<name>_migration_scratch` an und brauchen dafuer CREATEDB. Redis
+    # braucht keine der Specs (CronLockService ist dort gemockt).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: openeos_ci_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Name muss auf _test/_scratch enden, sonst brechen die Specs ab.
+      # Alle Suites teilen sich die eine Wegwerf-Datenbank (--runInBand).
+      TEST_ORDERS_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/openeos_ci_test
+      TEST_ARCHIVE_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/openeos_ci_test
+      TEST_DSFINVK_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/openeos_ci_test
+      TEST_RETENTION_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/openeos_ci_test
+      TEST_TAX_NOTIFICATION_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/openeos_ci_test
+      TEST_TAX_OFFICE_NOTIFICATION_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/openeos_ci_test
+      TEST_TSE_MONTHLY_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/openeos_ci_test
+      TEST_WEBHOOKS_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/openeos_ci_test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 9
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Schneller Typcheck des App-Codes (nest build), unabhaengig vom
+      # Docker-Build in build-push.yml, der erst nach dem Test-Job startet.
+      - name: Build
+        run: pnpm build
+
+      - name: DB specs
+        run: >-
+          pnpm exec jest --runInBand --ci
+          --testRegex '(\.db\.spec|/payment-credentials\.spec)\.ts$'
