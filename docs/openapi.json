@@ -13346,6 +13346,8 @@
                 "dsfinvk_closing_requested",
                 "vat_status_changed",
                 "dsfinvk_exported",
+                "nachschau_mappe_exported",
+                "verfahrensdokumentation_exported",
                 "waiter_created",
                 "waiter_updated",
                 "waiter_pin_reset",
@@ -20010,6 +20012,118 @@
         "summary": "Open, failed and overdue Kassenmeldungen (super admin)",
         "tags": [
           "Admin"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tse/nachschau": {
+      "get": {
+        "description": "Eine Seite für die Kassen-Nachschau: Kassen-ID (`register.clientId`, `OEOS-…`), TSE (`tse.current` und `tse.units`: Hersteller laut TSE-Zertifikat, Modell, Seriennummer, BSI-Zertifizierungs-ID, in Betrieb seit/bis, Zustand), Betriebsstätten mit Zeitraum und Veranstaltungen, Mitteilungen an das Finanzamt (Status, Frist, Übermittlung, Transferticket, Übertragungsprotokoll vorhanden), Betriebsart mit Verlauf, Ausfälle (Summen je Jahr, letzte fünf), Version, Ansprechpartner (Kontakt der Organisation und Admins), `certificateAvailable` (Herstellerbescheinigung) und `defaultPeriod` (Vorschlag für den Zeitraum der Mappe). `hasTse: false`, wenn die Organisation nie eine aktive Cloud-TSE hatte.",
+        "operationId": "nachschau_overview",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "ID der Organisation",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Cash inspection overview (Nachschau-Mappe, admins)",
+        "tags": [
+          "Cloud-TSE"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tse/nachschau/verfahrensdokumentation.pdf": {
+      "get": {
+        "description": "Verfahrensdokumentation als PDF-Vorlage, aus den Daten der Organisation vorausgefüllt (Verein, Anschrift, Steuernummer, Kassen-ID, TSE, Betriebsstätten, Mitteilungen, Geräte, Betriebsart mit Verlauf, Pfand, Trinkgeld, Kellnerabrechnung, Wertmarken, Belegausgabe, Aufbewahrung, Ausfallregel). Was der Verein selbst festlegt, bleibt als markiertes Feld. Kopf- und Fußzeile: Vorlage, Stand der Daten, keine Steuerberatung. Protokoll `verfahrensdokumentation_exported`. Höchstens 30 je Stunde.",
+        "operationId": "nachschau_verfahrensdokumentation",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Procedural documentation template as PDF (admins)",
+        "tags": [
+          "Cloud-TSE"
+        ]
+      }
+    },
+    "/api/organizations/{id}/tse/nachschau/mappe.zip": {
+      "get": {
+        "description": "Alles für die Kassen-Nachschau in einem ZIP, Datei für Datei gestreamt: `00_README.txt`, Verfahrensdokumentation (PDF), Herstellerbescheinigung (nur ohne aktive TSE), DSFinV-K-Export je Kalenderjahr, TSE-Exporte (TAR, unverändert) des Zeitraums, Übertragungsprotokolle der Mitteilungen an das Finanzamt mit Liste, Betriebsarten-Verlauf und Ausfallprotokoll (CSV) sowie `SHA256SUMS.txt`. Zeitraum `from`/`to` (Geschäftstage, Standard `defaultPeriod` der Übersicht, höchstens zehn Jahre; 400 NACHSCHAU_RANGE_INVALID). Fehlt etwas (kein Kassenabschluss, kein abgeholter TSE-Export), steht es im README. Enthält nur, was schon da ist — es werden keine Abschlüsse oder Exporte angestoßen. Protokoll `nachschau_mappe_exported` je Download. Höchstens 10 je Stunde.",
+        "operationId": "nachschau_mappe",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "description": "Erster Geschäftstag (YYYY-MM-DD, 6–6 Uhr), inklusive. Standard: 1. Januar des laufenden Jahres bzw. erster Tag der TSE (`defaultPeriod` der Übersicht)",
+            "schema": {
+              "example": "2026-01-01",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "description": "Letzter Geschäftstag (YYYY-MM-DD), inklusive. Standard: heute",
+            "schema": {
+              "example": "2026-12-19",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Nachschau-Mappe as ZIP for a period (admins)",
+        "tags": [
+          "Cloud-TSE"
         ]
       }
     },

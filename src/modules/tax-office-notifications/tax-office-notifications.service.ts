@@ -1191,6 +1191,29 @@ export class TaxOfficeNotificationsService {
       where: { id: notificationId, organizationId },
     });
     if (!row?.receiptPath) throw this.notificationNotFound();
+    return this.receiptOf(row);
+  }
+
+  /**
+   * Mitteilungen der Organisation (ohne ueberholte), neueste zuerst — fuer
+   * die Nachschau-Mappe. Ohne Abgleich und ohne Rechtepruefung: Aufrufer
+   * pruefen den Zugriff.
+   */
+  async listForOrganization(
+    organizationId: string,
+  ): Promise<TaxOfficeNotification[]> {
+    return this.notifications.find({
+      where: { organizationId, status: Not('superseded') },
+      order: { createdAt: 'DESC' },
+      take: 100,
+    });
+  }
+
+  /** Uebertragungsprotokoll (PDF) einer Mitteilung, lokal oder aus dem Archiv. */
+  async receiptOf(
+    row: TaxOfficeNotification,
+  ): Promise<{ data: Buffer; filename: string }> {
+    if (!row.receiptPath) throw this.notificationNotFound();
     const root = this.receiptRoot();
     const file = path.resolve(root, row.receiptPath);
     if (!isInsideDir(file, root)) throw this.notificationNotFound();
