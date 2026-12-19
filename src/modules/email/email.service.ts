@@ -2448,10 +2448,11 @@ export class EmailService {
     kontext = 'Benachrichtigung',
   ): string {
     const angepasst = content
-      // Überschrift
+      // Überschrift (nur der öffnende Tag: linear, kein Rückwärtssuchen
+      // über den Inhalt bis zum schließenden Tag)
       .replace(
-        /<h1[^>]*>([\s\S]*?)<\/h1>/g,
-        '<h1 style="margin:0 0 12px;font-family:Arial, Helvetica, sans-serif;font-size:30px;line-height:1.1;font-weight:bold;letter-spacing:-0.9px;color:#14180f">$1</h1>',
+        /<h1\b[^>]*>/g,
+        '<h1 style="margin:0 0 12px;font-family:Arial, Helvetica, sans-serif;font-size:30px;line-height:1.1;font-weight:bold;letter-spacing:-0.9px;color:#14180f">',
       )
       // Der blaue Knopf aus der alten Vorlage
       .replace(

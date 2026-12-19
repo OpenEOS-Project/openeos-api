@@ -132,8 +132,9 @@ export function validateSupportFiles(
     const ext = filename.includes('.')
       ? filename.split('.').pop()!.toLowerCase()
       : '';
-    const contentType = ALLOWED[ext];
-    const magic = MAGIC[ext];
+    // Own keys only (a file named `x.constructor` must not reach the prototype).
+    const contentType = Object.hasOwn(ALLOWED, ext) ? ALLOWED[ext] : undefined;
+    const magic = Object.hasOwn(MAGIC, ext) ? MAGIC[ext] : undefined;
     if (!contentType || (magic && !magic(file.buffer))) {
       throw invalid(
         ErrorReasons.UPLOAD_FILE_TYPE_INVALID,
