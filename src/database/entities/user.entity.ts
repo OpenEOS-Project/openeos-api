@@ -20,14 +20,30 @@ export interface UserPreferences {
   theme: 'light' | 'dark' | 'system';
   locale: 'de' | 'en';
   notifications: {
-    email: boolean;
-    push: boolean;
     /**
-     * Erinnerungen zu Veranstaltungen (nur Admins: Checkliste, Vortag,
-     * Rueckblick). Fehlt der Wert, sind sie an; `email: false` schaltet
-     * sie ebenfalls ab.
+     * @deprecated Hat nur die Erinnerungen zu Veranstaltungen gesteuert und
+     * wird nicht mehr gelesen; steckt jetzt in `reminders`. Aeltere
+     * Oberflaechen schicken ihn noch — dann gilt er fuer alle Erinnerungen.
      */
+    email: boolean;
+    /** @deprecated Es gibt keine Push-Benachrichtigungen; nicht mehr angezeigt. */
+    push: boolean;
+    /** @deprecated Wie `email`, siehe `reminders`. */
     eventReminders?: boolean;
+    /**
+     * Erinnerungen zu Veranstaltungen per E-Mail, je Mail ein Schalter (nur
+     * Admins bekommen sie). Fehlt ein Wert, ist die Mail an.
+     */
+    reminders?: {
+      /** Checkliste eine Woche vor dem Fest. */
+      weekBefore?: boolean;
+      /** Erinnerung am Tag vor dem Verkaufsstart. */
+      dayBefore?: boolean;
+      /** Rückblick nach dem Fest. */
+      afterEvent?: boolean;
+      /** „Noch nicht freigeschaltet“ (nur mit Abrechnung). */
+      notBooked?: boolean;
+    };
   };
   dashboard?: {
     /** Ordered list of enabled dashboard widget ids */
@@ -174,10 +190,12 @@ export class User extends SoftDeleteEntity {
   preferences: UserPreferences;
 
   /**
-   * Einwilligung in Produkt-Neuigkeiten per E-Mail (Registrierung). Der
-   * Zeitpunkt ist der Nachweis nach Art. 7 Abs. 1 DSGVO; null heisst keine
-   * Einwilligung. Wirksam wird sie erst mit bestaetigter Adresse
-   * (`emailVerifiedAt`) — das ist die Bestaetigung im Double-Opt-in.
+   * @deprecated Altbestand: eine einzige Einwilligung in „Neuigkeiten zu
+   * OpenEOS“. Seit den Newsletter-Themen steht der Nachweis je Thema in
+   * `newsletter_topic_consents` (Migration 1846200000000 hat ihn dorthin
+   * uebernommen). Die Spalte wird nicht mehr geschrieben und bleibt nur,
+   * damit ein laufender alter API-Prozess beim Ausrollen nicht an einer
+   * fehlenden Spalte scheitert; sie faellt in einem spaeteren Release weg.
    */
   @Column({
     name: 'newsletter_opt_in_at',
@@ -186,17 +204,24 @@ export class User extends SoftDeleteEntity {
   })
   newsletterOptInAt: Date | null;
 
-  /**
-   * Widerruf der Newsletter-Einwilligung. `newsletterOptInAt` bleibt
-   * stehen (Nachweis der Einwilligung); angemeldet ist, wer eine
-   * Einwilligung ohne spaeteren Widerruf hat.
-   */
+  /** @deprecated Altbestand, siehe `newsletterOptInAt`. */
   @Column({
     name: 'newsletter_opt_out_at',
     type: 'timestamp with time zone',
     nullable: true,
   })
   newsletterOptOutAt: Date | null;
+
+  /**
+   * Einmaliger Newsletter-Hinweis nach der Anmeldung beantwortet oder
+   * weggeklickt („Nicht jetzt“). Danach erscheint er nie wieder.
+   */
+  @Column({
+    name: 'newsletter_prompt_dismissed_at',
+    type: 'timestamp with time zone',
+    nullable: true,
+  })
+  newsletterPromptDismissedAt: Date | null;
 
   /**
    * Geplante Kontoloeschung: Der Benutzer hat sein Konto geloescht und war

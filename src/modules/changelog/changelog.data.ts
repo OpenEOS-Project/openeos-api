@@ -35,6 +35,44 @@ export const CHANGELOG: ChangelogEintrag[] = [
     },
   },
   // ---------------------------------------------------------------------
+  // Benachrichtigungen an einem Ort (nach Release 2.0)
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-19',
+    art: 'verbessert',
+    titel: {
+      de: 'Benachrichtigungen an einem Ort',
+      en: 'Notifications in one place',
+    },
+    kurz: {
+      de: 'Erinnerungen zu Veranstaltungen und Newsletter stellst du jetzt gemeinsam unter Einstellungen → Benachrichtigungen ein – jede Mail einzeln, nur für dich.',
+      en: 'Event reminders and the newsletter now live together under Settings → Notifications – every email separately, just for you.',
+    },
+    text: {
+      de: 'Bisher waren die Mails von OpenEOS auf drei Stellen verteilt: der Newsletter unter „Konto“, ein Schalter „E-Mail-Benachrichtigungen“ unter „Einstellungen“ und die Erinnerungen zu Veranstaltungen zusätzlich für die ganze Organisation. Jetzt gibt es dafür einen eigenen Reiter „Benachrichtigungen“ in deinen persönlichen Einstellungen. Dort schaltest du jede Erinnerung einzeln: die Checkliste eine Woche vorher, die Erinnerung am Vortag, den Rückblick nach dem Fest und – bei OpenEOS in der Cloud – den Hinweis „noch nicht freigeschaltet“. Das gilt nur für dich; die anderen Admins deiner Organisation entscheiden selbst. Was du oder deine Organisation vorher abgeschaltet hattet, bleibt aus. Darunter wählst du die Newsletter-Themen. Mails zu Abrechnung, Sicherheit, TSE und Rechtstexten bekommst du weiterhin immer. Der Reiter „Benachrichtigungen“ unter Organisation entfällt, ebenso der Schalter für Push-Benachrichtigungen, der nie etwas bewirkt hat.',
+      en: 'Until now, emails from OpenEOS were spread over three places: the newsletter under “Account”, an “Email notifications” switch under “Preferences” and event reminders also for the whole organization. Now there is one “Notifications” tab in your personal settings. There you switch every reminder separately: the checklist a week before, the reminder the day before, the review after the event and – with OpenEOS in the cloud – the “not unlocked yet” notice. This applies only to you; the other admins of your organization decide for themselves. Whatever you or your organization had switched off stays off. Below you choose your newsletter topics. Emails about billing, security, the TSE and legal texts always arrive. The “Notifications” tab under Organization is gone, as is the push notification switch, which never did anything.',
+    },
+  },
+  // ---------------------------------------------------------------------
+  // Cloud-TSE mit eigenem Menuepunkt (nach Release 2.0)
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-19',
+    art: 'verbessert',
+    titel: {
+      de: 'Cloud-TSE mit eigenem Menüpunkt',
+      en: 'Cloud-TSE has its own menu item',
+    },
+    kurz: {
+      de: 'Die Cloud-TSE findest du jetzt direkt in der Seitenleiste unter „Cloud-TSE“ statt im Katalog der Integrationen.',
+      en: 'You now find the Cloud-TSE directly in the sidebar under “Cloud TSE” instead of in the integrations catalog.',
+    },
+    text: {
+      de: 'Die Cloud-TSE ist keine Integration zum Einschalten mehr: Sie kommt mit dem Kauf einer Veranstaltung („Mit Cloud-TSE“ im Bezahldialog). Deshalb steht sie nicht mehr im Katalog unter „Integrationen“, sondern hat einen eigenen Eintrag „Cloud-TSE“ in der Seitenleiste, gleich neben „Rechtliches“. Dort siehst du wie bisher Status und Seriennummer, die Checkliste der Voraussetzungen, die Kassen-Nachschau mit DSFinV-K- und TSE-Export, das Archiv der Exporte und die Gefahrenzone zum Deaktivieren. Der Eintrag erscheint für Admins von Organisationen in Deutschland in der Betriebsart „Alle Funktionen“ – und überall dort, wo es schon einmal eine TSE gab, damit die Exporte erreichbar bleiben. Alte Links auf die frühere Seite führen automatisch zur neuen.',
+      en: 'The Cloud-TSE is no longer an integration you switch on: it comes with buying an event (“Mit Cloud-TSE” in the payment dialog). That is why it is no longer listed in the catalog under “Integrations” but has its own “Cloud TSE” item in the sidebar, right next to “Legal”. As before, it shows status and serial number, the checklist of requirements, the cash inspection with DSFinV-K and TSE export, the export archive and the danger zone for deactivation. The item appears for admins of organizations in Germany in the “All features” operating mode – and wherever there has been a TSE before, so the exports stay reachable. Old links to the previous page lead to the new one automatically.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // Veranstaltung anlegen: Festort, fester Verkaufsstart (nach Release 2.0)
   // ---------------------------------------------------------------------
   {
@@ -51,6 +89,25 @@ export const CHANGELOG: ChangelogEintrag[] = [
     text: {
       de: 'Findet dein Fest nicht an der Vereinsanschrift statt, gibst du den Festort jetzt schon beim Anlegen der Veranstaltung an – nicht erst beim Bearbeiten. Er gilt als Betriebsstätte für die Mitteilung ans Finanzamt; übernimmst du eine Veranstaltung als Vorlage, ist ihr Festort schon eingetragen. Das Feld „Echter Verkauf beginnt vorher“ gibt es nicht mehr: Der echte Verkauf beginnt immer 12 Stunden vor dem ersten Veranstaltungstag, bei einem Fest am 16. also am 15. um 18 Uhr. Bis dahin läuft die Kasse im Testbetrieb, zum Verkaufsstart werden die Testbestellungen gelöscht. Mit Cloud-TSE beginnt der Verkauf wie bisher frühestens am Monatsersten um 0 Uhr.',
       en: 'If your event does not take place at the club’s address, you now enter the venue when you create the event – not only when editing it. It is the business premises for the tax office notification; if you use an event as a template, its venue is already filled in. The field “Real sales start earlier” is gone: real sales always start 12 hours before the first event day, so for an event on the 16th at 18:00 on the 15th. Until then the till runs in test operation; the test orders are deleted when sales start. With Cloud-TSE, sales still start no earlier than midnight on the 1st of the month.',
+    },
+  },
+  // ---------------------------------------------------------------------
+  // Newsletter-Themen (nach Release 2.0)
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-19',
+    art: 'verbessert',
+    titel: {
+      de: 'Newsletter: du wählst die Themen',
+      en: 'Newsletter: you choose the topics',
+    },
+    kurz: {
+      de: 'Statt eines Schalters wählst du jetzt einzeln: neue Funktionen, Tipps & Ratgeber, Saison-Erinnerungen. Alles freiwillig, jederzeit abbestellbar.',
+      en: 'Instead of one switch you now pick separately: new features, tips & guides, seasonal reminders. All optional, unsubscribe any time.',
+    },
+    text: {
+      de: 'Unter Einstellungen → Benachrichtigungen wählst du jetzt einzeln, welche E-Mails von uns du bekommen möchtest: „Neue Funktionen & Releases“, „Tipps & Ratgeber“ (neue Ratgeber-Artikel und Anleitungen) und „Saison-Erinnerungen“ (etwa vor der Festsaison oder zum Jahresende). Nichts davon ist vorausgewählt. Hattest du bisher „Neuigkeiten zu OpenEOS“ angehakt, gilt das weiter für „Neue Funktionen & Releases“ – für die anderen Themen fragen wir dich nicht automatisch mit an. Hast du dich noch nie entschieden, fragen wir einmal freundlich auf dem Dashboard; „Nicht jetzt“ reicht, dann kommt der Hinweis nicht wieder. Jede Mail hat einen Abmeldelink, mit dem du einzelne Themen oder alles abbestellst. Pflichtmitteilungen zu deinem Konto, zur Abrechnung, zur Sicherheit, zur TSE und zu Änderungen der Rechtstexte sind kein Newsletter und kommen weiterhin. Ohne Konto kannst du dich auf openeos.de/newsletter anmelden; dort bestätigst du die Anmeldung per Link aus einer E-Mail.',
+      en: 'Under Settings → Notifications you now choose separately which emails from us you want: “New features & releases”, “Tips & guides” (new guide articles and how-tos) and “Seasonal reminders” (e.g. before the festival season or at year end). None of them is preselected. If you had ticked “OpenEOS news” before, that still counts for “New features & releases” – we do not sign you up for the other topics automatically. If you never decided, we ask once on the dashboard; “Not now” is enough and the hint will not come back. Every email has an unsubscribe link for single topics or everything. Mandatory messages about your account, billing, security, the TSE and changes to the legal texts are not a newsletter and keep coming. Without an account you can sign up at openeos.de/newsletter; you confirm the signup via a link in an email.',
     },
   },
   // ---------------------------------------------------------------------

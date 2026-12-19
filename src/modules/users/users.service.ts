@@ -19,6 +19,11 @@ import {
   RequestEmailChangeDto,
 } from './dto';
 
+import {
+  normalizeEventReminderSettings,
+  remindersFromLegacyNotificationSwitches,
+} from '../event-notifications/event-notification-settings';
+
 const EMAIL_CHANGE_EXPIRY_HOURS = 24;
 
 /**
@@ -260,10 +265,23 @@ export class UsersService {
       currentPreferences.locale = dto.locale;
     }
     if (dto.notifications !== undefined) {
+      const { reminders, ...switches } = dto.notifications;
+      const current = currentPreferences.notifications;
       currentPreferences.notifications = {
-        ...currentPreferences.notifications,
-        ...nurGesetzte(dto.notifications),
+        ...current,
+        ...nurGesetzte(switches),
       };
+      /* Schalter je Erinnerung zusammenfuehren: die Oberflaeche schickt nur
+         den geaenderten. Die alten Hauptschalter (`email`,
+         `eventReminders`) aelterer Oberflaechen gelten fuer alle. */
+      const legacy = remindersFromLegacyNotificationSwitches(switches);
+      if (legacy || reminders) {
+        currentPreferences.notifications.reminders = {
+          ...normalizeEventReminderSettings(current?.reminders),
+          ...(legacy ?? {}),
+          ...normalizeEventReminderSettings(reminders),
+        };
+      }
     }
     if (dto.dashboard !== undefined) {
       currentPreferences.dashboard = {

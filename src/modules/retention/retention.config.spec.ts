@@ -29,6 +29,8 @@ describe('loadRetentionConfig', () => {
       staleCredentialDays: 90,
       supportMonths: 12,
       contactMonths: 6,
+      newsletterPendingDays: 7,
+      newsletterProofMonths: 36,
       withdrawalMonths: 36,
       contentReportMonths: 12,
       inactiveOrganizationMonths: 24,

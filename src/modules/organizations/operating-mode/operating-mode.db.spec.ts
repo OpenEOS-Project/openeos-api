@@ -14,8 +14,8 @@ import { CountryService } from '../country/country.service';
 import { OperatingModeService } from './operating-mode.service';
 import {
   END_LEGACY_REASON,
-  EndLegacyOperatingMode1846200000000,
-} from '../../../database/migrations/1846200000000-EndLegacyOperatingMode';
+  EndLegacyOperatingMode1846270000000,
+} from '../../../database/migrations/1846270000000-EndLegacyOperatingMode';
 
 /**
  * Betriebsarten gegen ein echtes Postgres: Uebernahme der Zwischenstaende
@@ -181,7 +181,7 @@ describeWithDb('Operating modes: migration of the interim states', () => {
   });
 
   it('EndLegacyOperatingMode: down restores the legacy flag, up ends it again', async () => {
-    const migration = new EndLegacyOperatingMode1846200000000();
+    const migration = new EndLegacyOperatingMode1846270000000();
     const runner = ds.createQueryRunner();
     try {
       await migration.down(runner);

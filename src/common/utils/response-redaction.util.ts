@@ -58,6 +58,8 @@ export const SECRET_FIELDS: ReadonlySet<string> = new Set([
   // Bestellsitzung (QR) und Bestaetigungslinks der Helferschichten
   'sessionToken',
   'verificationToken',
+  // Newsletter-Anmeldung auf der Website (Double-Opt-in)
+  'confirmTokenHash',
   // Verschluesselt abgelegte Geheimnisse (Webhooks, Cloud-TSE)
   'secretEncrypted',
   'previousSecretEncrypted',

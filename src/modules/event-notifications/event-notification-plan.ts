@@ -1,7 +1,6 @@
 /**
  * Welche Erinnerungen bekommt eine Veranstaltung jetzt? Reine Funktion:
- * Zustand der Veranstaltung, Verkaufsfenster, Schalter der Organisation und
- * Uhrzeit rein, faellige Mails raus. Ob eine Mail fuer diesen Termin schon
+ * Zustand der Veranstaltung, Verkaufsfenster und Uhrzeit rein, faellige Mails raus. Ob eine Mail fuer diesen Termin schon
  * verschickt wurde, entscheidet danach der Merker in `event_notifications`.
  *
  * Regeln:
@@ -24,7 +23,6 @@ import {
   type EventBillingStatus,
 } from '../../database/entities/event.entity';
 import type { EventNotificationKind } from '../../database/entities/event-notification.entity';
-import { isReminderEnabled } from './event-notification-settings';
 import {
   isDue,
   scheduleFor,
@@ -44,11 +42,14 @@ export interface PlanEvent {
 export interface PlanContext {
   billingEnabled: boolean;
   timeZone: string;
-  organizationSettings: object | null | undefined;
   now: Date;
 }
 
-export type PlanSkip = 'disabled' | 'not_eligible' | 'not_due';
+/**
+ * Ob ein Admin die Mail ausgeschaltet hat, entscheidet erst der Versand
+ * (Schalter je Empfaenger, siehe userWantsEventReminder).
+ */
+export type PlanSkip = 'not_eligible' | 'not_due';
 
 export const REMINDER_KINDS: readonly EventNotificationKind[] = [
   'not_booked',
@@ -107,9 +108,6 @@ export function planReminder(
 ): { schedule: ReminderSchedule | null; skip: PlanSkip | null } {
   if (!isEligible(kind, event, ctx.billingEnabled)) {
     return { schedule: null, skip: 'not_eligible' };
-  }
-  if (!isReminderEnabled(ctx.organizationSettings, kind)) {
-    return { schedule: null, skip: 'disabled' };
   }
   const schedule = scheduleFor(kind, window, ctx.timeZone);
   // Ohne Ende des Verkaufsfensters gibt es keinen Rueckblick.

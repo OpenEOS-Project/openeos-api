@@ -98,8 +98,9 @@ describe('weekBeforeMail', () => {
     expect(mail.html).toContain('TSV &lt;Musterstadt&gt;');
     expect(mail.html).not.toContain('TSV <Musterstadt>');
     expect(mail.html).toContain('Herbstfest &amp; Kerwe');
-    expect(mail.text).toContain(`${APP}/settings?tab=preferences`);
-    expect(mail.text).toContain(`${APP}/settings?tab=org-notifications`);
+    expect(mail.text).toContain(`${APP}/settings?tab=notifications`);
+    expect(mail.html).toContain(`${APP}/settings?tab=notifications`);
+    expect(mail.text).not.toContain('org-notifications');
   });
 
   it('ohne Datumsphasen kein Testbetrieb-Hinweis', () => {
@@ -177,9 +178,7 @@ describe('afterEventMail', () => {
     expect(mail.text).toContain('Umsatz: 5.321,50 €');
     expect(mail.text).toContain('1. Platz: Bratwurst · 220 Stück · 770,00 €');
     expect(mail.text).toContain(`Kellnerabrechnungen: ${APP}/waiters`);
-    expect(mail.text).toContain(
-      `Kassenabschlüsse und DSFinV-K: ${APP}/integrations/tse`,
-    );
+    expect(mail.text).toContain(`Kassenabschlüsse und DSFinV-K: ${APP}/tse`);
     expect(mail.text).toContain('30 Tage nach dem Ende');
     expect(mail.text).toContain('vom 16. November bis 17. November 2026');
   });

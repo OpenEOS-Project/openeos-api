@@ -124,6 +124,22 @@ describe('planDemoOrders', () => {
     );
   });
 
+  it('gives every waiter cash, card and tips at the tables', () => {
+    const plans = planDemoOrders({
+      now: new Date('2026-06-13T18:00:00Z'),
+      dayStart: new Date('2026-06-12T22:00:00Z'),
+      mode: 'full',
+    });
+    for (const waiter of [0, 1]) {
+      const paid = plans.filter(
+        (p) => p.waiterIndex === waiter && p.payment !== null,
+      );
+      expect(paid.some((p) => p.payment === 'test_cash')).toBe(true);
+      expect(paid.some((p) => p.payment === 'test_card')).toBe(true);
+      expect(paid.some((p) => p.tip && p.payment === 'test_card')).toBe(true);
+    }
+  });
+
   it('tips up to the next full euro, at least 30 cents', () => {
     expect(demoTip(12.4)).toBe(0.6);
     expect(demoTip(12.8)).toBe(1.2);

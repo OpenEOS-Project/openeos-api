@@ -330,7 +330,7 @@ function tseItem(facts: ChecklistFacts): ChecklistItem | null {
   const app = facts.appUrl;
   const t = facts.tse;
   if (!needsCloudTse(facts.organization) && !t.active) return null;
-  const url = `${app}/integrations/tse`;
+  const url = `${app}/tse`;
   if (t.active) {
     return {
       id: 'tse',
@@ -367,9 +367,9 @@ function tseItem(facts: ChecklistFacts): ChecklistItem | null {
     return {
       id: 'tse',
       status: 'todo',
-      title: 'Cloud-TSE einschalten',
+      title: 'Cloud-TSE fehlt',
       detail:
-        'Für Bargeld brauchst du die Cloud-TSE. Schalte sie ein, dann richtet OpenEOS sie vor dem Verkaufsstart selbst ein.',
+        'Für Bargeld brauchst du die Cloud-TSE. Sie kommt mit der Freischaltung einer Veranstaltung („Mit Cloud-TSE“); OpenEOS richtet sie dann vor dem Verkaufsstart selbst ein.',
       url,
       linkLabel: 'Cloud-TSE',
     };

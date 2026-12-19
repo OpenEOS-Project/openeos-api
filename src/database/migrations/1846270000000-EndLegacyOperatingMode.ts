@@ -28,8 +28,8 @@ export const END_LEGACY_REASON =
  * Verlaufszeile wieder her (solange sie noch in `full` sind) und loescht
  * die Zeilen.
  */
-export class EndLegacyOperatingMode1846200000000 implements MigrationInterface {
-  name = 'EndLegacyOperatingMode1846200000000';
+export class EndLegacyOperatingMode1846270000000 implements MigrationInterface {
+  name = 'EndLegacyOperatingMode1846270000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(

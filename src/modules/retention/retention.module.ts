@@ -16,6 +16,7 @@ import { ReceiptLinksJob } from './jobs/receipt-links.job';
 import { AuditLogsJob } from './jobs/audit-logs.job';
 import { AuthRecordsJob } from './jobs/auth-records.job';
 import { ContactRequestsJob } from './jobs/contact-requests.job';
+import { NewsletterJob } from './jobs/newsletter.job';
 import { ShopWithdrawalsJob } from './jobs/shop-withdrawals.job';
 import { ContentReportsJob } from './jobs/content-reports.job';
 import { DeletionRemindersJob } from './jobs/deletion-reminders.job';
@@ -83,6 +84,7 @@ import { RETENTION_JOBS, type RetentionJob } from './retention.types';
           new AuditLogsJob(),
           new SupportMessagesJob(),
           new ContactRequestsJob(),
+          new NewsletterJob(),
           new ShopWithdrawalsJob(),
           new ContentReportsJob(),
           new AssistantImportsJob(menuImports),

@@ -41,6 +41,11 @@ export interface SendEmailOptions {
    * wird nur fuer den Versand verwendet und nirgends gespeichert).
    */
   redactRecipient?: boolean;
+  /**
+   * Zusaetzliche Kopfzeilen, etwa `List-Unsubscribe` fuer Newsletter-Mails
+   * (siehe `newsletterListUnsubscribeHeaders`).
+   */
+  headers?: Record<string, string>;
 }
 
 /**
@@ -176,6 +181,7 @@ export class EmailService {
         html: options.html,
         text: options.text || this.stripHtml(options.html),
         ...(options.attachments ? { attachments: options.attachments } : {}),
+        ...(options.headers ? { headers: options.headers } : {}),
       });
 
       this.logger.log(`Email sent to ${recipient}: ${info.messageId}`);
@@ -1293,7 +1299,7 @@ export class EmailService {
         absatz(options.intro),
         datenblock('Details', options.rows),
         options.todo ? hinweis(options.todo.title, options.todo.text) : null,
-        knopf(`${this.appUrl}/integrations/tse`, 'Cloud-TSE ansehen'),
+        knopf(`${this.appUrl}/tse`, 'Cloud-TSE ansehen'),
       ),
     });
     return this.sendEmail({ to: options.to, subject: options.subject, html });
@@ -1707,6 +1713,70 @@ export class EmailService {
       ok = ok && sent;
     }
     return ok;
+  }
+
+  // ============ Newsletter (Website-Anmeldung, Double-Opt-in) ============
+
+  /**
+   * Bestaetigung der Newsletter-Anmeldung auf openeos.de. Erst der Klick
+   * macht aus der Anmeldung ein Abo; ohne Klick wird sie nach Ablauf
+   * geloescht. Geht an Adressen ohne Konto, deshalb ohne Link zu den
+   * Kontoeinstellungen im Fuss.
+   */
+  async sendNewsletterConfirmationEmail(options: {
+    to: string;
+    locale: 'de' | 'en';
+    confirmUrl: string;
+    topicLabels: string[];
+    daysValid: number;
+  }): Promise<boolean> {
+    const en = options.locale === 'en';
+    const themen = options.topicLabels
+      .map((t) => `• ${escapeHtml(t)}`)
+      .join('<br />');
+    const subject = en
+      ? 'Please confirm your OpenEOS newsletter subscription'
+      : 'Bitte bestätige deine Anmeldung zum OpenEOS-Newsletter';
+    const html = rahmen({
+      kontext: 'Newsletter',
+      titel: en
+        ? 'OpenEOS — Confirm subscription'
+        : 'OpenEOS — Anmeldung bestätigen',
+      preheader: en
+        ? `One click and you're in. The link is valid for ${options.daysValid} days.`
+        : `Ein Klick, dann bist du dabei. Der Link gilt ${options.daysValid} Tage.`,
+      empfaenger: options.to,
+      appUrl: this.appUrl,
+      sprache: options.locale,
+      ohneKontoLink: true,
+      inhalt: stapeln(
+        ueberschrift(en ? 'Almost done.' : 'Fast geschafft.') +
+          absatz(
+            en
+              ? 'Someone — hopefully you — signed up for the OpenEOS newsletter with this address. Confirm it and we will send you these topics:'
+              : 'Jemand – hoffentlich du – hat diese Adresse für den OpenEOS-Newsletter angemeldet. Bestätige sie, dann schicken wir dir diese Themen:',
+          ) +
+          absatz(themen, true),
+        knopf(
+          options.confirmUrl,
+          en ? 'Confirm subscription' : 'Anmeldung bestätigen',
+        ),
+        ersatzlink(options.confirmUrl, options.locale),
+        hinweis(
+          en ? 'Not you?' : 'Nicht angefordert?',
+          en
+            ? `Then simply ignore this email — without a click you will not be subscribed, and we delete the address after ${options.daysValid} days.`
+            : `Dann ignoriere diese Mail – ohne Klick bist du nicht angemeldet, und wir löschen die Adresse nach ${options.daysValid} Tagen wieder.`,
+        ),
+        fussnote(
+          en
+            ? 'You can unsubscribe at any time via the link in every newsletter. LUXCODE by Lukas Lukic-Spitznagel, see openeos.de/en/datenschutz.'
+            : 'Abbestellen geht jederzeit über den Link in jedem Newsletter. LUXCODE by Lukas Lukic-Spitznagel, mehr unter openeos.de/datenschutz.',
+        ),
+      ),
+    });
+
+    return this.sendEmail({ to: options.to, subject, html });
   }
 
   async sendAdminContactRequestNotification(options: {

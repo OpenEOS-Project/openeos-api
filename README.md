@@ -974,14 +974,39 @@ Der Super-Admin sieht sie mit den übrigen Läufen und Einzellöschungen unter
   Organisationen zurück, solange keine endgültig gelöscht ist (409
   `ORGANIZATION_ALREADY_PURGED`). Entfernte Mitgliedschaften und API-Tokens
   bleiben weg. Protokoll mit `trigger = self_service`.
-- `GET|PUT /users/me/newsletter { subscribed }` – Einwilligung in
-  Neuigkeiten geben bzw. widerrufen. `newsletter_opt_in_at` (letzte
-  Einwilligung) bleibt beim Widerruf stehen, `newsletter_opt_out_at` hält
-  den Widerruf fest. `POST /public/newsletter/unsubscribe { token }` (auch
-  `?token=` für RFC 8058 One-Click) widerruft über einen signierten
-  Abmeldelink ohne Ablauf; den Link für künftige Mails baut
-  `NewsletterService.unsubscribeUrl(userId)` (`/newsletter/abmelden?token=…`).
-  Versendet wird noch nichts.
+- **Newsletter nach Themen** (`releases`, `tips`, `seasonal`; Modul
+  `src/modules/newsletter`). Pflichtmitteilungen (Abrechnung, Sicherheit,
+  TSE, Rechtstexte, Konto) sind kein Thema. Nachweis je Thema in
+  `newsletter_topic_consents`: Zeitpunkt und Herkunft von Einwilligung und
+  Widerruf (`registration`, `settings`, `prompt`, `website`,
+  `unsubscribe_link`), für Konten (`user_id`) und Website-Anmeldungen
+  (`subscriber_id`). Die alten Spalten `users.newsletter_opt_in_at/_out_at`
+  sind Altbestand (Migration 1846200000000 hat sie nach `releases`
+  übernommen) und werden nicht mehr geschrieben.
+  - `GET /users/me/newsletter` – Stand je Thema und `promptPending` (einmaliger
+    Hinweis: bestätigte Adresse, nie entschieden, nie weggeklickt, nicht
+    selbst gehostet). `PUT { topics: { tips: true }, source }` setzt Themen
+    (`subscribed` gilt veraltet für alle), `POST …/prompt/dismiss` klickt den
+    Hinweis weg. Registrierung: `newsletterTopics` (altes `newsletterOptIn`
+    = nur `releases`).
+  - Website (`@SaasOnly`): `POST /public/newsletter/subscribe` (Honeypot,
+    Mindestzeit, 10/h je IP, 3 Mails/Tag je Adresse, 200/h insgesamt; immer
+    dieselbe Antwort), `POST /public/newsletter/confirm { token }`
+    (Double-Opt-in, Link 7 Tage, nur SHA-256 des Tokens gespeichert, keine
+    IP-Adresse).
+  - Abmelden: `GET /public/newsletter/subscription?token=` und
+    `POST /public/newsletter/unsubscribe { token, topics? }` (auch
+    `?token=&topic=` für RFC 8058 One-Click). Token: Konto `<userId>.<sig>`,
+    Website `s.<id>.<sig>` (HMAC, ohne Ablauf, kann nur abmelden). Links für
+    künftige Mails: `NewsletterAccountService.unsubscribeUrl/oneClickUrl`,
+    `NewsletterSubscriptionService.unsubscribeUrl/oneClickUrl`, Kopfzeilen
+    mit `newsletterListUnsubscribeHeaders()` (`SendEmailOptions.headers`).
+    Ein künftiges Versandwerkzeug fasst Konten und Website-Anmeldungen je
+    `lower(email)` zusammen, damit niemand doppelt Post bekommt.
+  - Löschlauf `newsletter`: unbestätigte Anmeldungen nach
+    `RETENTION_NEWSLETTER_PENDING_DAYS`, Nachweis widerrufener Themen nach
+    `RETENTION_NEWSLETTER_PROOF_MONTHS`; beim Anonymisieren eines Kontos
+    fallen seine Einträge sofort weg. Versendet wird noch nichts.
 
 **Konfiguration** (leer = Standard):
 
@@ -996,6 +1021,7 @@ Der Super-Admin sieht sie mit den übrigen Läufen und Einzellöschungen unter
 | `RETENTION_WAITER_INACTIVE_MONTHS` / `RETENTION_WAITER_SESSION_DAYS` | 12 / 90 – organisationsweite Bedienungen ohne Anmeldung; Anmeldungen an Geräten |
 | `RETENTION_AUDIT_LOG_DAYS` / `RETENTION_STALE_CREDENTIAL_DAYS` | 90 |
 | `RETENTION_SUPPORT_MONTHS` / `RETENTION_CONTACT_MONTHS` | 12 / 6 |
+| `RETENTION_NEWSLETTER_PENDING_DAYS` / `RETENTION_NEWSLETTER_PROOF_MONTHS` | 7 / 36 – unbestätigte Newsletter-Anmeldungen; Nachweis nach dem Widerruf |
 | `RETENTION_WITHDRAWAL_MONTHS` (Widerrufe von Shop-Bestellungen nach dem Eingang) | 36 |
 | `RETENTION_CONTENT_REPORT_MONTHS` (Inhaltsmeldungen nach dem Abschluss) | 12 |
 | `RETENTION_INACTIVE_ORG_MONTHS` / `RETENTION_INACTIVE_USER_MONTHS` | 24 / 24 |

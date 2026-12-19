@@ -91,6 +91,8 @@ export * from './shift-change-proposal.entity';
 export * from './helper-magic-link.entity';
 export * from './login-magic-link.entity';
 export * from './contact-request.entity';
+export * from './newsletter-subscriber.entity';
+export * from './newsletter-topic-consent.entity';
 export * from './shop-withdrawal.entity';
 export * from './content-report.entity';
 export * from './api-token.entity';
