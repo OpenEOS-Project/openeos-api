@@ -35,6 +35,25 @@ export const CHANGELOG: ChangelogEintrag[] = [
     },
   },
   // ---------------------------------------------------------------------
+  // Veranstaltung anlegen: Festort, fester Verkaufsstart (nach Release 2.0)
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-19',
+    art: 'verbessert',
+    titel: {
+      de: 'Veranstaltung anlegen: Festort gleich mit angeben, Verkaufsstart fest',
+      en: 'Creating an event: enter the venue right away, fixed sales start',
+    },
+    kurz: {
+      de: 'Den Festort fragt OpenEOS jetzt schon beim Anlegen einer Veranstaltung. Der echte Verkauf beginnt immer am Vorabend, 12 Stunden vor dem ersten Tag.',
+      en: 'OpenEOS now asks for the venue when you create an event. Real sales always start the evening before, 12 hours before the first day.',
+    },
+    text: {
+      de: 'Findet dein Fest nicht an der Vereinsanschrift statt, gibst du den Festort jetzt schon beim Anlegen der Veranstaltung an – nicht erst beim Bearbeiten. Er gilt als Betriebsstätte für die Mitteilung ans Finanzamt; übernimmst du eine Veranstaltung als Vorlage, ist ihr Festort schon eingetragen. Das Feld „Echter Verkauf beginnt vorher“ gibt es nicht mehr: Der echte Verkauf beginnt immer 12 Stunden vor dem ersten Veranstaltungstag, bei einem Fest am 16. also am 15. um 18 Uhr. Bis dahin läuft die Kasse im Testbetrieb, zum Verkaufsstart werden die Testbestellungen gelöscht. Mit Cloud-TSE beginnt der Verkauf wie bisher frühestens am Monatsersten um 0 Uhr.',
+      en: 'If your event does not take place at the club’s address, you now enter the venue when you create the event – not only when editing it. It is the business premises for the tax office notification; if you use an event as a template, its venue is already filled in. The field “Real sales start earlier” is gone: real sales always start 12 hours before the first event day, so for an event on the 16th at 18:00 on the 15th. Until then the till runs in test operation; the test orders are deleted when sales start. With Cloud-TSE, sales still start no earlier than midnight on the 1st of the month.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // Release 2.0 (2026-12-18)
   // ---------------------------------------------------------------------
   {

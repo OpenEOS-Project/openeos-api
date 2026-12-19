@@ -209,3 +209,48 @@ describe('EventsShopPublicController.getShop — online payment', () => {
     expect(shop.onlineOrderingAvailable).toBe(false);
   });
 });
+
+describe('EventsShopPublicController.getProducts — product pictures', () => {
+  it('returns the POS icon next to the photo URL', async () => {
+    const event = {
+      id: '2ef07d24-536b-4209-9248-afa3e260e934',
+      organizationId: 'org-1',
+      status: 'active',
+      settings: { shop: { enabled: true } },
+    };
+    const controller = new EventsShopPublicController(
+      { findOne: () => Promise.resolve(event) } as never,
+      {
+        findOne: () => Promise.resolve({ operatingMode: 'cashless' }),
+      } as never,
+      undefined as never,
+      {
+        find: () =>
+          Promise.resolve([
+            {
+              id: 'p1',
+              name: 'Pils',
+              price: 3.5,
+              imageUrl: null,
+              icon: 'pos-icon:pils',
+              trackInventory: false,
+            },
+            {
+              id: 'p2',
+              name: 'Kuchen',
+              price: 2.5,
+              imageUrl: '/uploads/kuchen.jpg',
+              icon: null,
+              trackInventory: false,
+            },
+          ]),
+      } as never,
+      undefined as never,
+    );
+    const { data } = await controller.getProducts(event.id);
+    expect(data.map((p) => [p.id, p.icon, p.imageUrl])).toEqual([
+      ['p1', 'pos-icon:pils', null],
+      ['p2', null, '/uploads/kuchen.jpg'],
+    ]);
+  });
+});

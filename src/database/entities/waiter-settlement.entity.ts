@@ -74,6 +74,15 @@ export interface SettlementTotals {
     payments: number;
     amount?: number;
   };
+  /**
+   * Testmodus/Demo: Der Zeitraum hat nur Testbuchungen, die Betraege oben
+   * sind deren Zahlen („Training – zählt nicht“), damit Zwischenstand,
+   * Live-Kassensturz und Trainings-Abrechnung etwas zeigen. Nur in
+   * Zwischenstaenden und Abrechnungen mit `isTest` (ohne Nummer, ohne TSE,
+   * nicht in Berichten, Kassenbuch oder DSFinV-K, beim Verkaufsstart
+   * geloescht) — nie in einer echten Abrechnung.
+   */
+  trainingFigures?: boolean;
 }
 
 export interface SettlementOpenTable {

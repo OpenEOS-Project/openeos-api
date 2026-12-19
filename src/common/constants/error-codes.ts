@@ -463,7 +463,8 @@ export const ErrorReasons = {
   // Verkaufsfenster hat begonnen: Beginn/Ende nicht mehr verschiebbar
   EVENT_DATES_LOCKED: 'EVENT_DATES_LOCKED',
   EVENT_DATES_OVERRIDE_REASON_REQUIRED: 'EVENT_DATES_OVERRIDE_REASON_REQUIRED',
-  // settings.sales.earlyStartHours ausserhalb 0..EVENT_EARLY_START_MAX_HOURS
+  // settings.sales kein Objekt oder presale kein Boolean (Name historisch:
+  // bis 2026-12-19 auch der einstellbare Vorlauf)
   EVENT_EARLY_START_INVALID: 'EVENT_EARLY_START_INVALID',
   // Dauerbetrieb gibt es nur auf einer eigenen Installation
   PERMANENT_EVENT_SELF_HOSTED_ONLY: 'PERMANENT_EVENT_SELF_HOSTED_ONLY',
