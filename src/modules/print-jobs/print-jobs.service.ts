@@ -31,7 +31,7 @@ import {
 } from '../../common/utils/operating-mode.util';
 import { Organization } from '../../database/entities/organization.entity';
 import { GatewayService } from '../gateway/gateway.service';
-import { agentTemplateMap } from './builtin-templates';
+import { agentTemplateMap, printAttributionPayload } from './builtin-templates';
 import { PRINT_JOB_CANCELLED_ERROR } from './print-health.service';
 
 /** Websocket payload a printer agent receives for one job. */
@@ -380,7 +380,11 @@ export class PrintJobsService {
       payload: {
         copies,
         templateName,
-        data: { ...(payload || {}), hide_prices: hidePrices },
+        data: {
+          ...(payload || {}),
+          hide_prices: hidePrices,
+          ...printAttributionPayload(organization, templateName),
+        },
       },
       status: PrintJobStatus.QUEUED,
       attempts: 0,

@@ -4,17 +4,22 @@ import { Cron } from '@nestjs/schedule';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 
-import { SupportOutbox, SupportTicket } from '../../database/entities';
+import {
+  SupportAttachment,
+  SupportOutbox,
+  SupportTicket,
+} from '../../database/entities';
 import { CronLockService } from '../../common/redis/cron-lock.service';
 import { EmailService } from '../email/email.service';
 import { PlatformSettingsService } from '../platform-settings/platform-settings.service';
 import { ZammadClient, ZammadError } from '../zammad/zammad.client';
 import { ZAMMAD_CONFIG, type ZammadConfig } from '../zammad/zammad.config';
 import type { ZammadCreateTicketBody } from '../zammad/zammad.types';
+import { type SupportFile, zammadAttachments } from './support-attachments';
 import { SupportReadCache } from './support-read-cache';
 import {
   outboxCreateText,
-  outboxReplyText,
+  outboxReplyArticle,
   referenceLine,
 } from './support-ticket-content';
 
@@ -86,6 +91,8 @@ export class SupportDeliveryService {
     private readonly platformSettings: PlatformSettingsService,
     private readonly configService: ConfigService,
     private readonly cronLock: CronLockService,
+    @InjectRepository(SupportAttachment)
+    private readonly attachmentRepository: Repository<SupportAttachment>,
   ) {}
 
   get enabled(): boolean {
@@ -113,6 +120,8 @@ export class SupportDeliveryService {
     title: string;
     customerEmail: string;
     buildPayload: (ticketId: string) => ZammadCreateTicketBody;
+    /** Files for the first article (kept apart until Zammad has them). */
+    files?: SupportFile[];
   }): Promise<SupportTicket> {
     const now = new Date();
     const { ticket, outbox } = await this.dataSource.transaction(
@@ -145,6 +154,11 @@ export class SupportDeliveryService {
             nextAttemptAt: now,
           }),
         );
+        await this.storeFiles(
+          manager.getRepository(SupportAttachment),
+          outbox.id,
+          input.files,
+        );
         return { ticket, outbox };
       },
     );
@@ -156,26 +170,86 @@ export class SupportDeliveryService {
     );
   }
 
-  /** Stores a reply and tries to deliver it right away. */
+  /**
+   * Stores a reply and tries to deliver it right away. `author` ("Name
+   * (Rolle) schreibt:") goes in front of the text in Zammad — there every
+   * app reply appears as the ticket's customer.
+   */
   async addReply(input: {
     ticket: SupportTicket;
     userId: string | null;
     body: string;
+    author?: string | null;
+    files?: SupportFile[];
   }): Promise<{ outboxId: string; outcome: DeliveryOutcome }> {
     const now = new Date();
-    const outbox = await this.outboxRepository.save(
-      this.outboxRepository.create({
-        ticketId: input.ticket.id,
-        kind: 'reply',
-        payload: { body: input.body },
-        userId: input.userId,
-        status: 'sending',
-        lockedUntil: new Date(now.getTime() + CLAIM_MS),
-        nextAttemptAt: now,
-      }),
-    );
+    const outbox = await this.dataSource.transaction(async (manager) => {
+      const outbox = await manager.getRepository(SupportOutbox).save(
+        manager.getRepository(SupportOutbox).create({
+          ticketId: input.ticket.id,
+          kind: 'reply',
+          payload: input.author
+            ? { body: input.body, author: input.author }
+            : { body: input.body },
+          userId: input.userId,
+          status: 'sending',
+          lockedUntil: new Date(now.getTime() + CLAIM_MS),
+          nextAttemptAt: now,
+        }),
+      );
+      await this.storeFiles(
+        manager.getRepository(SupportAttachment),
+        outbox.id,
+        input.files,
+      );
+      return outbox;
+    });
     const outcome = await this.process(outbox);
     return { outboxId: outbox.id, outcome };
+  }
+
+  private async storeFiles(
+    repository: Repository<SupportAttachment>,
+    outboxId: string,
+    files: SupportFile[] | undefined,
+  ): Promise<void> {
+    for (const file of files ?? []) {
+      await repository.save(
+        repository.create({
+          outboxId,
+          filename: file.filename,
+          contentType: file.contentType,
+          size: file.size,
+          data: file.data,
+        }),
+      );
+    }
+  }
+
+  private async filesOf(outboxId: string): Promise<SupportAttachment[]> {
+    return this.attachmentRepository.find({
+      where: { outboxId },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  /** Names of the files still waiting with an outbox row (for the app). */
+  async pendingFileNames(
+    outboxIds: string[],
+  ): Promise<Map<string, { filename: string; size: number }[]>> {
+    const result = new Map<string, { filename: string; size: number }[]>();
+    if (outboxIds.length === 0) return result;
+    const rows = await this.attachmentRepository.find({
+      where: { outboxId: In(outboxIds) },
+      select: ['id', 'outboxId', 'filename', 'size', 'createdAt'],
+      order: { createdAt: 'ASC' },
+    });
+    for (const row of rows) {
+      const list = result.get(row.outboxId) ?? [];
+      list.push({ filename: row.filename, size: row.size });
+      result.set(row.outboxId, list);
+    }
+    return result;
   }
 
   /** Every minute: retry what is due. */
@@ -296,7 +370,18 @@ export class SupportDeliveryService {
     }
     if (!created) {
       if (!row.firstAttemptAt) await this.markFirstAttempt(row, now);
-      created = await this.zammad.createTicket(payload);
+      const files = await this.filesOf(row.id);
+      created = await this.zammad.createTicket(
+        files.length > 0
+          ? {
+              ...payload,
+              article: {
+                ...payload.article,
+                attachments: zammadAttachments(files),
+              },
+            }
+          : payload,
+      );
     }
 
     await this.ticketRepository.update(
@@ -307,8 +392,10 @@ export class SupportDeliveryService {
         deliveryStatus: 'delivered',
         state: typeof created.state === 'string' ? created.state : 'new',
         stateCheckedAt: now,
+        lastPublicSender: 'customer',
       },
     );
+    await this.attachmentRepository.delete({ outboxId: row.id });
     await this.outboxRepository.delete({ id: row.id });
   }
 
@@ -318,7 +405,7 @@ export class SupportDeliveryService {
     now: Date,
   ): Promise<void> {
     const zammadId = ticket.zammadTicketId!;
-    const body = outboxReplyText(row.payload);
+    const body = outboxReplyArticle(row.payload);
 
     if (!row.articleDone) {
       let articleId: number | null = null;
@@ -336,9 +423,11 @@ export class SupportDeliveryService {
       }
       if (articleId === null) {
         if (!row.firstAttemptAt) await this.markFirstAttempt(row, now);
+        const files = await this.filesOf(row.id);
         const article = await this.zammad.addArticle({
           ticketId: zammadId,
           body,
+          attachments: zammadAttachments(files),
         });
         articleId = typeof article?.id === 'number' ? article.id : null;
       }
@@ -347,6 +436,7 @@ export class SupportDeliveryService {
         { id: row.id },
         { articleDone: true, uncertain: false, zammadArticleId: articleId },
       );
+      await this.attachmentRepository.delete({ outboxId: row.id });
     }
 
     // Zammad does not reopen on its own; setting the state twice is harmless.
@@ -355,8 +445,10 @@ export class SupportDeliveryService {
       { id: ticket.id },
       {
         state: typeof updated?.state === 'string' ? updated.state : 'open',
-        stateCheckedAt: now,
+        // Newer than anything another instance may still hold in its cache.
+        stateCheckedAt: new Date(),
         lastActivityAt: now,
+        lastPublicSender: 'customer',
       },
     );
     /* Kept as `done` without the text: it records who in the organization
@@ -365,7 +457,7 @@ export class SupportDeliveryService {
       { id: row.id },
       { status: 'done', payload: {}, lockedUntil: null, lastError: null },
     );
-    this.cache.invalidateTicket(zammadId);
+    await this.cache.invalidateTicket(zammadId);
   }
 
   /**
@@ -467,14 +559,20 @@ export class SupportDeliveryService {
         const isCreate = row.kind === 'create';
         const text = isCreate
           ? outboxCreateText(row.payload)
-          : `${outboxReplyText(row.payload)}\n\n-- Kontext --\nAntwort auf: ${ticket.title}${
+          : `${outboxReplyArticle(row.payload)}\n\n-- Kontext --\nAntwort auf: ${ticket.title}${
               ticket.zammadNumber ? ` (Ticket #${ticket.zammadNumber})` : ''
             }\n${referenceLine(ticket.id)}`;
+        const files = await this.filesOf(row.id);
         mailed = await this.emailService.sendSupportFallbackMail({
           to,
           replyTo: ticket.customerEmail,
           subject: isCreate ? ticket.title : `Antwort: ${ticket.title}`,
           text,
+          attachments: files.map((f) => ({
+            filename: f.filename,
+            content: Buffer.from(f.data),
+            contentType: f.contentType,
+          })),
         });
       }
     } catch (error) {
@@ -493,6 +591,8 @@ export class SupportDeliveryService {
       );
     }
 
+    // The mail carried the files; without it they wait for the retention run.
+    if (mailed) await this.attachmentRepository.delete({ outboxId: row.id });
     await this.outboxRepository.update(
       { id: row.id },
       {

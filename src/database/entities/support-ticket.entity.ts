@@ -81,8 +81,34 @@ export class SupportTicket {
   @Column({ name: 'last_activity_at', type: 'timestamptz' })
   lastActivityAt: Date;
 
+  /**
+   * When the Zammad data behind `state`, `lastActivityAt` and
+   * `lastPublicSender` was read. A write from an older read (another API
+   * instance's cache) never overwrites a newer one.
+   */
   @Column({ name: 'state_checked_at', type: 'timestamptz', nullable: true })
   stateCheckedAt: Date | null;
+
+  /** Zammad's `updated_at` at the last sync (articles are reread on change). */
+  @Column({ name: 'remote_updated_at', type: 'timestamptz', nullable: true })
+  remoteUpdatedAt: Date | null;
+
+  /** Who wrote the newest public article (`answered` in the app). */
+  @Column({
+    name: 'last_public_sender',
+    type: 'varchar',
+    length: 10,
+    nullable: true,
+  })
+  lastPublicSender: 'customer' | 'support' | null;
+
+  /** Newest public article of the support team (unread badge). */
+  @Column({ name: 'last_agent_article_id', type: 'integer', nullable: true })
+  lastAgentArticleId: number | null;
+
+  /** Newest support article the creator got a mail for (idempotency). */
+  @Column({ name: 'notified_article_id', type: 'integer', nullable: true })
+  notifiedArticleId: number | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

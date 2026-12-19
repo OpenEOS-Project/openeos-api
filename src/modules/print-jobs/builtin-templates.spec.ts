@@ -10,6 +10,11 @@ import {
   HOSPITALITY_RECEIPT_TEMPLATE,
   ISSUER_PRINT_BLOCK,
   agentTemplateMap,
+  ATTRIBUTION_PRINT_BLOCK,
+  ATTRIBUTION_TEMPLATES,
+  ORDER_TICKET_TEMPLATE,
+  printAttributionPayload,
+  withAttributionBlock,
   withIssuerBlock,
   withTseBlock,
 } from './builtin-templates';
@@ -240,5 +245,90 @@ describe('builtin print templates and the Cloud-TSE block', () => {
         ),
       }).toEqual({ name, notice: true });
     }
+  });
+});
+
+describe('OpenEOS-Hinweis auf gedruckten Belegen', () => {
+  it('prints it as the last line of every receipt to guests', () => {
+    expect(ATTRIBUTION_TEMPLATES).toEqual([
+      RECEIPT_TEMPLATE,
+      REFUND_RECEIPT_TEMPLATE,
+      PFAND_RETURN_RECEIPT_TEMPLATE,
+      TOKEN_RECEIPT_TEMPLATE,
+      HOSPITALITY_RECEIPT_TEMPLATE,
+    ]);
+    for (const name of ATTRIBUTION_TEMPLATES) {
+      const source = BUILTIN_PRINT_TEMPLATES[name];
+      const at = source.indexOf(ATTRIBUTION_PRINT_BLOCK);
+      expect(at).toBeGreaterThan(0);
+      // Danach nur noch Vorschub und Schnitt.
+      expect(
+        source
+          .slice(at + ATTRIBUTION_PRINT_BLOCK.length)
+          .split('\n')
+          .filter((l) => l.trim() !== ''),
+      ).toEqual(['<<FEED:3>>', '<<CUT>>']);
+    }
+  });
+
+  it('keeps kitchen tickets, order tickets and settlements without it', () => {
+    for (const name of [
+      ORDER_TICKET_TEMPLATE,
+      WAITER_SETTLEMENT_TEMPLATE,
+      'cancellation_ticket',
+    ]) {
+      expect(BUILTIN_PRINT_TEMPLATES[name]).not.toContain(
+        'openeos_attribution',
+      );
+    }
+  });
+
+  it('adds it to custom receipts after the TSE block, once', () => {
+    const map = agentTemplateMap([
+      {
+        type: RECEIPT_TEMPLATE,
+        template: { generatedTemplate: 'Bon {{ total }}\n<<FEED:3>>\n<<CUT>>' },
+      },
+    ]);
+    const source = map[RECEIPT_TEMPLATE];
+    expect(source.indexOf(ATTRIBUTION_PRINT_BLOCK)).toBeGreaterThan(
+      source.indexOf(TSE_PRINT_BLOCK),
+    );
+    expect(source.indexOf(ATTRIBUTION_PRINT_BLOCK)).toBeLessThan(
+      source.indexOf('<<FEED:3>>'),
+    );
+    expect(withAttributionBlock(source)).toBe(source);
+  });
+
+  it('sends the text unless switched off, only for receipts', () => {
+    const on = { openeos_attribution: 'Kasse: OpenEOS - openeos.de' };
+    expect(printAttributionPayload({ settings: {} }, RECEIPT_TEMPLATE)).toEqual(
+      on,
+    );
+    expect(printAttributionPayload(null, HOSPITALITY_RECEIPT_TEMPLATE)).toEqual(
+      on,
+    );
+    expect(
+      printAttributionPayload(
+        { settings: { receipt: { printAttribution: true } } },
+        REFUND_RECEIPT_TEMPLATE,
+      ),
+    ).toEqual(on);
+    expect(
+      printAttributionPayload(
+        { settings: { receipt: { printAttribution: false } } },
+        RECEIPT_TEMPLATE,
+      ),
+    ).toEqual({});
+    expect(printAttributionPayload({ settings: {} }, 'kitchen_ticket')).toEqual(
+      {},
+    );
+  });
+
+  it('stays plain ASCII and fits a 58 mm line', () => {
+    const text = printAttributionPayload(null, RECEIPT_TEMPLATE)
+      .openeos_attribution as string;
+    expect(/^[\x20-\x7e]+$/.test(text)).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(32);
   });
 });

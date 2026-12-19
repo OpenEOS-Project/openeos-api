@@ -18547,7 +18547,7 @@
         ]
       },
       "post": {
-        "description": "Legt ein Ticket an. Ist das Ticketsystem nicht erreichbar, wird die Anfrage zwischengespeichert und später zugestellt (`delivery: pending`).",
+        "description": "Legt ein Ticket an. Ist das Ticketsystem nicht erreichbar, wird die Anfrage zwischengespeichert und später zugestellt (`delivery: pending`). Optional als multipart/form-data mit bis zu 3 Dateien im Feld `files` (je höchstens 5 MB; Bilder png/jpg/gif/webp/heic, PDF, txt/log/csv, doc/docx/xls/xlsx/odt/ods). Fehler: 400 VALIDATION_ERROR mit reason SUPPORT_ATTACHMENTS_TOO_MANY, UPLOAD_FILE_TOO_LARGE oder UPLOAD_FILE_TYPE_INVALID (params.filename), 413 bei zu großer Datei.",
         "operationId": "support_createTicket",
         "parameters": [
           {
@@ -18574,6 +18574,11 @@
               "schema": {
                 "$ref": "#/components/schemas/CreateSupportTicketDto"
               }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSupportTicketDto"
+              }
             }
           }
         },
@@ -18588,6 +18593,36 @@
           }
         ],
         "summary": "New support request",
+        "tags": [
+          "Support"
+        ]
+      }
+    },
+    "/api/organizations/{organizationId}/support/unread": {
+      "get": {
+        "description": "Anzahl der Anfragen mit einer Antwort des Support-Teams, die der Benutzer noch nicht geöffnet hat (für den Hinweis an „Support“ in der Navigation). Liest nur die Datenbank, fragt das Ticketsystem nicht.",
+        "operationId": "support_unread",
+        "parameters": [
+          {
+            "name": "organizationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Requests with an unread support reply",
         "tags": [
           "Support"
         ]
@@ -18633,6 +18668,7 @@
     },
     "/api/organizations/{organizationId}/support/tickets/{ticketId}/replies": {
       "post": {
+        "description": "Im Ticketsystem steht vor dem Text „Name (Rolle) schreibt:“, in der App nicht. Optional als multipart/form-data mit bis zu 3 Dateien im Feld `files` (je höchstens 5 MB; Bilder png/jpg/gif/webp/heic, PDF, txt/log/csv, doc/docx/xls/xlsx/odt/ods). Fehler: 400 VALIDATION_ERROR mit reason SUPPORT_ATTACHMENTS_TOO_MANY, UPLOAD_FILE_TOO_LARGE oder UPLOAD_FILE_TYPE_INVALID (params.filename), 413 bei zu großer Datei.",
         "operationId": "support_replyToTicket",
         "parameters": [
           {
@@ -18656,6 +18692,11 @@
           "required": true,
           "content": {
             "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplySupportTicketDto"
+              }
+            },
+            "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/ReplySupportTicketDto"
               }
@@ -18861,6 +18902,7 @@
     },
     "/api/public/contact": {
       "post": {
+        "description": "Antwortet immer gleich. Der Absender bekommt eine knappe Eingangsbestätigung ohne Inhalte aus dem Formular (nur die Art der Anfrage), begrenzt je Adresse und IP.",
         "operationId": "contact_submit",
         "parameters": [],
         "requestBody": {

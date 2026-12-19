@@ -305,6 +305,9 @@ export const validationSchema = Joi.object({
     .uri({ scheme: ['https', 'http'] })
     .allow(''),
   ZAMMAD_TIMEOUT_MS: Joi.number().integer().min(1000).max(60000).empty(''),
+  // Geheimnis des Zammad-Webhooks (Signatur X-Hub-Signature). Leer: kein
+  // Webhook, neue Antworten werden nur per Abfrage gefunden.
+  ZAMMAD_WEBHOOK_SECRET: Joi.string().allow('').min(16),
 
   // Missbrauchsschranken: Organisationen je Benutzer und Mitglieder (inkl.
   // offener Einladungen) je Organisation. 0 = unbegrenzt.

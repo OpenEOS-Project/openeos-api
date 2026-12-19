@@ -433,8 +433,11 @@ describeWithDb('Kassenmeldung outbox (database)', () => {
     expect(provider.submissions).toHaveLength(0);
 
     // alerted_at: the fixed dates above are overdue by now (overdue alert).
+    // A second in the past: Postgres now() has microseconds, the service
+    // compares with a JS Date (milliseconds), so now() itself can still be
+    // "not due" within the same millisecond.
     await ds.query(
-      `UPDATE tax_office_notifications SET next_attempt_at = now(), alerted_at = NULL WHERE id = $1`,
+      `UPDATE tax_office_notifications SET next_attempt_at = now() - interval '1 second', alerted_at = NULL WHERE id = $1`,
       [row.id],
     );
     provider.failNext.push(

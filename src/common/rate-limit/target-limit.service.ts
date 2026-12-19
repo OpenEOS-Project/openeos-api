@@ -104,6 +104,12 @@ export const TARGET_LIMITS = {
   contactSender: { limit: 3, windowMs: 60 * 60 * 1000 },
   /** Kontaktformular: Benachrichtigungen insgesamt. */
   contactTotal: { limit: 60, windowMs: 60 * 60 * 1000 },
+  /** Kontaktformular: Eingangsbestaetigung je Absenderadresse. */
+  contactReceipt: { limit: 2, windowMs: 24 * 60 * 60 * 1000 },
+  /** Kontaktformular: Eingangsbestaetigungen je IP-Adresse. */
+  contactReceiptIp: { limit: 5, windowMs: 24 * 60 * 60 * 1000 },
+  /** Kontaktformular: Eingangsbestaetigungen insgesamt. */
+  contactReceiptTotal: { limit: 100, windowMs: 60 * 60 * 1000 },
   /** Newsletter-Bestaetigung von der Website: je Adresse. */
   newsletterSignup: { limit: 3, windowMs: 24 * 60 * 60 * 1000 },
   /** Newsletter-Bestaetigungen insgesamt (Schutz vor Massenanmeldungen). */

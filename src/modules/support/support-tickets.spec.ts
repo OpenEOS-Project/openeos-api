@@ -2,8 +2,10 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 
 import {
   OrganizationRole,
+  SupportAttachment,
   SupportOutbox,
   SupportTicket,
+  SupportTicketRead,
 } from '../../database/entities';
 import { SupportDeliveryService } from './support-delivery.service';
 import { SupportReadCache } from './support-read-cache';
@@ -78,29 +80,60 @@ const organizations = [
   },
 ];
 
-function setup() {
-  const zammad = new FakeZammad();
+/** Redis stand-in for the cache's invalidation marks (shared by instances). */
+class FakeRedis {
+  values = new Map<string, string>();
+  get(key: string) {
+    return Promise.resolve(this.values.get(key) ?? null);
+  }
+  set(key: string, value: string) {
+    this.values.set(key, value);
+    return Promise.resolve('OK');
+  }
+}
+
+interface Shared {
+  zammad: FakeZammad;
+  tickets: MemoryRepo<SupportTicket>;
+  outbox: MemoryRepo<SupportOutbox>;
+  messages: MemoryRepo<Record<string, unknown>>;
+  attachments: MemoryRepo<SupportAttachment>;
+  reads: MemoryRepo<SupportTicketRead>;
+}
+
+/**
+ * One API instance. `from`: a second instance on the same database and
+ * Zammad, with its own cache (`redis`: shared invalidation marks).
+ */
+function setup(options: { from?: Shared; redis?: FakeRedis } = {}) {
+  const zammad = options.from?.zammad ?? new FakeZammad();
   const client = zammad.client();
-  const cache = new SupportReadCache();
+  const cache = new SupportReadCache(options.redis as never);
   const allUsers = Object.values(users);
 
-  const tickets = new MemoryRepo<SupportTicket>();
+  const tickets = options.from?.tickets ?? new MemoryRepo<SupportTicket>();
   tickets.relations.user = (t) =>
     allUsers.find((u) => u.id === t.userId) ?? null;
   tickets.relations.organization = (t) =>
     organizations.find((o) => o.id === t.organizationId) ?? null;
-  const outbox = new MemoryRepo<SupportOutbox>(() => ({
-    status: 'pending',
-    attempts: 0,
-    uncertain: false,
-    articleDone: false,
-    firstAttemptAt: null,
-    lockedUntil: null,
-    lastError: null,
-  }));
+  const outbox =
+    options.from?.outbox ??
+    new MemoryRepo<SupportOutbox>(() => ({
+      status: 'pending',
+      attempts: 0,
+      uncertain: false,
+      articleDone: false,
+      firstAttemptAt: null,
+      lockedUntil: null,
+      lastError: null,
+    }));
   outbox.relations.user = (r) =>
     allUsers.find((u) => u.id === r.userId) ?? null;
-  const messages = new MemoryRepo<Record<string, unknown>>();
+  const messages =
+    options.from?.messages ?? new MemoryRepo<Record<string, unknown>>();
+  const attachments =
+    options.from?.attachments ?? new MemoryRepo<SupportAttachment>();
+  const reads = options.from?.reads ?? new MemoryRepo<SupportTicketRead>();
   const orgRepo = {
     findOne: ({ where }: { where: { id: string } }) =>
       Promise.resolve(organizations.find((o) => o.id === where.id) ?? null),
@@ -122,7 +155,11 @@ function setup() {
     transaction: async (cb: (manager: unknown) => Promise<unknown>) =>
       cb({
         getRepository: (entity: unknown) =>
-          entity === SupportTicket ? tickets : outbox,
+          entity === SupportTicket
+            ? tickets
+            : entity === SupportAttachment
+              ? attachments
+              : outbox,
       }),
     query: (_sql: string, params: [Date, Date, number]) => {
       const [now, lockedUntil] = params;
@@ -140,7 +177,13 @@ function setup() {
   };
 
   const email = {
-    sendSupportFallbackMail: jest.fn(() => Promise.resolve(true)),
+    appUrl: 'https://app.example.org',
+    sendSupportFallbackMail: jest.fn((_options: unknown) =>
+      Promise.resolve(true),
+    ),
+    sendSupportTicketReplyEmail: jest.fn((_options: unknown) =>
+      Promise.resolve(true),
+    ),
   };
   const settings = {
     resolvePlatformAdminEmail: jest.fn(() =>
@@ -166,6 +209,7 @@ function setup() {
     settings as never,
     configService as never,
     cronLock as never,
+    attachments as never,
   );
   const service = new SupportTicketsService(
     tickets as never,
@@ -177,8 +221,22 @@ function setup() {
     client,
     zammad.config,
     cache,
+    reads as never,
+    email as never,
+    cronLock as never,
   );
-  return { zammad, service, delivery, tickets, outbox, messages, email, cache };
+  return {
+    zammad,
+    service,
+    delivery,
+    tickets,
+    outbox,
+    messages,
+    email,
+    cache,
+    attachments,
+    reads,
+  };
 }
 
 const minutesLater = (minutes: number) =>
@@ -500,7 +558,7 @@ describe('SupportTicketsService (Zammad)', () => {
       const { service, zammad, ticket, zammadId, cache } =
         await withConversation();
       zammad.tickets.get(zammadId)!.state = 'closed';
-      cache.invalidateTicket(zammadId);
+      await cache.invalidateTicket(zammadId);
 
       const detail = await service.reply(
         ORG_A,
@@ -510,9 +568,10 @@ describe('SupportTicketsService (Zammad)', () => {
       );
 
       const posted = zammad.calls.find((c) => c.path === '/ticket_articles');
+      // In Zammad every app reply is the ticket's customer: name and role first.
       expect(posted?.body).toEqual({
         ticket_id: zammadId,
-        body: 'Danke, klappt!',
+        body: 'Max Mitglied (Mitglied) schreibt:\n\nDanke, klappt!',
         content_type: 'text/plain',
         type: 'web',
         sender: 'Customer',
@@ -668,7 +727,11 @@ describe('SupportTicketsService (Zammad)', () => {
       await delivery.runDue(minutesLater(2));
 
       const bodies = zammad.articles.get(1)!.map((a) => a.body);
-      expect(bodies.filter((b) => b === 'Nachtrag')).toHaveLength(1);
+      expect(
+        bodies.filter(
+          (b) => b === 'Max Mitglied (Mitglied) schreibt:\n\nNachtrag',
+        ),
+      ).toHaveLength(1);
       expect(zammad.tickets.get(1)!.state).toBe('open');
     });
 
@@ -697,7 +760,7 @@ describe('SupportTicketsService (Zammad)', () => {
       ]);
       expect(outbox.rows[0].payload).toEqual({});
       expect(zammad.articles.get(1)!.map((a) => a.body.split('\n')[0])).toEqual(
-        ['Erst', 'Dann'],
+        ['Erst', 'Max Mitglied (Mitglied) schreibt:'],
       );
     });
 
@@ -727,6 +790,354 @@ describe('SupportTicketsService (Zammad)', () => {
       );
       expect(detail.delivery).toBe('mailed');
       expect(detail.messages[0].delivery).toBe('mailed');
+    });
+  });
+
+  describe('several API instances', () => {
+    it('a stale cache on another instance never resets a reopened ticket', async () => {
+      const a = setup();
+      const created = await a.service.create(ORG_A, users.memberA as never, {
+        body: 'Frage',
+      });
+      const zammadId = a.tickets.rows[0].zammadTicketId!;
+      a.zammad.tickets.get(zammadId)!.state = 'closed';
+      a.zammad.tickets.get(zammadId)!.updated_at = new Date(
+        Date.now() + 1000,
+      ).toISOString();
+
+      // Instance B reads (and caches) the closed state.
+      const b = setup({ from: a });
+      expect(
+        (await b.service.list(ORG_A, users.memberA as never)).tickets[0].status,
+      ).toBe('closed');
+
+      // The reply goes through instance A and reopens the ticket.
+      await new Promise((r) => setTimeout(r, 5));
+      await a.service.reply(
+        ORG_A,
+        created.id,
+        users.memberA as never,
+        'Doch noch was',
+      );
+      expect(a.tickets.rows[0].state).toBe('open');
+
+      // B still holds "closed" in its cache — but must not write it back.
+      const list = await b.service.list(ORG_A, users.memberA as never);
+      expect(list.tickets[0].status).toBe('open');
+      expect(a.tickets.rows[0].state).toBe('open');
+    });
+
+    it('a write on one instance invalidates the cache of the others (Redis)', async () => {
+      const redis = new FakeRedis();
+      const a = setup({ redis });
+      const created = await a.service.create(ORG_A, users.memberA as never, {
+        body: 'Frage',
+      });
+      const b = setup({ from: a, redis });
+      await b.service.detail(ORG_A, created.id, users.memberA as never);
+
+      await new Promise((r) => setTimeout(r, 5));
+      await a.service.reply(
+        ORG_A,
+        created.id,
+        users.memberA as never,
+        'Nachtrag',
+      );
+      // B's cached history (15 s) is ignored: the reply shows up at once.
+      const detail = await b.service.detail(
+        ORG_A,
+        created.id,
+        users.memberA as never,
+      );
+      expect(detail.messages.map((m) => m.html)).toEqual([
+        '<p>Frage</p>',
+        '<p>Nachtrag</p>',
+      ]);
+    });
+  });
+
+  describe('attachments from the app', () => {
+    const png = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a', 'hex'),
+      Buffer.from('image'),
+    ]);
+
+    it('sends files with a new request and a reply, then drops them', async () => {
+      const { service, zammad, tickets, attachments } = setup();
+      const created = await service.create(
+        ORG_A,
+        users.memberA as never,
+        { body: 'Siehe Bild' },
+        {},
+        [
+          {
+            filename: 'kasse.png',
+            contentType: 'image/png',
+            size: png.length,
+            data: png,
+          },
+        ],
+      );
+      const zammadId = tickets.rows[0].zammadTicketId!;
+      const create = zammad.calls.find((c) => c.path === '/tickets');
+      expect(create?.body?.article?.attachments).toEqual([
+        {
+          filename: 'kasse.png',
+          data: png.toString('base64'),
+          'mime-type': 'image/png',
+        },
+      ]);
+      expect(create?.body?.article?.body).toContain('Anhänge: kasse.png');
+      expect(attachments.rows).toHaveLength(0);
+
+      const detail = await service.reply(
+        ORG_A,
+        created.id,
+        users.memberA as never,
+        'Und das Protokoll',
+        [
+          {
+            filename: 'log.txt',
+            contentType: 'text/plain',
+            size: 3,
+            data: Buffer.from('abc'),
+          },
+        ],
+      );
+      const article = zammad.calls.find((c) => c.path === '/ticket_articles');
+      expect(article?.body?.attachments).toEqual([
+        {
+          filename: 'log.txt',
+          data: Buffer.from('abc').toString('base64'),
+          'mime-type': 'text/plain',
+        },
+      ]);
+      expect(attachments.rows).toHaveLength(0);
+      // The app lists them with the messages (served via the proxy).
+      expect(
+        detail.messages.map((m) => m.attachments.map((a) => a.filename)),
+      ).toEqual([['kasse.png'], ['log.txt']]);
+      expect(zammad.articles.get(zammadId)).toHaveLength(2);
+    });
+
+    it('keeps files while Zammad is down and delivers them later', async () => {
+      const { service, zammad, delivery, attachments } = setup();
+      zammad.outage = true;
+      await service.create(
+        ORG_A,
+        users.memberA as never,
+        { body: 'Mit Anhang' },
+        {},
+        [
+          {
+            filename: 'a.pdf',
+            contentType: 'application/pdf',
+            size: 5,
+            data: Buffer.from('%PDF-'),
+          },
+        ],
+      );
+      expect(attachments.rows).toHaveLength(1);
+      zammad.outage = false;
+      await delivery.runDue(minutesLater(2));
+      expect(
+        zammad.articles.get(1)![0].attachments.map((a) => a.filename),
+      ).toEqual(['a.pdf']);
+      expect(attachments.rows).toHaveLength(0);
+    });
+
+    it('a fallback mail carries the files', async () => {
+      const { service, zammad, delivery, email, attachments } = setup();
+      zammad.outage = true;
+      await service.create(
+        ORG_A,
+        users.memberA as never,
+        { body: 'Mit Anhang' },
+        {},
+        [
+          {
+            filename: 'a.pdf',
+            contentType: 'application/pdf',
+            size: 5,
+            data: Buffer.from('%PDF-'),
+          },
+        ],
+      );
+      await delivery.runDue(minutesLater(49 * 60));
+      const [mail] = email.sendSupportFallbackMail.mock.calls[0] as unknown as [
+        { attachments: { filename: string }[] },
+      ];
+      expect(mail.attachments.map((a) => a.filename)).toEqual(['a.pdf']);
+      expect(attachments.rows).toHaveLength(0);
+    });
+  });
+
+  describe('replies from the support team', () => {
+    async function withAgentReply(
+      options: { internal?: boolean; sender?: string; age?: number } = {},
+    ) {
+      const ctx = setup();
+      const ticket = await ctx.service.create(ORG_A, users.memberA as never, {
+        body: 'Wie geht das?',
+      });
+      const zammadId = ctx.tickets.rows[0].zammadTicketId!;
+      const article = ctx.zammad.addArticle(zammadId, {
+        sender: options.sender ?? 'Agent',
+        type: 'note',
+        internal: options.internal ?? false,
+        content_type: 'text/html',
+        body: '<p>So geht es: <b>Einstellungen</b> &amp; fertig.</p>',
+        created_at: new Date(Date.now() - (options.age ?? 0)).toISOString(),
+      });
+      return { ...ctx, ticket, zammadId, article };
+    }
+
+    const hook = (zammadId: number, article: { id: number }, extra = {}) => ({
+      ticket: { id: zammadId, group: 'OpenEOS' },
+      article: {
+        id: article.id,
+        ticket_id: zammadId,
+        sender: 'Agent',
+        internal: false,
+        ...extra,
+      },
+    });
+
+    it('webhook: one mail to the creator per article, even if sent twice', async () => {
+      const { service, email, zammadId, article, ticket } =
+        await withAgentReply();
+      await expect(
+        service.handleWebhook(hook(zammadId, article)),
+      ).resolves.toEqual({ handled: true });
+      await service.handleWebhook(hook(zammadId, article));
+      await service.pollOnce();
+
+      expect(email.sendSupportTicketReplyEmail).toHaveBeenCalledTimes(1);
+      expect(email.sendSupportTicketReplyEmail.mock.calls[0][0]).toEqual({
+        to: 'member-a@example.org',
+        locale: 'de',
+        recipientName: 'Max Mitglied',
+        ticketTitle: ticket.title,
+        ticketNumber: ticket.number,
+        preview: 'So geht es: Einstellungen & fertig.',
+        url: `https://app.example.org/support/${ticket.id}`,
+      });
+    });
+
+    it('webhook ignores internal notes, customer articles, other groups and unknown tickets', async () => {
+      const { service, email, zammadId, article } = await withAgentReply();
+      const results = await Promise.all([
+        service.handleWebhook(hook(zammadId, article, { internal: true })),
+        service.handleWebhook(hook(zammadId, article, { sender: 'Customer' })),
+        service.handleWebhook({
+          ...hook(zammadId, article),
+          ticket: { id: zammadId, group: 'Vertrieb' },
+        }),
+        service.handleWebhook(hook(9999, article)),
+        service.handleWebhook({} as never),
+      ]);
+      expect(results.map((r) => r.handled)).toEqual([
+        false,
+        false,
+        false,
+        false,
+        false,
+      ]);
+      expect(email.sendSupportTicketReplyEmail).not.toHaveBeenCalled();
+    });
+
+    it('without webhook the poll finds the reply and mails once', async () => {
+      const { service, email } = await withAgentReply();
+      await service.pollOnce();
+      await service.pollOnce();
+      expect(email.sendSupportTicketReplyEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it('no mail for internal notes or for replies older than a day', async () => {
+      const internal = await withAgentReply({ internal: true });
+      await internal.service.pollOnce();
+      expect(internal.email.sendSupportTicketReplyEmail).not.toHaveBeenCalled();
+
+      const old = await withAgentReply({ age: 25 * 60 * 60 * 1000 });
+      await old.service.pollOnce();
+      expect(old.email.sendSupportTicketReplyEmail).not.toHaveBeenCalled();
+      // …but it is remembered: no mail later either.
+      expect(old.tickets.rows[0].notifiedArticleId).toBe(old.article.id);
+    });
+
+    it('no mail when the creator has the conversation open', async () => {
+      const { service, email, ticket } = await withAgentReply();
+      await service.detail(ORG_A, ticket.id, users.memberA as never);
+      await service.pollOnce();
+      expect(email.sendSupportTicketReplyEmail).not.toHaveBeenCalled();
+    });
+
+    it('unread badge: creator sees it until opening, colleagues never by default', async () => {
+      const { service, ticket } = await withAgentReply();
+      await service.pollOnce();
+
+      expect(await service.unreadCount(ORG_A, users.memberA as never)).toEqual({
+        count: 1,
+        ticketIds: [ticket.id],
+      });
+      const list = await service.list(ORG_A, users.memberA as never);
+      expect(list.tickets[0]).toMatchObject({ unread: true, answered: true });
+      expect(
+        (await service.unreadCount(ORG_A, users.adminA as never)).count,
+      ).toBe(0);
+
+      const detail = await service.detail(
+        ORG_A,
+        ticket.id,
+        users.memberA as never,
+      );
+      expect(detail.unread).toBe(false);
+      expect(
+        (await service.unreadCount(ORG_A, users.memberA as never)).count,
+      ).toBe(0);
+    });
+
+    it('"answered" while the support team wrote last; activity = newest public article', async () => {
+      const { service, zammad, zammadId, ticket, article } =
+        await withAgentReply();
+      let list = await service.list(ORG_A, users.memberA as never);
+      expect(list.tickets[0]).toMatchObject({ status: 'new', answered: true });
+      expect(new Date(list.tickets[0].lastActivityAt).toISOString()).toBe(
+        article.created_at,
+      );
+
+      // An internal note later does not count as activity.
+      zammad.addArticle(zammadId, {
+        sender: 'Agent',
+        type: 'note',
+        internal: true,
+        body: 'intern',
+        created_at: new Date(Date.now() + 60_000).toISOString(),
+      });
+      list = await service.list(ORG_A, users.memberA as never);
+      expect(new Date(list.tickets[0].lastActivityAt).toISOString()).toBe(
+        article.created_at,
+      );
+
+      await service.reply(ORG_A, ticket.id, users.memberA as never, 'Danke');
+      list = await service.list(ORG_A, users.memberA as never);
+      expect(list.tickets[0]).toMatchObject({
+        status: 'open',
+        answered: false,
+      });
+    });
+
+    it('app replies show without the author line the support team sees', async () => {
+      const { service, ticket } = await withAgentReply();
+      const detail = await service.reply(
+        ORG_A,
+        ticket.id,
+        users.adminA as never,
+        'Ich übernehme',
+      );
+      const last = detail.messages.at(-1)!;
+      expect(last.html).toBe('<p>Ich übernehme</p>');
+      expect(last.authorName).toBe('Ada Admin');
     });
   });
 });

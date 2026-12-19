@@ -762,6 +762,65 @@ Kasse / Schichtleitung
 <<CUT>>
 `;
 
+/**
+ * Text des OpenEOS-Hinweises auf gedruckten Belegen. Nur ASCII, wie der
+ * Rest der Bons (keine Umlaute, kein Mittelpunkt — nicht jeder Drucker
+ * hat die passende Codepage).
+ */
+export const PRINT_ATTRIBUTION_TEXT = 'Kasse: OpenEOS - openeos.de';
+
+/**
+ * Kleiner Hinweis auf OpenEOS als letzte Zeile der Belege an Gaeste. Die
+ * API schickt `openeos_attribution` nur, solange die Organisation ihn
+ * nicht abgeschaltet hat (`settings.receipt.printAttribution`); ohne den
+ * Wert druckt der Block nichts. Eigenstaendig wie der TSE-Block, damit er
+ * auch an eigene Vorlagen gehaengt werden kann ({@link withAttributionBlock}).
+ */
+export const ATTRIBUTION_PRINT_BLOCK = `{% if openeos_attribution is defined and openeos_attribution %}
+<<CENTER>>{{ openeos_attribution }}<</CENTER>>
+{% endif %}
+`;
+
+/** Belege an Gaeste, die den OpenEOS-Hinweis tragen (abschaltbar). */
+export const ATTRIBUTION_TEMPLATES: readonly string[] = [
+  RECEIPT_TEMPLATE,
+  REFUND_RECEIPT_TEMPLATE,
+  PFAND_RETURN_RECEIPT_TEMPLATE,
+  TOKEN_RECEIPT_TEMPLATE,
+  HOSPITALITY_RECEIPT_TEMPLATE,
+];
+
+/**
+ * Druckt die Organisation den OpenEOS-Hinweis auf Belege? Standard ja; aus
+ * nur, wenn ein Admin `settings.receipt.printAttribution` auf `false`
+ * gesetzt hat (der Bon gehoert dem Verein).
+ */
+export function printsAttribution(
+  organization:
+    | { settings?: { receipt?: { printAttribution?: boolean } } }
+    | null
+    | undefined,
+): boolean {
+  return organization?.settings?.receipt?.printAttribution !== false;
+}
+
+/**
+ * `openeos_attribution` fuer den Druckauftrag: nur bei Belegen an Gaeste
+ * und nur, wenn der Hinweis nicht abgeschaltet ist; sonst nichts.
+ */
+export function printAttributionPayload(
+  organization:
+    | { settings?: { receipt?: { printAttribution?: boolean } } }
+    | null
+    | undefined,
+  templateName: string,
+): { openeos_attribution?: string } {
+  return ATTRIBUTION_TEMPLATES.includes(templateName) &&
+    printsAttribution(organization)
+    ? { openeos_attribution: PRINT_ATTRIBUTION_TEXT }
+    : {};
+}
+
 /** Vorlagen, auf denen die TSE-Angaben stehen muessen. */
 export const TSE_RECEIPT_TEMPLATES: readonly string[] = [
   RECEIPT_TEMPLATE,
@@ -794,6 +853,15 @@ function insertBeforeTrailingControl(source: string, block: string): string {
   const head = lines.slice(0, insertAt).join('\n');
   const tail = lines.slice(insertAt).join('\n');
   return `${head}${head ? '\n' : ''}${block}${tail}`;
+}
+
+/**
+ * Vorlage um den OpenEOS-Hinweis ergaenzen (vor Vorschub und Schnitt am
+ * Ende, also als letzte gedruckte Zeile), falls sie ihn nicht schon hat.
+ */
+export function withAttributionBlock(source: string): string {
+  if (source.includes('openeos_attribution')) return source;
+  return insertBeforeTrailingControl(source, ATTRIBUTION_PRINT_BLOCK);
 }
 
 /**
@@ -836,12 +904,16 @@ export function withPaymentLabel(source: string): string {
 
 export const BUILTIN_PRINT_TEMPLATES: Record<string, string> = {
   [ORDER_TICKET_TEMPLATE]: ORDER_TICKET_SOURCE,
-  [REFUND_RECEIPT_TEMPLATE]: REFUND_RECEIPT_SOURCE,
-  [RECEIPT_TEMPLATE]: RECEIPT_SOURCE,
-  [PFAND_RETURN_RECEIPT_TEMPLATE]: PFAND_RETURN_RECEIPT_SOURCE,
+  [REFUND_RECEIPT_TEMPLATE]: withAttributionBlock(REFUND_RECEIPT_SOURCE),
+  [RECEIPT_TEMPLATE]: withAttributionBlock(RECEIPT_SOURCE),
+  [PFAND_RETURN_RECEIPT_TEMPLATE]: withAttributionBlock(
+    PFAND_RETURN_RECEIPT_SOURCE,
+  ),
   [WAITER_SETTLEMENT_TEMPLATE]: WAITER_SETTLEMENT_SOURCE,
-  [HOSPITALITY_RECEIPT_TEMPLATE]: HOSPITALITY_RECEIPT_SOURCE,
-  [TOKEN_RECEIPT_TEMPLATE]: TOKEN_RECEIPT_SOURCE,
+  [HOSPITALITY_RECEIPT_TEMPLATE]: withAttributionBlock(
+    HOSPITALITY_RECEIPT_SOURCE,
+  ),
+  [TOKEN_RECEIPT_TEMPLATE]: withAttributionBlock(TOKEN_RECEIPT_SOURCE),
   [CANCELLATION_TICKET_TEMPLATE]: `{# Zeichen pro Zeile: \`columns\` des Druckers, sonst 42 (80 mm) bzw. 32 (58 mm).
    Keine Zeile darf breiter sein, BIG zaehlt doppelt. #}
 {% set cols = columns|default(42 if paper_width|default(80) == 80 else 32, true)|int %}
@@ -917,6 +989,13 @@ export function agentTemplateMap(
   for (const name of TSE_RECEIPT_TEMPLATES) {
     if (templateMap[name]) {
       templateMap[name] = withTseBlock(withIssuerBlock(templateMap[name]));
+    }
+  }
+  // Der OpenEOS-Hinweis als letzte Zeile (druckt nur, wenn die API
+  // `openeos_attribution` schickt, also nicht abgeschaltet ist).
+  for (const name of ATTRIBUTION_TEMPLATES) {
+    if (templateMap[name]) {
+      templateMap[name] = withAttributionBlock(templateMap[name]);
     }
   }
   for (const [name, source] of Object.entries(BUILTIN_PRINT_TEMPLATES)) {

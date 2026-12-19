@@ -1529,6 +1529,8 @@ export class EmailService {
     replyTo: string;
     subject: string;
     text: string;
+    /** Files the customer attached (they were meant for the ticket). */
+    attachments?: SendEmailOptions['attachments'];
   }): Promise<boolean> {
     const html = this.getBaseTemplate(`
       <h1>${escapeHtml(options.subject)}</h1>
@@ -1541,6 +1543,117 @@ export class EmailService {
       subject: options.subject,
       html,
       text: options.text,
+      ...(options.attachments?.length
+        ? { attachments: options.attachments }
+        : {}),
+    });
+  }
+
+  /**
+   * The support team answered a request in the ticket system. Goes to the
+   * member who created it — a service mail, not switchable. Short excerpt
+   * and a link to the conversation in the app, where the whole history is
+   * and where they can reply.
+   */
+  async sendSupportTicketReplyEmail(options: {
+    to: string;
+    locale: 'de' | 'en';
+    recipientName: string;
+    ticketTitle: string;
+    ticketNumber: string | null;
+    preview: string;
+    url: string;
+  }): Promise<boolean> {
+    const en = options.locale === 'en';
+    const nummer = options.ticketNumber ? ` (#${options.ticketNumber})` : '';
+    const subject = en
+      ? `New reply to your support request${nummer}`
+      : `Neue Antwort auf deine Support-Anfrage${nummer}`;
+    const intro = en
+      ? `Hi ${options.recipientName}, the OpenEOS support team has replied to your request.`
+      : `Hallo ${options.recipientName}, das OpenEOS-Support-Team hat auf deine Anfrage geantwortet.`;
+    const html = rahmen({
+      kontext: 'Support',
+      titel: `OpenEOS — ${subject}`,
+      preheader: intro,
+      empfaenger: options.to,
+      appUrl: this.appUrl,
+      sprache: options.locale,
+      inhalt: stapeln(
+        ueberschrift(en ? 'We replied.' : 'Wir haben geantwortet.'),
+        absatz(intro),
+        datenblock(en ? 'Your request' : 'Deine Anfrage', [
+          [en ? 'Subject' : 'Betreff', options.ticketTitle],
+          ...(options.ticketNumber
+            ? ([[en ? 'Number' : 'Nummer', `#${options.ticketNumber}`]] as [
+                string,
+                string,
+              ][])
+            : []),
+        ]),
+        options.preview ? zitat(options.preview) : null,
+        knopf(options.url, en ? 'Read the reply' : 'Antwort lesen'),
+        ersatzlink(options.url, options.locale),
+        fussnote(
+          en
+            ? 'Reply directly in OpenEOS under Support — that is where the whole conversation is.'
+            : 'Antworte direkt in OpenEOS unter Support – dort steht der ganze Verlauf.',
+        ),
+      ),
+    });
+    return this.sendEmail({ to: options.to, subject, html });
+  }
+
+  /**
+   * Receipt for the website contact form. The address is not verified,
+   * so the mail says as little as possible: no text from the form, only
+   * the kind of request — nobody can use it to send content to strangers.
+   */
+  async sendContactRequestReceipt(options: {
+    to: string;
+    locale: 'de' | 'en';
+    kind: 'demo' | 'contact' | 'feedback' | 'feature';
+  }): Promise<boolean> {
+    const en = options.locale === 'en';
+    const labels = {
+      demo: en ? 'Demo request' : 'Demo-Anfrage',
+      contact: en ? 'Contact request' : 'Kontaktanfrage',
+      feedback: en ? 'Feedback' : 'Rückmeldung',
+      feature: en ? 'Feature request' : 'Funktionswunsch',
+    } as const;
+    const subject = en
+      ? 'We received your message'
+      : 'Deine Nachricht ist bei uns angekommen';
+    const intro = en
+      ? 'Thanks for getting in touch. We have received your message and will get back to you as soon as possible — usually within two working days.'
+      : 'Danke für deine Nachricht. Sie ist bei uns angekommen, wir melden uns so bald wie möglich – meist innerhalb von zwei Werktagen.';
+    const html = rahmen({
+      kontext: en ? 'Contact' : 'Kontakt',
+      titel: `OpenEOS — ${subject}`,
+      preheader: intro,
+      empfaenger: options.to,
+      appUrl: this.appUrl,
+      sprache: options.locale,
+      ohneKontoLink: true,
+      inhalt: stapeln(
+        ueberschrift(en ? 'Message received.' : 'Nachricht erhalten.'),
+        absatz(intro),
+        datenblock(en ? 'Your message' : 'Deine Nachricht', [
+          [en ? 'Type' : 'Art', labels[options.kind]],
+        ]),
+        hinweis(
+          en ? 'Not you?' : 'Nicht von dir?',
+          en
+            ? 'Then someone entered your address on openeos.de. You can ignore this email — you will not hear from us again about it.'
+            : 'Dann hat jemand deine Adresse auf openeos.de eingegeben. Du kannst diese Mail ignorieren – weitere Mails dazu bekommst du nicht.',
+        ),
+      ),
+    });
+    return this.sendEmail({
+      to: options.to,
+      subject,
+      html,
+      redactRecipient: true,
     });
   }
 
@@ -2335,10 +2448,11 @@ export class EmailService {
     kontext = 'Benachrichtigung',
   ): string {
     const angepasst = content
-      // Überschrift
+      // Überschrift (nur der öffnende Tag: linear, kein Rückwärtssuchen
+      // über den Inhalt bis zum schließenden Tag)
       .replace(
-        /<h1[^>]*>([\s\S]*?)<\/h1>/g,
-        '<h1 style="margin:0 0 12px;font-family:Arial, Helvetica, sans-serif;font-size:30px;line-height:1.1;font-weight:bold;letter-spacing:-0.9px;color:#14180f">$1</h1>',
+        /<h1\b[^>]*>/g,
+        '<h1 style="margin:0 0 12px;font-family:Arial, Helvetica, sans-serif;font-size:30px;line-height:1.1;font-weight:bold;letter-spacing:-0.9px;color:#14180f">',
       )
       // Der blaue Knopf aus der alten Vorlage
       .replace(

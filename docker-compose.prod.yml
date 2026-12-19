@@ -129,6 +129,7 @@ services:
       ZAMMAD_TAG_FORM: ${ZAMMAD_TAG_FORM:-}
       ZAMMAD_AGENT_URL: ${ZAMMAD_AGENT_URL:-}
       ZAMMAD_TIMEOUT_MS: ${ZAMMAD_TIMEOUT_MS:-}
+      ZAMMAD_WEBHOOK_SECRET: ${ZAMMAD_WEBHOOK_SECRET:-}
 
       # Zeitzone für stundenbasierte Auswertungen
       REPORT_TIMEZONE: ${REPORT_TIMEZONE:-Europe/Berlin}

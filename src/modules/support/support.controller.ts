@@ -9,8 +9,17 @@ import {
   Post,
   Res,
   StreamableFile,
+  UploadedFiles,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { FilesInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { SupportService } from './support.service';
@@ -23,6 +32,28 @@ import {
 } from './dto';
 import { CurrentUser } from '../../common/decorators';
 import { User } from '../../database/entities';
+import {
+  SUPPORT_MAX_FILE_BYTES,
+  SUPPORT_MAX_FILES,
+  type UploadedSupportFile,
+  validateSupportFiles,
+} from './support-attachments';
+
+/**
+ * multer stops at one file more than allowed (so the service can answer
+ * with its own message) and at the per-file size.
+ */
+const filesInterceptor = () =>
+  FilesInterceptor('files', SUPPORT_MAX_FILES + 1, {
+    limits: {
+      fileSize: SUPPORT_MAX_FILE_BYTES,
+      files: SUPPORT_MAX_FILES + 1,
+      fields: 10,
+      fieldSize: 64 * 1024,
+    },
+  });
+
+const FILES_DESCRIPTION = `Optional als multipart/form-data mit bis zu ${SUPPORT_MAX_FILES} Dateien im Feld \`files\` (je höchstens ${SUPPORT_MAX_FILE_BYTES / 1024 / 1024} MB; Bilder png/jpg/gif/webp/heic, PDF, txt/log/csv, doc/docx/xls/xlsx/odt/ods). Fehler: 400 VALIDATION_ERROR mit reason SUPPORT_ATTACHMENTS_TOO_MANY, UPLOAD_FILE_TOO_LARGE oder UPLOAD_FILE_TYPE_INVALID (params.filename), 413 bei zu großer Datei.`;
 
 @ApiTags('Support')
 @ApiBearerAuth('JWT-auth')
@@ -107,23 +138,46 @@ export class SupportController {
     return { data: await this.ticketsService.list(organizationId, user) };
   }
 
+  @Get('unread')
+  @ApiOperation({
+    summary: 'Requests with an unread support reply',
+    description:
+      'Anzahl der Anfragen mit einer Antwort des Support-Teams, die der Benutzer noch nicht geöffnet hat (für den Hinweis an „Support“ in der Navigation). Liest nur die Datenbank, fragt das Ticketsystem nicht.',
+  })
+  async unread(
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @CurrentUser() user: User,
+  ) {
+    return {
+      data: await this.ticketsService.unreadCount(organizationId, user),
+    };
+  }
+
   @Post('tickets')
   @Throttle({ default: { limit: 20, ttl: 3600000 } })
+  @UseInterceptors(filesInterceptor())
+  @ApiConsumes('application/json', 'multipart/form-data')
   @ApiOperation({
     summary: 'New support request',
-    description:
-      'Legt ein Ticket an. Ist das Ticketsystem nicht erreichbar, wird die Anfrage zwischengespeichert und später zugestellt (`delivery: pending`).',
+    description: `Legt ein Ticket an. Ist das Ticketsystem nicht erreichbar, wird die Anfrage zwischengespeichert und später zugestellt (\`delivery: pending\`). ${FILES_DESCRIPTION}`,
   })
+  @ApiBody({ type: CreateSupportTicketDto })
   async createTicket(
     @Param('organizationId', ParseUUIDPipe) organizationId: string,
     @Body() dto: CreateSupportTicketDto,
     @CurrentUser() user: User,
+    @UploadedFiles() files: UploadedSupportFile[] | undefined,
     @Headers('user-agent') userAgent?: string,
   ) {
+    const checked = validateSupportFiles(files);
     return {
-      data: await this.ticketsService.create(organizationId, user, dto, {
-        userAgent,
-      }),
+      data: await this.ticketsService.create(
+        organizationId,
+        user,
+        dto,
+        { userAgent },
+        checked,
+      ),
     };
   }
 
@@ -145,21 +199,28 @@ export class SupportController {
 
   @Post('tickets/:ticketId/replies')
   @Throttle({ default: { limit: 60, ttl: 3600000 } })
+  @UseInterceptors(filesInterceptor())
+  @ApiConsumes('application/json', 'multipart/form-data')
   @ApiOperation({
     summary: 'Reply to a support request (reopens it)',
+    description: `Im Ticketsystem steht vor dem Text „Name (Rolle) schreibt:“, in der App nicht. ${FILES_DESCRIPTION}`,
   })
+  @ApiBody({ type: ReplySupportTicketDto })
   async replyToTicket(
     @Param('organizationId', ParseUUIDPipe) organizationId: string,
     @Param('ticketId', ParseUUIDPipe) ticketId: string,
     @Body() dto: ReplySupportTicketDto,
     @CurrentUser() user: User,
+    @UploadedFiles() files: UploadedSupportFile[] | undefined,
   ) {
+    const checked = validateSupportFiles(files);
     return {
       data: await this.ticketsService.reply(
         organizationId,
         ticketId,
         user,
         dto.body,
+        checked,
       ),
     };
   }

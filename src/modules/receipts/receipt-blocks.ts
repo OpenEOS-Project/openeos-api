@@ -31,6 +31,17 @@ export type ReceiptBlock =
   | { type: 'fill'; label: string; lines: number }
   | { type: 'note'; text: string };
 
+/**
+ * Hinweis auf OpenEOS unter digitalen Belegen (Seite, PDF, Mail). Steht
+ * immer da; nur der gedruckte Bon laesst ihn sich abschalten
+ * (`settings.receipt.printAttribution`, siehe builtin-templates.ts).
+ * Bewusst kein Baustein: die Bausteine druckt auch der Bewirtungsbeleg.
+ */
+export const RECEIPT_ATTRIBUTION = {
+  text: 'Kasse: OpenEOS · openeos.de',
+  url: 'https://openeos.de/?utm_source=receipt',
+} as const;
+
 /** TSE-Angaben wie auf dem Bon (AEAO zu § 146a Nr. 2.4, § 6 KassenSichV). */
 export function tseBlocks(tse: TsePrintBlock | null): ReceiptBlock[] {
   if (!tse) return [];
