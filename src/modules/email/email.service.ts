@@ -1293,7 +1293,7 @@ export class EmailService {
         absatz(options.intro),
         datenblock('Details', options.rows),
         options.todo ? hinweis(options.todo.title, options.todo.text) : null,
-        knopf(`${this.appUrl}/integrations/tse`, 'Cloud-TSE ansehen'),
+        knopf(`${this.appUrl}/tse`, 'Cloud-TSE ansehen'),
       ),
     });
     return this.sendEmail({ to: options.to, subject: options.subject, html });
