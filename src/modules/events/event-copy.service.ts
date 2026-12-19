@@ -159,7 +159,9 @@ export function duplicateEventSettings(
     };
   }
   if (source.sales) {
-    settings.sales = { ...source.sales };
+    // Ohne den frueheren eigenen Vorlauf (fest 12 Stunden seit 2026-12-19).
+    const { earlyStartHours: _legacyLead, ...sales } = source.sales;
+    settings.sales = sales;
   }
   if (source.shop) {
     const shop = { ...source.shop };

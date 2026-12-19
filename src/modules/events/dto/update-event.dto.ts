@@ -63,7 +63,8 @@ export class UpdateEventDto {
 
   @ApiPropertyOptional({
     example: { allowOnlineOrders: true, requireTableNumber: false },
-    description: 'Event-Einstellungen',
+    description:
+      'Event-Einstellungen. `settings.sales.earlyStartHours` ist veraltet und wird ignoriert: echte Verkäufe beginnen immer 12 Stunden vor dem ersten Geschäftstag.',
   })
   @IsOptional()
   @IsObject()
