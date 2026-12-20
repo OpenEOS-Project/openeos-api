@@ -239,6 +239,20 @@ describe('MenuImportService.create', () => {
     });
   });
 
+  it('treats a non-array files value as no upload', async () => {
+    const ctx = setup();
+    dirs.push(ctx.uploadDir);
+    await ctx.service.create(ORG, EVENT, user, {
+      files: 'page.png' as unknown as [],
+      text: 'Bier 3 €',
+    });
+    expect(ctx.saved[0]).toMatchObject({
+      source: 'text',
+      inputText: 'Bier 3 €',
+      files: [],
+    });
+  });
+
   it('stores images under menu-imports/<id>/ in order', async () => {
     const ctx = setup();
     dirs.push(ctx.uploadDir);

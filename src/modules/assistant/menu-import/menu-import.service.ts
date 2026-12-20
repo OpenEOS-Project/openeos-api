@@ -140,7 +140,9 @@ export class MenuImportService implements OnApplicationBootstrap {
 
     // Der DTO prueft schon auf String; ein Array o. Ae. gilt als kein Text.
     const text = typeof input.text === 'string' ? input.text.trim() : '';
-    const prepared = await this.prepareInput(input.files, text);
+    // Multer liefert immer ein Array; alles andere gilt als keine Datei.
+    const files = Array.isArray(input.files) ? input.files : [];
+    const prepared = await this.prepareInput(files, text);
 
     const usage = await this.quota.reserve(
       organizationId,
