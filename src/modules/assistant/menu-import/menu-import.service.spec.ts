@@ -332,6 +332,15 @@ describe('MenuImportService.create', () => {
         files: [{ buffer: Buffer.alloc(2 * 1024 * 1024, 1) }],
       }),
     ).rejects.toThrow(/zu groß/);
+    // Kein String (z. B. doppeltes Formularfeld) zaehlt als kein Text.
+    await expect(
+      ctx.service.create(ORG, EVENT, user, {
+        files: [],
+        text: ['Pommes 3,50', 'Cola 2,50'] as unknown as string,
+      }),
+    ).rejects.toMatchObject({
+      response: { code: 'MENU_IMPORT_INVALID_FILES' },
+    });
     expect(ctx.reserve).not.toHaveBeenCalled();
   });
 

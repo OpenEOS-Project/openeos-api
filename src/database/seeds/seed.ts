@@ -37,7 +37,11 @@ async function seed() {
 
       await userRepository.save(admin);
       console.log(`  Created super admin: ${adminEmail}`);
-      console.log(`  Password: ${adminPassword}`);
+      console.log(
+        process.env.ADMIN_PASSWORD
+          ? '  Password: value of ADMIN_PASSWORD'
+          : '  Password: development default from src/database/seeds/seed.ts',
+      );
     } else {
       console.log('Super admin already exists, skipping...');
     }

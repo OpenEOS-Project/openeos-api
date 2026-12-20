@@ -44,6 +44,23 @@ export function escapeHtml(text: string): string {
  * Nachrichten werden mit Zeilenumbrüchen geschrieben; in HTML gegossen
  * verschwinden sie, und aus einer gegliederten Antwort wird ein Block.
  */
+/**
+ * Text-Alternative einer HTML-Mail: alles von `<` bis `>` faellt weg,
+ * Leerraum wird zusammengefasst. Ein Durchlauf ohne Rueckgriffe, also
+ * linear; danach steht keine spitze Klammer mehr im Text (Nutzertext
+ * steht im HTML ohnehin escaped als `&lt;`).
+ */
+export function stripHtmlToText(html: string): string {
+  let text = '';
+  let inTag = false;
+  for (const ch of html) {
+    if (ch === '<') inTag = true;
+    else if (ch === '>') inTag = false;
+    else if (!inTag) text += ch;
+  }
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 export function escapeHtmlMitUmbruechen(text: string): string {
   return escapeHtml(text)
     .replace(/(?:\r?\n){2,}/g, '<br /><br />')

@@ -22,6 +22,7 @@ import {
   CreateCategoryDto,
   UpdateCategoryDto,
   ReorderCategoriesDto,
+  MAX_REORDER_CATEGORIES,
 } from './dto';
 import { GatewayService } from '../gateway/gateway.service';
 import {
@@ -252,9 +253,15 @@ export class CategoriesService {
       'products',
     );
 
-    for (let i = 0; i < reorderDto.categoryIds.length; i++) {
+    // Der DTO verlangt schon ein Array mit Obergrenze; zweite Linie, damit
+    // die Schleife nie ueber ein fremdes `.length` laeuft.
+    const categoryIds = Array.isArray(reorderDto.categoryIds)
+      ? reorderDto.categoryIds.slice(0, MAX_REORDER_CATEGORIES)
+      : [];
+
+    for (let i = 0; i < categoryIds.length; i++) {
       await this.categoryRepository.update(
-        { id: reorderDto.categoryIds[i], eventId },
+        { id: categoryIds[i], eventId },
         { sortOrder: i },
       );
     }

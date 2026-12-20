@@ -256,7 +256,9 @@ export interface CsvParseResult {
 
 /** Parse a product-import CSV into validated rows. Never throws. */
 export function parseProductCsv(csv: string): CsvParseResult {
-  if (!csv || !csv.trim()) {
+  // Der DTO prueft schon auf String; hier zweite Linie, damit die
+  // Schleifen nie ueber ein fremdes `.length` laufen.
+  if (typeof csv !== 'string' || !csv.trim()) {
     return { rows: [], fatalError: 'Die Datei ist leer.' };
   }
 
