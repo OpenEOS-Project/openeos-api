@@ -53,6 +53,14 @@ RUN pnpm install --frozen-lockfile --prod \
 # ============================================
 FROM node:24-alpine AS runner
 
+# Security updates of the base image; npm, npx, corepack and yarn are not
+# needed at runtime (the server runs with plain node).
+# hadolint ignore=DL3017
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v* /root/.npm /root/.cache
+
 # Install dumb-init for proper signal handling + tzdata so we can pin TZ.
 # poppler-utils (pdfinfo/pdftoppm, GPL, called as a separate process): the
 # menu import turns PDFs into page images for AI providers without PDF
