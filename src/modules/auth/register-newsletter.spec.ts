@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { legalConfigFromEnv } from '../../config/legal.config';
 import { LegalAcceptance } from '../../database/entities/legal-acceptance.entity';
+import type { User } from '../../database/entities';
 import { NewsletterTopicConsent } from '../../database/entities/newsletter-topic-consent.entity';
 
 jest.mock('uuid', () => ({
@@ -112,8 +113,9 @@ describe('AuthService.register — newsletter consent', () => {
   });
 
   it('records no consent without a ticked box and no longer writes the old column', async () => {
-    const { service, inserted } = setup();
-    const { user } = await service.register({ ...base });
+    const { service, saved, inserted } = setup();
+    await service.register({ ...base });
+    const user = saved[0] as User;
     await service.register({
       ...base,
       newsletterOptIn: false,

@@ -523,6 +523,57 @@ export class EmailService {
   }
 
   /**
+   * Registrierung mit einer Adresse, zu der es schon ein Konto gibt. Bewusst
+   * ohne Namen oder andere Angaben aus der Registrierung.
+   */
+  async sendAccountExistsEmail(options: {
+    to: string;
+    locale: 'de' | 'en';
+    loginUrl: string;
+    resetUrl: string;
+  }): Promise<boolean> {
+    const en = options.locale === 'en';
+    const subject = en
+      ? 'You already have an OpenEOS account'
+      : 'Du hast schon ein OpenEOS-Konto';
+    const intro = en
+      ? 'Someone tried to register with OpenEOS using this email address. You already have an account, so nothing was created or changed. Just sign in, with your password or with a login link by email.'
+      : 'Jemand wollte sich mit dieser E-Mail-Adresse bei OpenEOS registrieren. Du hast schon ein Konto, deshalb wurde nichts angelegt oder geändert. Melde dich einfach an – mit deinem Passwort oder mit einem Anmeldelink per E-Mail.';
+    const reset = escapeHtml(options.resetUrl);
+    const html = rahmen({
+      kontext: en ? 'Sign-in' : 'Anmeldung',
+      titel: `OpenEOS — ${subject}`,
+      preheader: en
+        ? 'Sign in with your existing account.'
+        : 'Melde dich mit deinem bestehenden Konto an.',
+      empfaenger: options.to,
+      appUrl: this.appUrl,
+      sprache: options.locale,
+      inhalt: stapeln(
+        ueberschrift(
+          en ? 'You already have an account.' : 'Du hast schon ein Konto.',
+        ) + absatz(intro),
+        knopf(options.loginUrl, en ? 'Sign in' : 'Zur Anmeldung'),
+        ersatzlink(options.loginUrl, options.locale),
+        absatz(
+          en
+            ? `Forgot your password? Set a new one here: <a href="${reset}">${reset}</a>`
+            : `Passwort vergessen? Hier setzt du ein neues: <a href="${reset}">${reset}</a>`,
+          true,
+        ),
+        hinweis(
+          en ? 'That wasn’t you?' : 'Das warst nicht du?',
+          en
+            ? 'Then you don’t need to do anything.'
+            : 'Dann musst du nichts tun.',
+        ),
+      ),
+    });
+
+    return this.sendEmail({ to: options.to, subject, html });
+  }
+
+  /**
    * Hinweis: Die Anmeldung mit Passwort pausiert nach mehreren falschen
    * Passwoertern. Laufende Sitzungen und der Anmeldelink bleiben.
    */

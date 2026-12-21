@@ -57,15 +57,19 @@ export class LoginResponseDto {
 }
 
 export class RegisterResponseDto {
-  @ApiProperty({ type: UserResponseDto })
-  user: UserResponseDto;
-
   @ApiProperty({
     example: true,
     description:
       'Immer true — die E-Mail-Adresse muss vor dem Login bestätigt werden',
   })
   requiresEmailVerification: boolean;
+
+  @ApiProperty({
+    example: false,
+    description:
+      'true bei einer Registrierung ohne Passwort: Der Weg hinein ist der Anmeldelink per E-Mail',
+  })
+  magicLinkSent: boolean;
 
   @ApiProperty({
     example:

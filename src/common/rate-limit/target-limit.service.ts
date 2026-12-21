@@ -92,6 +92,8 @@ export const TARGET_LIMITS = {
   passwordReset: { limit: 3, windowMs: 60 * 60 * 1000 },
   /** Bestaetigungsmail erneut senden: je Adresse. */
   verificationResend: { limit: 3, windowMs: 60 * 60 * 1000 },
+  /** Registrierung mit einer schon vergebenen Adresse: Hinweis je Adresse. */
+  registrationNotice: { limit: 3, windowMs: 24 * 60 * 60 * 1000 },
   /** Anmeldelink per E-Mail: je Adresse. */
   loginMagicLink: { limit: 5, windowMs: 60 * 60 * 1000 },
   /** Helfer-Anmeldung zu Schichten: je Adresse. */

@@ -147,7 +147,7 @@ paths:
       x-api-token-scope: monitoring:read
   /api/auth/register:
     post:
-      description: Creates an account. Without a password the account is used via login links, and one is sent straight away.
+      description: Creates an account. Without a password the account is used via login links, and one is sent straight away. The response is the same if the address already has an account; that account stays unchanged and gets a notice by email.
       operationId: auth_register
       parameters: []
       requestBody:
@@ -158,15 +158,13 @@ paths:
               $ref: "#/components/schemas/RegisterDto"
       responses:
         "201":
-          description: Registered; mail sent
+          description: Request accepted; further steps by email
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/RegisterResponseDto"
         "400":
           description: Invalid input data
-        "409":
-          description: Email already exists
       summary: Register a new user
       tags: &a5
         - Auth
@@ -13985,69 +13983,23 @@ components:
         - country
         - acceptTerms
         - confirmBusiness
-    UserResponseDto:
-      type: object
-      properties:
-        id:
-          type: string
-          example: 550e8400-e29b-41d4-a716-446655440000
-        email:
-          type: string
-          example: max@example.com
-        firstName:
-          type: string
-          example: Max
-        lastName:
-          type: string
-          example: Mustermann
-        isActive:
-          type: boolean
-          example: true
-        isSuperAdmin:
-          type: boolean
-          example: false
-        hasPassword:
-          type: boolean
-          example: true
-          description: "Konto hat ein Passwort. false: Anmeldung nur per Anmeldelink; Passwort ändern (PATCH /auth/change-password) und E-Mail ändern (POST /users/me/email/change) gehen dann ohne aktuelles Passwort."
-        lastLoginAt:
-          type: object
-          example: 2024-01-15T10:30:00.000Z
-          nullable: true
-        createdAt:
-          format: date-time
-          type: string
-          example: 2024-01-01T00:00:00.000Z
-        updatedAt:
-          format: date-time
-          type: string
-          example: 2024-01-15T10:30:00.000Z
-      required:
-        - id
-        - email
-        - firstName
-        - lastName
-        - isActive
-        - isSuperAdmin
-        - hasPassword
-        - lastLoginAt
-        - createdAt
-        - updatedAt
     RegisterResponseDto:
       type: object
       properties:
-        user:
-          $ref: "#/components/schemas/UserResponseDto"
         requiresEmailVerification:
           type: boolean
           example: true
           description: Immer true — die E-Mail-Adresse muss vor dem Login bestätigt werden
+        magicLinkSent:
+          type: boolean
+          example: false
+          description: "true bei einer Registrierung ohne Passwort: Der Weg hinein ist der Anmeldelink per E-Mail"
         message:
           type: string
           example: Bitte bestätige deine E-Mail-Adresse. Wir haben dir einen Link geschickt.
       required:
-        - user
         - requiresEmailVerification
+        - magicLinkSent
         - message
     VerifyEmailDto:
       type: object
