@@ -229,9 +229,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/LoginResponseDto"
         "401":
-          description: Invalid credentials
-        "423":
-          description: Account locked
+          description: Sign-in not possible (INVALID_CREDENTIALS). The answer never says why.
       summary: Login user
       tags: *a5
   /api/auth/refresh:

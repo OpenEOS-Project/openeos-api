@@ -105,6 +105,11 @@ const TWO_FACTOR_PENDING_EXPIRY_MINUTES = 10;
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  /** Vergleichswert fuer Anmeldungen ohne Konto oder ohne Passwort. */
+  private readonly placeholderHash = bcrypt.hash(
+    crypto.randomBytes(32).toString('hex'),
+    BCRYPT_ROUNDS,
+  );
 
   constructor(
     @InjectRepository(User)
@@ -225,7 +230,7 @@ export class AuthService {
       : null;
 
     if (await this.findAccountForRegistration(email)) {
-      this.runAfterResponse('notice to existing account', () =>
+      this.runAfterResponse('Registration: notice to existing account', () =>
         this.notifyExistingAccount(email),
       );
     } else {
@@ -248,14 +253,12 @@ export class AuthService {
   }
 
   /** Startet Arbeit, auf die die Antwort nicht wartet; Fehler nur ins Log. */
-  private runAfterResponse(label: string, task: () => Promise<unknown>): void {
+  runAfterResponse(label: string, task: () => Promise<unknown>): void {
     void (async () => {
       try {
         await task();
       } catch (error) {
-        this.logger.error(
-          `Registration: ${label} failed: ${(error as Error).message}`,
-        );
+        this.logger.error(`${label} failed: ${(error as Error).message}`);
       }
     })();
   }
@@ -423,7 +426,7 @@ export class AuthService {
         (error as { code?: string }).code ??
         (error as { driverError?: { code?: string } }).driverError?.code;
       if (code === '23505' && (await this.findAccountForRegistration(email))) {
-        this.runAfterResponse('notice to existing account', () =>
+        this.runAfterResponse('Registration: notice to existing account', () =>
           this.notifyExistingAccount(email),
         );
         return;
@@ -449,7 +452,7 @@ export class AuthService {
       const appUrl =
         this.configService.get<string>('APP_URL') || 'http://localhost:3000';
       const verifyUrl = `${appUrl}/verify-email?token=${verificationToken}`;
-      this.runAfterResponse('verification mail', () =>
+      this.runAfterResponse('Registration: verification mail', () =>
         this.emailService.sendEmailVerificationEmail({
           to: user.email,
           firstName: user.firstName,
@@ -457,18 +460,18 @@ export class AuthService {
         }),
       );
     } else {
-      this.runAfterResponse('login link', () =>
+      this.runAfterResponse('Registration: login link', () =>
         this.requestLoginMagicLink(user.email),
       );
     }
 
-    this.runAfterResponse('admin notice', () =>
+    this.runAfterResponse('Registration: admin notice', () =>
       this.notifyAdminOfRegistration(user),
     );
 
     // Welche Fassungen angenommen wurden, mit Links und PDFs.
     const acceptedAt = new Date();
-    this.runAfterResponse('legal mail', async () =>
+    this.runAfterResponse('Registration: legal mail', async () =>
       this.legalService?.sendRegistrationEmail({
         user,
         organizationName: registeredOrganization?.name ?? null,
@@ -582,6 +585,10 @@ export class AuthService {
    * Passwort-Anmeldung pruefen. Sperren (je Adresse und fuer das ganze
    * Konto) betreffen nur diesen Weg: laufende Sitzungen bleiben, und der
    * Anmeldelink per E-Mail funktioniert weiter.
+   *
+   * Jeder Fehlschlag liefert `null`, ohne Grund: LocalStrategy macht daraus
+   * immer dieselbe Antwort. Der Grund steht im Log. Verglichen wird in jedem
+   * Fall genau einmal, notfalls mit einem Ersatz-Hash.
    */
   async validateUser(
     email: string,
@@ -593,57 +600,44 @@ export class AuthService {
       relations: ['userOrganizations', 'userOrganizations.organization'],
     });
 
-    if (!user) {
-      return null;
-    }
-
-    const waitMs = Math.max(
-      user.lockedUntil ? user.lockedUntil.getTime() - Date.now() : 0,
-      (await this.loginBackoff?.remainingMs(user.id, ip)) ?? 0,
+    const waitMs = user
+      ? Math.max(
+          user.lockedUntil ? user.lockedUntil.getTime() - Date.now() : 0,
+          (await this.loginBackoff?.remainingMs(user.id, ip)) ?? 0,
+        )
+      : 0;
+    const passwordMatches = await bcrypt.compare(
+      password,
+      user?.passwordHash ?? (await this.placeholderHash),
     );
+
+    if (!user) return null;
+
+    const refuse = (reason: string): null => {
+      this.logger.warn(`Password login refused for ${user.email}: ${reason}`);
+      return null;
+    };
+    // Gesperrt heisst gesperrt, auch mit dem richtigen Passwort.
     if (waitMs > 0) {
-      const remainingMinutes = Math.ceil(waitMs / 60000);
-      throw new UnauthorizedException({
-        code: ErrorCodes.ACCOUNT_LOCKED,
-        message: `Zu viele Fehlversuche: Die Anmeldung mit Passwort ist für ${remainingMinutes} Minuten gesperrt. Mit dem Anmeldelink per E-Mail kommst du weiterhin rein.`,
-        params: { minutes: remainingMinutes },
-      });
+      return refuse(
+        `paused after wrong passwords, ${Math.ceil(waitMs / 60000)} minutes left`,
+      );
     }
+    if (!user.isActive) return refuse('account is deactivated');
+    if (!user.passwordHash) return refuse('account has no password');
 
-    // Check if account is active
-    if (!user.isActive) {
-      throw new UnauthorizedException({
-        code: ErrorCodes.ACCOUNT_INACTIVE,
-        message: 'Konto ist deaktiviert',
-      });
-    }
-
-    /* Konten aus der Registrierung ohne Passwort haben keinen Hash. Hier
-       eine allgemeine "Anmeldedaten falsch"-Meldung auszugeben, hiesse,
-       Leute nach einem Passwort suchen zu lassen, das es nie gab. */
-    if (!user.passwordHash) {
-      throw new UnauthorizedException({
-        code: ErrorCodes.PASSWORD_LOGIN_UNAVAILABLE,
-        message:
-          'Für dieses Konto ist kein Passwort gesetzt. Melde dich per Anmeldelink an.',
-      });
-    }
-
-    // Validate password
-    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
-
-    if (!isPasswordValid) {
+    if (!passwordMatches) {
       await this.handleFailedLogin(user, ip);
       return null;
     }
 
-    // Password is valid — only now do we check email verification, so we
-    // never leak whether a password was correct via the error branch above.
+    /* Richtiges Passwort, Adresse noch nicht bestaetigt: Die Antwort sagt
+       es nicht, dafuer kommt die Bestaetigungsmail noch einmal. */
     if (!user.emailVerifiedAt) {
-      throw new ForbiddenException({
-        code: ErrorCodes.EMAIL_NOT_VERIFIED,
-        message: 'Bitte bestätige zuerst deine E-Mail-Adresse',
-      });
+      this.runAfterResponse('Verification mail after login', () =>
+        this.resendVerificationEmail(user.email),
+      );
+      return refuse('email address is not confirmed');
     }
 
     // Reset failed login attempts on successful login
@@ -686,7 +680,9 @@ export class AuthService {
       const minutes = accountLocked
         ? LOCK_DURATION_MINUTES
         : Math.ceil(backoffMs / 60000);
-      await this.notifyLoginLocked(user, minutes);
+      this.runAfterResponse('Login lock notice', () =>
+        this.notifyLoginLocked(user, minutes),
+      );
     }
   }
 
@@ -696,22 +692,16 @@ export class AuthService {
    * halten die Anmeldung nicht auf.
    */
   private async notifyLoginLocked(user: User, minutes: number): Promise<void> {
-    try {
-      if (!(await this.mailAllowed('loginLockNotice', user.email))) return;
-      const appUrl =
-        this.configService.get<string>('APP_URL') || 'http://localhost:3000';
-      await this.emailService.sendLoginLockedEmail({
-        to: user.email,
-        firstName: user.firstName,
-        minutes,
-        loginUrl: `${appUrl}/login`,
-        resetUrl: `${appUrl}/forgot-password`,
-      });
-    } catch (error) {
-      this.logger.warn(
-        `Login lock notice failed for user ${user.id}: ${(error as Error).message}`,
-      );
-    }
+    if (!(await this.mailAllowed('loginLockNotice', user.email))) return;
+    const appUrl =
+      this.configService.get<string>('APP_URL') || 'http://localhost:3000';
+    await this.emailService.sendLoginLockedEmail({
+      to: user.email,
+      firstName: user.firstName,
+      minutes,
+      loginUrl: `${appUrl}/login`,
+      resetUrl: `${appUrl}/forgot-password`,
+    });
   }
 
   async login(

@@ -171,10 +171,10 @@ export class AuthController {
     description: 'Verification email sent if applicable',
     type: MessageResponseDto,
   })
-  async resendVerification(
-    @Body() resendVerificationDto: ResendVerificationDto,
-  ) {
-    await this.authService.resendVerificationEmail(resendVerificationDto.email);
+  resendVerification(@Body() resendVerificationDto: ResendVerificationDto) {
+    this.authService.runAfterResponse('Verification mail', () =>
+      this.authService.resendVerificationEmail(resendVerificationDto.email),
+    );
 
     return {
       message:
@@ -195,8 +195,11 @@ export class AuthController {
     description: 'Login successful',
     type: LoginResponseDto,
   })
-  @ApiResponse({ status: 401, description: 'Invalid credentials' })
-  @ApiResponse({ status: 423, description: 'Account locked' })
+  @ApiResponse({
+    status: 401,
+    description:
+      'Sign-in not possible (INVALID_CREDENTIALS). The answer never says why.',
+  })
   async login(
     @Body() loginDto: LoginDto,
     @Req() request: Request,
@@ -349,8 +352,10 @@ export class AuthController {
     description: 'Reset email sent if account exists',
     type: MessageResponseDto,
   })
-  async forgotPassword(@Body() forgotPasswordDto: ForgotPasswordDto) {
-    await this.authService.forgotPassword(forgotPasswordDto);
+  forgotPassword(@Body() forgotPasswordDto: ForgotPasswordDto) {
+    this.authService.runAfterResponse('Password reset mail', () =>
+      this.authService.forgotPassword(forgotPasswordDto),
+    );
 
     return {
       message:
@@ -372,12 +377,11 @@ export class AuthController {
     description: 'Link sent if account exists',
     type: MessageResponseDto,
   })
-  async requestMagicLink(
-    @Body() dto: RequestMagicLinkDto,
-    @Req() request: Request,
-  ) {
+  requestMagicLink(@Body() dto: RequestMagicLinkDto, @Req() request: Request) {
     const ip = request.ip || request.socket.remoteAddress;
-    await this.authService.requestLoginMagicLink(dto.email, ip);
+    this.authService.runAfterResponse('Login link', () =>
+      this.authService.requestLoginMagicLink(dto.email, ip),
+    );
 
     // Immer dieselbe Antwort — sonst waere sie eine Auskunft darueber,
     // welche Adressen ein Konto haben.
