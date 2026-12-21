@@ -8385,6 +8385,219 @@
         ]
       }
     },
+    "/api/promo/{code}": {
+      "get": {
+        "description": "Partner name, percentage, duration and what a day costs with it (configured prices). Unknown, expired, used up and inactive codes all answer 200 with `available: false`.",
+        "operationId": "promo_offer",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Offer behind a campaign link",
+        "tags": [
+          "Promo Campaigns"
+        ]
+      }
+    },
+    "/api/promo/{code}/organizations": {
+      "get": {
+        "description": "Only organizations the user administers, each with `status`: `eligible`, `already_redeemed`, `new_customers_only` or `better_discount`.",
+        "operationId": "promo_organizations",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Organizations the current user can redeem the campaign for",
+        "tags": [
+          "Promo Campaigns"
+        ]
+      }
+    },
+    "/api/organizations/{organizationId}/promo-redemption": {
+      "post": {
+        "description": "Sets the organization discount from today for the campaign duration. One redemption per organization; repeating the same request returns the existing one. A discount that is higher or lasts longer is kept (409 `PROMO_BETTER_DISCOUNT`).",
+        "operationId": "promoRedemption_redeem",
+        "parameters": [
+          {
+            "name": "organizationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedeemPromoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Redeem a campaign for the organization (admins only)",
+        "tags": [
+          "Promo Campaigns"
+        ]
+      }
+    },
+    "/api/admin/promo-campaigns": {
+      "get": {
+        "operationId": "promoCampaignsAdmin_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Campaigns with their number of redemptions",
+        "tags": [
+          "Admin"
+        ]
+      },
+      "post": {
+        "operationId": "promoCampaignsAdmin_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePromoCampaignDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Create a campaign",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/promo-campaigns/{id}": {
+      "patch": {
+        "description": "Affects later redemptions only; discounts already granted stay. The code is fixed after the first redemption (409 `PROMO_CODE_LOCKED`).",
+        "operationId": "promoCampaignsAdmin_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePromoCampaignDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Change a campaign",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/promo-campaigns/{id}/redemptions": {
+      "get": {
+        "description": "`possibleDuplicates`: other organizations with the same tax number, or a very similar name and the same postcode or city. A hint only, nothing is blocked.",
+        "operationId": "promoCampaignsAdmin_redemptions",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Redemptions of a campaign, newest first",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
     "/api/users/me": {
       "patch": {
         "description": "Update the current user profile",
@@ -13456,7 +13669,10 @@
                 "webhook_updated",
                 "webhook_deleted",
                 "webhook_secret_rotated",
-                "webhook_auto_disabled"
+                "webhook_auto_disabled",
+                "promo_campaign_created",
+                "promo_campaign_updated",
+                "promo_campaign_redeemed"
               ]
             }
           },
@@ -23608,6 +23824,11 @@
               ]
             }
           },
+          "promoCode": {
+            "type": "string",
+            "example": "k7mq2xw9hd4p",
+            "description": "Code eines Aktionslinks. Wird mit bestätigter Adresse eingelöst; ungültige Codes werden ignoriert, die Antwort bleibt gleich."
+          },
           "acceptTerms": {
             "type": "boolean",
             "example": true,
@@ -26690,6 +26911,126 @@
           "isActive": {
             "type": "boolean",
             "example": true
+          }
+        }
+      },
+      "RedeemPromoDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "k7mq2xw9hd4p"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "CreatePromoCampaignDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Partner Herbst 2026",
+            "description": "Nur intern"
+          },
+          "partnerName": {
+            "type": "string",
+            "example": "Beispiel-Partner",
+            "description": "Öffentlich auf der Aktionsseite"
+          },
+          "code": {
+            "type": "string",
+            "example": "k7mq2xw9hd4p",
+            "description": "Code im Link; leer = wird erzeugt. Nach der ersten Einlösung fest."
+          },
+          "percent": {
+            "type": "number",
+            "example": 30,
+            "description": "Nachlass in Prozent"
+          },
+          "durationMonths": {
+            "type": "number",
+            "example": 12,
+            "description": "Laufzeit in Kalendermonaten"
+          },
+          "redeemableUntil": {
+            "type": "object",
+            "example": "2027-06-30",
+            "nullable": true,
+            "description": "Letzter Tag zum Einlösen; leer = unbegrenzt"
+          },
+          "maxRedemptions": {
+            "type": "object",
+            "example": 100,
+            "nullable": true,
+            "description": "Höchstzahl an Einlösungen; leer = unbegrenzt"
+          },
+          "isActive": {
+            "type": "boolean",
+            "example": true
+          },
+          "newCustomersOnly": {
+            "type": "boolean",
+            "example": true,
+            "description": "Nur Organisationen ohne bisher bezahlte Veranstaltung"
+          }
+        },
+        "required": [
+          "name",
+          "partnerName",
+          "percent",
+          "durationMonths"
+        ]
+      },
+      "UpdatePromoCampaignDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Partner Herbst 2026",
+            "description": "Nur intern"
+          },
+          "partnerName": {
+            "type": "string",
+            "example": "Beispiel-Partner",
+            "description": "Öffentlich auf der Aktionsseite"
+          },
+          "code": {
+            "type": "string",
+            "example": "k7mq2xw9hd4p",
+            "description": "Code im Link; leer = wird erzeugt. Nach der ersten Einlösung fest."
+          },
+          "percent": {
+            "type": "number",
+            "example": 30,
+            "description": "Nachlass in Prozent"
+          },
+          "durationMonths": {
+            "type": "number",
+            "example": 12,
+            "description": "Laufzeit in Kalendermonaten"
+          },
+          "redeemableUntil": {
+            "type": "object",
+            "example": "2027-06-30",
+            "nullable": true,
+            "description": "Letzter Tag zum Einlösen; leer = unbegrenzt"
+          },
+          "maxRedemptions": {
+            "type": "object",
+            "example": 100,
+            "nullable": true,
+            "description": "Höchstzahl an Einlösungen; leer = unbegrenzt"
+          },
+          "isActive": {
+            "type": "boolean",
+            "example": true
+          },
+          "newCustomersOnly": {
+            "type": "boolean",
+            "example": true,
+            "description": "Nur Organisationen ohne bisher bezahlte Veranstaltung"
           }
         }
       },

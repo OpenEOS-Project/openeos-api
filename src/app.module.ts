@@ -66,6 +66,7 @@ import { ZammadModule } from './modules/zammad';
 import { SupportModule } from './modules/support';
 import { ContactModule } from './modules/contact';
 import { NewsletterModule } from './modules/newsletter';
+import { PromoCampaignsModule } from './modules/promo-campaigns/promo-campaigns.module';
 import { ContentReportsModule } from './modules/content-reports';
 import { LegalModule } from './modules/legal';
 import { ChangelogModule } from './modules/changelog';
@@ -229,6 +230,7 @@ import { WaiterCoreModule, WaitersModule } from './modules/waiters';
     SupportModule,
     ContactModule,
     NewsletterModule,
+    PromoCampaignsModule,
     ContentReportsModule,
     LegalModule,
     DeployGuardModule,

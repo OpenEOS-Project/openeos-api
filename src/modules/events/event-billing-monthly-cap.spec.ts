@@ -54,6 +54,7 @@ describe('EventBillingService – Monatsdeckel', () => {
       tseSurcharge?: number;
       billingMode?: 'online' | 'invoice';
       invoiceAvailable?: boolean;
+      organization?: Partial<Organization>;
     } = {},
   ) {
     const organization = {
@@ -78,6 +79,7 @@ describe('EventBillingService – Monatsdeckel', () => {
         taxNumber: '12/345/67890',
         contact: { address: 'Weg 1', zipCode: '12345', city: 'Ort' },
       },
+      ...options.organization,
     } as unknown as Organization;
 
     const event = {
@@ -242,6 +244,37 @@ describe('EventBillingService – Monatsdeckel', () => {
       expect(preview.finalPrice).toBe(total);
       expect(preview.monthlyCap).toBe(149);
     });
+
+    it.each([
+      // Aktion (30 %), Starterbonus (20 %) und Deckel: nur der hoehere Nachlass.
+      ['30.00', '2099-12-31', 104.3, 30, 'organization'],
+      ['10.00', '2099-12-31', 119.2, 20, 'first-event'],
+      ['30.00', '2020-12-31', 119.2, 20, 'first-event'],
+    ])(
+      'Nachlass %s %% bis %s auf den gedeckelten Betrag → %d €',
+      async (discountPercent, until, total, percent, reason) => {
+        const { service } = setup({
+          billedBefore: false,
+          organization: {
+            discountPercent: discountPercent as unknown as number,
+            discountValidUntil: until as unknown as Date,
+          },
+        });
+        const preview = await service.previewPrice(
+          'org-1',
+          '2026-12-01',
+          '2026-12-12',
+          user,
+        );
+        expect(preview.cappedPrice).toBe(149);
+        expect(preview.finalPrice).toBe(total);
+        expect(preview.discountPercent).toBe(percent);
+        expect(preview.discountReason).toBe(reason);
+        expect(preview.discountValidUntil).toBe(
+          reason === 'organization' ? until : null,
+        );
+      },
+    );
 
     it('Abrechnungsansicht zeigt die Aufteilung je Monat', async () => {
       const { service } = setup({

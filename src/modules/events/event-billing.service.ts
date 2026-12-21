@@ -33,6 +33,7 @@ import {
   parseEventDateInput,
   toDateKey,
 } from '../../common/utils/event-schedule.util';
+import { activeOrganizationDiscount } from '../../common/utils/organization-discount';
 import { StripeService } from '../stripe/stripe.service';
 import { EmailService } from '../email/email.service';
 import { PlatformSettingsService } from '../platform-settings/platform-settings.service';
@@ -139,6 +140,8 @@ export interface EventPrice {
   /** Nachlass in Prozent, gilt auf `cappedPrice`. */
   discountPercent: number;
   discountReason: DiscountReason;
+  /** Letzter Tag des Organisations-Nachlasses (JJJJ-MM-TT), sonst `null`. */
+  discountValidUntil: string | null;
   finalPrice: number;
 }
 
@@ -854,13 +857,8 @@ export class EventBillingService {
     });
     const cappedPrice = monthlyCap > 0 ? totalsOf(months).charged : price;
 
-    const discountStillValid =
-      !organization.discountValidUntil ||
-      new Date(organization.discountValidUntil) >= new Date();
-    const organizationPercent =
-      discountStillValid && organization.discountPercent
-        ? Number(organization.discountPercent)
-        : 0;
+    const organizationDiscount = activeOrganizationDiscount(organization);
+    const organizationPercent = organizationDiscount?.percent ?? 0;
 
     const firstEventPercent = isFirstBilledEvent
       ? this.configService.get<number>('billing.firstEventDiscountPercent', 20)
@@ -888,6 +886,10 @@ export class EventBillingService {
       cappedPrice,
       discountPercent,
       discountReason,
+      discountValidUntil:
+        discountReason === 'organization'
+          ? (organizationDiscount?.validUntil ?? null)
+          : null,
       finalPrice,
     };
   }

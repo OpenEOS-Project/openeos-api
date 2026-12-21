@@ -87,6 +87,10 @@ function setup(accounts: Record<string, unknown>[] = []) {
     .spyOn(emailService, 'sendEmail')
     .mockResolvedValue(true);
   const none = undefined as never;
+  const promo = {
+    remember: jest.fn(() => Promise.resolve()),
+    redeemPending: jest.fn(() => Promise.resolve(null)),
+  };
   const service = new AuthService(
     userRepository as never,
     organizationRepository as never,
@@ -104,6 +108,8 @@ function setup(accounts: Record<string, unknown>[] = []) {
     { isSelfHosted: false } as never,
     undefined,
     new TargetLimitService(storage),
+    undefined,
+    promo as never,
   );
   const controller = new AuthController(service, none, none, none, none, none);
   const register = (extra: Partial<RegisterDto> = {}) =>
@@ -121,6 +127,7 @@ function setup(accounts: Record<string, unknown>[] = []) {
     magicLinks,
     createQueryRunner,
     queryRunner,
+    promo,
   };
 }
 
@@ -256,4 +263,35 @@ describe('AuthService.register with an existing address', () => {
     );
     expect(errors.map((e) => e.property)).toEqual(['firstName']);
   });
+
+  it('answers the same with a campaign code and keeps it for new accounts only', async () => {
+    const fresh = start();
+    const taken = start([{ ...existing }]);
+    const promoCode = 'partner-2026';
+    const [a, b, plain] = await Promise.all([
+      fresh.register({ password: PASSWORD, promoCode }),
+      taken.register({ password: PASSWORD, promoCode }),
+      start().register({ password: PASSWORD }),
+    ]);
+    expect(b).toEqual(a);
+    expect(plain).toEqual(a);
+    expect(fresh.promo.remember).toHaveBeenCalledTimes(1);
+    expect(fresh.promo.redeemPending).not.toHaveBeenCalled();
+    expect(taken.promo.remember).not.toHaveBeenCalled();
+  });
+
+  it.each([['kurz'], ["x' OR 1=1"], [''], [42], [{ a: 1 }], [null]])(
+    'ignores the unusable campaign code %p',
+    async (promoCode) => {
+      const dto = plainToInstance(
+        RegisterDto,
+        { ...input, promoCode },
+        { enableImplicitConversion: true },
+      );
+      expect(
+        await validate(dto, { whitelist: true, forbidNonWhitelisted: true }),
+      ).toEqual([]);
+      expect(dto.promoCode).toBeUndefined();
+    },
+  );
 });

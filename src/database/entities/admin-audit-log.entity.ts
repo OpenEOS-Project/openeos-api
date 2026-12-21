@@ -106,6 +106,10 @@ export enum AdminAction {
   WEBHOOK_SECRET_ROTATED = 'webhook_secret_rotated',
   /** Zu viele Fehlversuche in Folge — vom System abgeschaltet. */
   WEBHOOK_AUTO_DISABLED = 'webhook_auto_disabled',
+  // Aktionen (Nachlass ueber Partner-Links)
+  PROMO_CAMPAIGN_CREATED = 'promo_campaign_created',
+  PROMO_CAMPAIGN_UPDATED = 'promo_campaign_updated',
+  PROMO_CAMPAIGN_REDEEMED = 'promo_campaign_redeemed',
 }
 
 /**

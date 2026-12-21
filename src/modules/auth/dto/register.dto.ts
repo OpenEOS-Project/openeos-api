@@ -5,6 +5,7 @@ import {
   COUNTRY_MESSAGE,
   toCountryCode,
 } from '../../organizations/dto/operating-mode.dto';
+import { normalizePromoCode } from '../../promo-campaigns/promo-code';
 import {
   NEWSLETTER_TOPICS,
   type NewsletterTopic,
@@ -130,6 +131,18 @@ export class RegisterDto {
   @ArrayMaxSize(NEWSLETTER_TOPICS.length)
   @IsIn(NEWSLETTER_TOPICS, { each: true })
   newsletterTopics?: NewsletterTopic[];
+
+  /* Nie ein Grund, die Registrierung abzulehnen: was kein Code sein kann,
+     faellt hier still weg. */
+  @ApiPropertyOptional({
+    type: String,
+    example: 'k7mq2xw9hd4p',
+    description:
+      'Code eines Aktionslinks. Wird mit bestätigter Adresse eingelöst; ungültige Codes werden ignoriert, die Antwort bleibt gleich.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => normalizePromoCode(value) ?? undefined)
+  promoCode?: string;
 
   @ApiProperty({
     example: true,

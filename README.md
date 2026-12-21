@@ -562,6 +562,26 @@ bezahlt verbuchen (`POST /admin/events/:id/invoice/mark-paid`). Ohne
 müssen Rechnungen per E-Mail und die gewünschten Zahlungsarten (Überweisung,
 SEPA-Lastschrift, Karte) für Rechnungen aktiviert sein.
 
+### Aktionen (Partner-Links, gehostet)
+
+Super-Admins legen Aktionen an (`/api/admin/promo-campaigns`): Partnername,
+Code, Prozent, Laufzeit in Kalendermonaten, optional „einlösbar bis“ und
+Höchstzahl, „nur Neukunden“. Der Link `<APP_URL>/aktion/<code>` führt zur
+Registrierung oder für angemeldete Admins zum Einlösen.
+
+- Der Nachlass landet in `discount_percent`/`discount_valid_until` der
+  Organisation (gültig einschließlich des genannten Tages). Die
+  Preisberechnung nimmt wie bisher den höheren von Organisations- und
+  Erstveranstaltungs-Nachlass.
+- Höchstens eine Einlösung je Organisation (`promo_redemptions`). Ein
+  bestehender Nachlass wird nur ersetzt, wenn weder Prozentsatz noch
+  Laufzeit sinken.
+- Bei der Registrierung wird der Code serverseitig gemerkt
+  (`promo_pending_codes`) und mit bestätigter Adresse eingelöst. Ungültige
+  Codes ändern weder Antwort noch Ablauf der Registrierung.
+- `DELETE /api/admin/organizations/:id/discount` nimmt den Nachlass zurück;
+  die laufende Einlösung gilt dann als zurückgenommen.
+
 ## Assistent (KI-Funktionen)
 
 Der Assistent hilft Vereinen beim Einrichten: **Speisekarten-Import** (Foto, PDF oder Text → Kategorien, Produkte, Preise, MwSt-Vorschlag, Pfand, Größenvarianten als Vorschau) und **Icon-Vorschläge** aus `@openeos/pos-icons`. Er ist je Organisation **opt-in** (Admin, `PATCH /api/organizations/:id/assistant`, protokolliert) und auf dem Server nur aktiv, wenn ein Anbieter konfiguriert ist (`AI_PROVIDER`). Ohne Anbieter antworten alle Assistent-Endpunkte mit `404 AI_DISABLED`, ohne Opt-in mit `403 ASSISTANT_DISABLED`. Konzept und Vertrag: `ki-plan.md` im Projekt-Root (Abschnitt 6).
@@ -845,8 +865,8 @@ Beginn/Ende, Probelauf und Fehler in `retention_runs` – ohne Inhalte.
 | `webhook_deliveries` | Zustellprotokoll der Webhooks (gesendeter Inhalt, ggf. mit Gästeangaben, erste 1 KB der Antwort) | 30 Tage (`WEBHOOKS_DELIVERY_RETENTION_DAYS`; stündlicher Job im Webhook-Modul, hier protokolliert) | löschen |
 | `receipt_links` | Links auf digitale Belege (QR-Code an der Kasse, Beleg-Mail): Prüfwert des Tokens, Bestellungen, Ablaufdatum – keine Gästeangaben | nach Ablauf (Standard 90 Tage, `RECEIPT_LINK_DAYS`) | löschen; der Beleg selbst bleibt als Kassendatum im Steuerarchiv |
 | `organization_inactivity` | Organisationen ohne Nutzung | Ankündigung nach 24 Monaten, Schließung frühestens 30 Tage später | Mail an die Admins mit Exportlink, dann wie „Organisation löschen“ |
-| `organization_purge` | gelöschte bzw. geschlossene Organisationen | Ankündigung, endgültig nach Exportfrist (30 Tage) und frühestens 30 Tage nach der Ankündigung | Kundendaten löschen; Steuerarchiv, Abrechnungsdaten des Betreibers und die Organisation als gesperrte Hülle (Name, Anschrift, Steuernummer) bleiben |
-| `user_accounts` | Benutzerkonten ohne bestehende Organisation | Ankündigung nach 24 Monaten ohne Nutzung, Löschung frühestens 30 Tage später | anonymisieren (Name, E-Mail, Zugangsdaten, Tokens, Avatar) |
+| `organization_purge` | gelöschte bzw. geschlossene Organisationen | Ankündigung, endgültig nach Exportfrist (30 Tage) und frühestens 30 Tage nach der Ankündigung | Kundendaten löschen; Steuerarchiv, Abrechnungsdaten des Betreibers (auch die eingelöste Aktion, ohne Benutzer) und die Organisation als gesperrte Hülle (Name, Anschrift, Steuernummer) bleiben |
+| `user_accounts` | Benutzerkonten ohne bestehende Organisation | Ankündigung nach 24 Monaten ohne Nutzung, Löschung frühestens 30 Tage später | anonymisieren (Name, E-Mail, Zugangsdaten, Tokens, Avatar), gemerkten Aktionscode löschen |
 | `user_accounts` | geplante Kontolöschung (einziges Mitglied einer Organisation hat sein Konto gelöscht) | zum Termin der endgültigen Löschung der Organisation, erst nachdem sie endgültig gelöscht ist | anonymisieren wie oben, Bestätigungsmail |
 | `deletion_reminders` | Erinnerungen vor Schließung bzw. endgültiger Löschung | 30, 10 und 1 Tag vor dem Termin (die Ankündigung ist die 30-Tage-Mail) | Mail an die Admins bzw. an das Konto; jede Stufe höchstens einmal |
 | `fiscal_archive` | Steuerarchiv (TSE-Vorgänge und -Exporte, Kassenabschlüsse, Kassenbuch, Bewirtungsbelege mit Name des Bewirtenden) | 10 Jahre ab Ende des Kalenderjahres | nur zählen, nie löschen; Bestellungen mit Bewirtungsbeleg bleiben auch beim endgültigen Löschen der Organisation |
