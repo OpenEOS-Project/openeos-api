@@ -10,16 +10,13 @@ export const ErrorCodes = {
 
   // Auth Errors
   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
-  ACCOUNT_LOCKED: 'ACCOUNT_LOCKED',
   ACCOUNT_INACTIVE: 'ACCOUNT_INACTIVE',
-  EMAIL_NOT_VERIFIED: 'EMAIL_NOT_VERIFIED',
   TOKEN_EXPIRED: 'TOKEN_EXPIRED',
   TOKEN_INVALID: 'TOKEN_INVALID',
   INVALID_TOKEN: 'INVALID_TOKEN',
   TOKEN_REVOKED: 'TOKEN_REVOKED',
   REFRESH_TOKEN_REVOKED: 'REFRESH_TOKEN_REVOKED',
   USER_EXISTS: 'USER_EXISTS',
-  PASSWORD_LOGIN_UNAVAILABLE: 'PASSWORD_LOGIN_UNAVAILABLE',
 
   // 2FA Errors
   TWO_FACTOR_REQUIRED: 'TWO_FACTOR_REQUIRED',
@@ -201,11 +198,7 @@ export const ErrorMessages: Record<ErrorCode, string> = {
   [ErrorCodes.CONFLICT]: 'Konflikt',
 
   [ErrorCodes.INVALID_CREDENTIALS]: 'Falsche E-Mail oder Passwort',
-  [ErrorCodes.PASSWORD_LOGIN_UNAVAILABLE]:
-    'Für dieses Konto ist kein Passwort gesetzt',
-  [ErrorCodes.ACCOUNT_LOCKED]: 'Account gesperrt',
   [ErrorCodes.ACCOUNT_INACTIVE]: 'Account deaktiviert',
-  [ErrorCodes.EMAIL_NOT_VERIFIED]: 'E-Mail nicht verifiziert',
   [ErrorCodes.TOKEN_EXPIRED]: 'Token abgelaufen',
   [ErrorCodes.TOKEN_INVALID]: 'Token ungültig',
   [ErrorCodes.INVALID_TOKEN]: 'Ungültiger Token',

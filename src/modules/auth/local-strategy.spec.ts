@@ -31,21 +31,9 @@ describe('LocalStrategy.validate', () => {
     expect(error).toBeInstanceOf(UnauthorizedException);
     expect((error as UnauthorizedException).getResponse()).toEqual({
       code: ErrorCodes.INVALID_CREDENTIALS,
-      message: 'Falsche E-Mail oder Passwort',
+      message:
+        'Anmeldung nicht möglich. Prüfe E-Mail und Passwort oder lass dir einen Anmeldelink schicken.',
     });
-  });
-
-  it('passes errors from validateUser (e.g. ACCOUNT_LOCKED) through unchanged', async () => {
-    const locked = new UnauthorizedException({
-      code: ErrorCodes.ACCOUNT_LOCKED,
-      message: 'Konto ist für 5 Minuten gesperrt',
-    });
-    const validateUser = jest.fn(() => Promise.reject(locked));
-    const local = new LocalStrategy({
-      validateUser,
-    } as unknown as AuthService);
-
-    await expect(local.validate(req, 'a@b.de', 'x')).rejects.toBe(locked);
   });
 
   it('returns the user on success', async () => {
