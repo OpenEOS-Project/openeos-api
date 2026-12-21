@@ -17,6 +17,7 @@ import {
 } from './receipts.service';
 import { ThrottlerStorageService } from '@nestjs/throttler';
 import { TargetLimitService } from '../../common/rate-limit/target-limit.service';
+import { modeOrganizationRepository } from '../payments/testing/mode-fixtures';
 
 const TSE: TsePrintBlock = {
   status: 'signed',
@@ -250,6 +251,7 @@ describe('ReceiptsService', () => {
   };
   const ORDER = {
     id: 'o-1',
+    eventId: 'event-1',
     orderNumber: '20261111-0007',
     organizationId: 'org-1',
     paymentStatus: 'paid',
@@ -321,9 +323,7 @@ describe('ReceiptsService', () => {
           ),
         ),
       } as never,
-      {
-        findOne: jest.fn(() => Promise.resolve({ ...ORG, ...options.org })),
-      } as never,
+      modeOrganizationRepository(() => ({ ...ORG, ...options.org })) as never,
       { findOne: jest.fn(() => Promise.resolve(null)) } as never,
       events as never,
       { findOne: jest.fn(() => Promise.resolve(null)) } as never,

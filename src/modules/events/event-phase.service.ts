@@ -22,6 +22,16 @@ import {
   orderModeFor,
   resolveEventPhase,
 } from '../../common/utils/event-phase.util';
+import {
+  operatingModeView,
+  type OperatingMode,
+  type OperatingModeOrg,
+  type OperatingModeView,
+} from '../../common/utils/operating-mode.util';
+import {
+  withEventMode,
+  type OperatingModeEvent,
+} from '../../common/utils/event-operating-mode';
 import { isIntegrationEnabled } from '../integrations/integration-catalog';
 import { assertTestEventOrderLimitNotReached } from '../../common/utils/test-event-order-limit.util';
 
@@ -37,17 +47,49 @@ export interface EventPhaseFields {
   >;
 }
 
+/**
+ * Betriebsart in Antworten mit einer Veranstaltung: `operatingMode` steht
+ * als wirksamer Wert direkt an der Veranstaltung, die abgeleiteten Angaben
+ * (`cashAllowed`, `tokensAllowed`, `pricesVisible` …) in
+ * `operatingModeView` — dieselbe Form wie an der Organisation.
+ */
+export interface EventModeFields {
+  operatingMode: OperatingMode;
+  operatingModeView: OperatingModeView;
+}
+
+export function toModeFields(
+  organization: OperatingModeOrg | null | undefined,
+  event: OperatingModeEvent,
+): EventModeFields {
+  const view = operatingModeView(
+    withEventMode(organization, {
+      operatingMode: event.operatingMode ?? null,
+      operatingModeSince: event.operatingModeSince,
+    }),
+  );
+  return { operatingMode: view.operatingMode, operatingModeView: view };
+}
+
 /** Spalten der Organisation, die die Phase braucht. */
 const ORGANIZATION_SELECT = {
   id: true,
   settings: true,
   country: true,
   operatingMode: true,
+  // Fuer die Betriebsart je Veranstaltung (`toModeFields`).
+  operatingModeSince: true,
+  tseActive: true,
 } as const;
 
 type PhaseOrganization = Pick<
   Organization,
-  'id' | 'settings' | 'country' | 'operatingMode'
+  | 'id'
+  | 'settings'
+  | 'country'
+  | 'operatingMode'
+  | 'operatingModeSince'
+  | 'tseActive'
 >;
 
 /** Ergebnis von `prepareOrder`: wie die neue Bestellung gebucht wird. */
@@ -131,9 +173,13 @@ export class EventPhaseService {
     );
   }
 
-  /** Zeitzone und Cloud-TSE-Regel aus einer Organisation. */
+  /**
+   * Zeitzone aus der Organisation; Cloud-TSE nur, wenn die Betriebsart der
+   * Veranstaltung kassiert.
+   */
   static organizationContext(
     organization: Partial<PhaseOrganization> | null | undefined,
+    event: OperatingModeEvent | null | undefined,
   ): EventPhaseOrganization {
     const settings = (organization?.settings ?? null) as {
       timezone?: string;
@@ -142,7 +188,8 @@ export class EventPhaseService {
       timezone: settings?.timezone || 'Europe/Berlin',
       usesCloudTse:
         (organization?.country ?? '').toUpperCase() === 'DE' &&
-        organization?.operatingMode !== 'orders_only' &&
+        (event?.operatingMode ?? organization?.operatingMode) !==
+          'orders_only' &&
         isIntegrationEnabled(organization?.settings, 'tse'),
     };
   }
@@ -177,13 +224,14 @@ export class EventPhaseService {
     event: Pick<
       Event,
       'status' | 'billingStatus' | 'startDate' | 'endDate' | 'settings'
-    >,
+    > &
+      OperatingModeEvent,
     organization: Partial<PhaseOrganization> | null | undefined,
     now: Date = new Date(),
   ): EventPhaseInfo {
     return resolveEventPhase(
       event,
-      EventPhaseService.organizationContext(organization),
+      EventPhaseService.organizationContext(organization, event),
       this.settings,
       now,
     );
@@ -193,16 +241,23 @@ export class EventPhaseService {
   async decorate<T extends Event | null | undefined>(
     event: T,
     organization?: Partial<PhaseOrganization> | null,
-  ): Promise<T extends Event ? T & EventPhaseFields : T> {
+  ): Promise<T extends Event ? T & EventPhaseFields & EventModeFields : T> {
     if (!event) return event as never;
-    const info = await this.resolve(event, organization);
-    return Object.assign(event, toPhaseFields(info)) as never;
+    const org =
+      organization === undefined
+        ? await this.loadOrganization(event.organizationId)
+        : organization;
+    return Object.assign(
+      event,
+      toPhaseFields(this.resolveWith(event, org)),
+      toModeFields(org, event),
+    ) as never;
   }
 
   /** Mehrere Veranstaltungen; je Organisation eine Abfrage. */
   async decorateMany<T extends Event>(
     events: T[],
-  ): Promise<(T & EventPhaseFields)[]> {
+  ): Promise<(T & EventPhaseFields & EventModeFields)[]> {
     const organizations = new Map<string, PhaseOrganization | null>();
     for (const event of events) {
       if (!organizations.has(event.organizationId)) {
@@ -219,6 +274,7 @@ export class EventPhaseService {
         toPhaseFields(
           this.resolveWith(event, organizations.get(event.organizationId), now),
         ),
+        toModeFields(organizations.get(event.organizationId), event),
       ),
     );
   }

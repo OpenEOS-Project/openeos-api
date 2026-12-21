@@ -1,3 +1,4 @@
+import { withEventMode } from '../../common/utils/event-operating-mode';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
@@ -14,7 +15,10 @@ import {
 } from '../../common/utils/event-phase.util';
 import { hasActiveTse } from '../../common/utils/tse.util';
 import { shiftCalendarDaysInZone } from '../../common/utils/event-schedule.util';
-import { getOperatingMode } from '../../common/utils/operating-mode.util';
+import {
+  getOperatingMode,
+  type OperatingMode,
+} from '../../common/utils/operating-mode.util';
 import type { EventSettings } from '../../database/entities/event.entity';
 import type { EventNotificationKind } from '../../database/entities/event-notification.entity';
 import { Organization } from '../../database/entities/organization.entity';
@@ -62,6 +66,8 @@ export interface ReminderEventRow {
   settings: EventSettings | null;
   createdAt: Date;
   hadCancellation: boolean;
+  /** Betriebsart dieser Veranstaltung (`null` = Vorgabe). */
+  operatingMode: OperatingMode | null;
 }
 
 type ReminderOrganization = Pick<
@@ -172,10 +178,17 @@ export class EventNotificationsService {
             await this.loadOrganization(event.organizationId),
           );
         }
-        const organization = organizations.get(event.organizationId);
+        // Ab hier gilt die Betriebsart der Veranstaltung.
+        const organization = withEventMode(
+          organizations.get(event.organizationId),
+          event,
+        );
         if (!organization) continue;
 
-        const context = EventPhaseService.organizationContext(organization);
+        const context = EventPhaseService.organizationContext(
+          organization,
+          event,
+        );
         const timeZone = context.timezone || 'Europe/Berlin';
         const window = salesWindow(event, context, this.eventPhase.settings);
         if (!window) continue;
@@ -421,10 +434,12 @@ export class EventNotificationsService {
         settings: EventSettings | null;
         created_at: Date;
         had_cancellation: boolean;
+        operating_mode: string | null;
       }[]
     >(
       `SELECT e.id, e.organization_id, e.name, e.status, e.billing_status,
               e.start_date, e.end_date, e.settings, e.created_at,
+              e.operating_mode,
               EXISTS (SELECT 1 FROM event_billing_cancellations c
                        WHERE c.event_id = e.id AND c.kind = 'cancellation') AS had_cancellation
          FROM events e
@@ -455,6 +470,7 @@ export class EventNotificationsService {
       settings: r.settings,
       createdAt: new Date(r.created_at),
       hadCancellation: r.had_cancellation === true,
+      operatingMode: r.operating_mode as OperatingMode | null,
     }));
   }
 

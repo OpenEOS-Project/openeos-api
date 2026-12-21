@@ -1,3 +1,5 @@
+import { Event } from '../../database/entities/event.entity';
+import { Organization } from '../../database/entities/organization.entity';
 import { Logger } from '@nestjs/common';
 import { FindOperator } from 'typeorm';
 import {
@@ -10,6 +12,10 @@ import {
   PaymentStatus,
 } from '../../database/entities/order.entity';
 import { OrdersService, orderStatusFromItems } from './orders.service';
+import {
+  modeManager,
+  modeOrganizationRepository,
+} from '../payments/testing/mode-fixtures';
 
 jest.mock('uuid', () => ({
   v4: () => jest.requireActual<typeof import('crypto')>('crypto').randomUUID(),
@@ -39,11 +45,13 @@ function setup(orgSettings: Record<string, unknown> = {}) {
       Object.entries(where).every(([k, v]) => matches(row[k], v)),
     );
 
+  const mode = modeManager(() => ({ id: ORG, settings: {}, ...orgSettings }));
   const manager = {
     find: (
       entity: unknown,
       opts: { where: Record<string, unknown>; lock?: unknown },
     ) => {
+      if (entity === Event) return mode.find(entity) as Promise<Row[]>;
       if (opts.lock) locks.push(opts.lock);
       return Promise.resolve(filter(entity, opts.where).map((r) => ({ ...r })));
     },
@@ -51,6 +59,9 @@ function setup(orgSettings: Record<string, unknown> = {}) {
       entity: unknown,
       opts: { where: Record<string, unknown>; relations?: string[] },
     ) => {
+      if (entity === Organization || entity === Event) {
+        return mode.findOne(entity);
+      }
       const row = filter(entity, opts.where)[0];
       if (!row) return Promise.resolve(null);
       return Promise.resolve({
@@ -75,6 +86,8 @@ function setup(orgSettings: Record<string, unknown> = {}) {
     },
   };
   const orderRepository = {
+    find: (opts: { where: Record<string, unknown> }) =>
+      manager.find(Order, opts),
     manager: {
       transaction: async (work: (m: unknown) => Promise<unknown>) => {
         const snapshot = JSON.stringify([orders, items]);
@@ -91,11 +104,11 @@ function setup(orgSettings: Record<string, unknown> = {}) {
     notifyOrderItemStatusChanged: jest.fn(),
     notifyOrderUpdated: jest.fn(),
   };
-  const organizationRepository = {
-    findOne: jest.fn(() =>
-      Promise.resolve({ id: ORG, settings: {}, ...orgSettings }),
-    ),
-  };
+  const organizationRepository = modeOrganizationRepository(() => ({
+    id: ORG,
+    settings: {},
+    ...orgSettings,
+  }));
   const none = undefined as never;
   const service = new OrdersService(
     orderRepository as never,

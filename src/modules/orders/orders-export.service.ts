@@ -1,3 +1,4 @@
+import { loadEventModeContexts } from '../../common/utils/event-operating-mode';
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -11,10 +12,7 @@ import {
 import { OrganizationRole } from '../../database/entities/user-organization.entity';
 import type { SelectedOption } from '../../database/entities/order-item.entity';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
-import {
-  OPERATING_MODE_SELECT,
-  isOrdersOnly,
-} from '../../common/utils/operating-mode.util';
+import { isOrdersOnly } from '../../common/utils/operating-mode.util';
 import {
   CSV_BOM,
   csvHeader,
@@ -123,6 +121,8 @@ export interface OrderExportRow {
   notes: string | null;
   closed_without_payment_at: Date | null;
   event_name: string | null;
+  /** Veranstaltung in „Nur Bons“: Zeile ohne Betraege. */
+  orders_only?: boolean;
   device_name: string | null;
   /** Verantwortliche Bedienung (Tisch), sonst die aufnehmende. */
   waiter_name: string | null;
@@ -143,6 +143,8 @@ export interface OrderItemExportRow {
   table_number: string | null;
   is_test: boolean;
   event_name: string | null;
+  /** Veranstaltung in „Nur Bons“: Zeile ohne Betraege. */
+  orders_only?: boolean;
   product_name: string;
   category_name: string | null;
   options: { selected?: SelectedOption[] } | null;
@@ -345,13 +347,18 @@ export function columnsFor<T>(
 }
 
 /** Zeilen als CSV (ohne Kopfzeile). */
-export function csvRows<T>(
+export function csvRows<T extends { orders_only?: boolean }>(
   columns: ReadonlyArray<CsvColumn<T>>,
   rows: readonly T[],
   orderOnly: boolean,
 ): string {
   return rows
-    .map((row) => csvLine(columns.map((c) => c.value(row, { orderOnly }))))
+    .map((row) => {
+      const ctx = { orderOnly: row.orders_only ?? orderOnly };
+      return csvLine(
+        columns.map((c) => (c.money && ctx.orderOnly ? '' : c.value(row, ctx))),
+      );
+    })
     .join('');
 }
 
@@ -367,6 +374,7 @@ const ORDER_SQL = `
          o.subtotal, o.discount_amount, o.pfand_total, o.tip_amount, o.total,
          o.paid_amount, o.refunded_amount, o.tax_total, o.is_test,
          o.customer_name, o.notes, o.closed_without_payment_at,
+         COALESCE(e.operating_mode, org.operating_mode) = 'orders_only' AS orders_only,
          e.name AS event_name, d.name AS device_name,
          COALESCE(w.name, cw.name) AS waiter_name,
          (SELECT array_agg(DISTINCT p.payment_method::text)
@@ -397,6 +405,7 @@ const ORDER_SQL = `
            WHERE oi.order_id = o.id AND oi.status <> 'cancelled'
          ) AS item_count
     FROM orders o
+    JOIN organizations org ON org.id = o.organization_id
     LEFT JOIN events e ON e.id = o.event_id
     LEFT JOIN devices d ON d.id = o.created_by_device_id
     LEFT JOIN waiters w ON w.id = o.waiter_id
@@ -406,6 +415,7 @@ const ORDER_SQL = `
 
 const ITEM_SQL = `
   SELECT o.order_number, o.created_at, o.table_number, o.is_test,
+         COALESCE(e.operating_mode, org.operating_mode) = 'orders_only' AS orders_only,
          e.name AS event_name,
          oi.product_name, oi.category_name, oi.options, oi.quantity,
          oi.refunded_quantity, oi.unit_price, oi.options_price, oi.tax_rate,
@@ -413,6 +423,7 @@ const ITEM_SQL = `
          ps.name AS station_name
     FROM order_items oi
     JOIN orders o ON o.id = oi.order_id
+    JOIN organizations org ON org.id = o.organization_id
     LEFT JOIN events e ON e.id = o.event_id
     LEFT JOIN production_stations ps ON ps.id = oi.production_station_id
    WHERE oi.order_id = ANY($1::uuid[])
@@ -446,20 +457,27 @@ export class OrdersExportService {
   ): Promise<OrdersExport> {
     await this.assertMayExport(organizationId, user.id);
 
-    const organization = await this.organizationRepository.findOne({
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
-    const orderOnly = isOrdersOnly(organization);
     const variant = query.variant ?? OrdersExportVariant.ORDERS;
 
     const qb = this.orderRepository
       .createQueryBuilder('ord')
       .select('ord.id', 'id')
+      .addSelect('ord.eventId', 'eventId')
       .where('ord.organizationId = :organizationId', { organizationId });
     this.ordersService.applyOrderFilters(qb, 'ord', query);
     qb.orderBy('ord.createdAt', 'ASC').addOrderBy('ord.id', 'ASC');
-    const ids = (await qb.getRawMany<{ id: string }>()).map((r) => r.id);
+    const found = await qb.getRawMany<{ id: string; eventId: string | null }>();
+    const ids = found.map((r) => r.id);
+    // Betragsspalten fallen nur weg, wenn jede Veranstaltung der Auswahl
+    // „Nur Bons“ nutzt; sonst bleiben sie in deren Zeilen leer.
+    const contexts = await loadEventModeContexts(
+      this.organizationRepository.manager,
+      organizationId,
+      found.length > 0
+        ? found.map((r) => r.eventId)
+        : [(query as { eventId?: string }).eventId],
+    );
+    const orderOnly = [...contexts.values()].every((c) => isOrdersOnly(c));
 
     const day = localDateKey(new Date());
     const filename =

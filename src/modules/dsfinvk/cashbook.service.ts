@@ -1,3 +1,4 @@
+import { loadCashbookModeContext } from '../../common/utils/event-operating-mode';
 import {
   BadRequestException,
   Injectable,
@@ -162,7 +163,9 @@ export class CashbookService {
         message: 'Organisation nicht gefunden',
       });
     }
-    assertCashAllowed(organization);
+    assertCashAllowed(
+      await loadCashbookModeContext(this.dataSource.manager, organization),
+    );
     if (!(CASHBOOK_TYPES as readonly string[]).includes(input.type)) {
       throw new BadRequestException({
         code: ErrorCodes.CASHBOOK_TYPE_INVALID,
@@ -307,7 +310,9 @@ export class CashbookService {
       businessDate: date,
       from: range.from.toISOString(),
       to: range.to.toISOString(),
-      cashAllowed: isCashAllowed(organization),
+      cashAllowed: isCashAllowed(
+        await loadCashbookModeContext(this.dataSource.manager, organization),
+      ),
       tseActive: organization.tseActive === true,
       entries: await this.views(entries),
       total: total.view,

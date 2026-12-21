@@ -8,7 +8,6 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
-import { isCashAllowed } from '../../common/utils/operating-mode.util';
 import { HospitalityReceipt } from '../../database/entities/hospitality-receipt.entity';
 import { OrderEvent } from '../../database/entities/order-event.entity';
 import type { Organization } from '../../database/entities/organization.entity';
@@ -170,13 +169,13 @@ export class HospitalityReceiptsService {
 
   /** Kassenbelege, Zahlungen und Stammdaten fuer einen neuen Beleg. */
   private async prepare(organizationId: string, orderIds: string[]) {
-    const { organization, timeZone, documents, payments } =
+    const { organization, cashAllowed, timeZone, documents, payments } =
       await this.receipts.documents(organizationId, orderIds);
     const issuer = issuerOf(organization);
     const snapshot = hospitalitySnapshot({
       issuer,
       vatExempt: organization.settings?.vatExempt !== false,
-      cashlessOnly: !isCashAllowed(organization),
+      cashlessOnly: !cashAllowed,
       documents,
       payments: payments.map((p) => ({
         reference: p.providerTransactionId ?? null,

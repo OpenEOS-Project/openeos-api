@@ -142,7 +142,8 @@ export class ReportTools {
            Preise — die Antwort enthaelt nur Mengen, keine Betraege und
            keine Abschnitte `net`/`payments`. */
         const orderOnly =
-          (await this.reports.getOperatingMode(org)) === 'orders_only';
+          (await this.reports.getOperatingMode(org, input.eventId)) ===
+          'orders_only';
         if (orderOnly) {
           wants.delete('net');
           wants.delete('payments');
@@ -316,13 +317,22 @@ export class ReportTools {
           limit,
           100,
         );
-        const hidePrices =
-          (await this.reports.getOperatingMode(ctx.organizationId)) ===
-          'orders_only';
+        // „Nur Bons“ je Veranstaltung: deren Bestellungen ohne Betraege.
+        const modes = new Map<string | null, string>();
+        for (const eventId of new Set(page.items.map((o) => o.eventId))) {
+          modes.set(
+            eventId,
+            await this.reports.getOperatingMode(ctx.organizationId, eventId),
+          );
+        }
         return {
           ...page,
           items: page.items.map((o) =>
-            compactOrder(o, includeItems, hidePrices),
+            compactOrder(
+              o,
+              includeItems,
+              modes.get(o.eventId) === 'orders_only',
+            ),
           ),
         };
       },
@@ -338,15 +348,18 @@ export class ReportTools {
       scope: TokenScope.READ,
       mutating: false,
       handler: async (ctx, input) => {
+        const found = await this.orders.findOne(
+          ctx.organizationId,
+          input.orderId,
+          ctx.user,
+        );
         const order = compactOrder(
-          await this.orders.findOne(
-            ctx.organizationId,
-            input.orderId,
-            ctx.user,
-          ),
+          found,
           true,
-          (await this.reports.getOperatingMode(ctx.organizationId)) ===
-            'orders_only',
+          (await this.reports.getOperatingMode(
+            ctx.organizationId,
+            found.eventId,
+          )) === 'orders_only',
         );
         // Cloud-TSE (nur lesend): Belege und Bestellvorgaenge ohne
         // Signaturwerte, ohne Geraete- oder Personendaten.

@@ -1,3 +1,4 @@
+import { loadEventModeContext } from '../../common/utils/event-operating-mode';
 import {
   BadRequestException,
   ConflictException,
@@ -11,11 +12,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type EntityManager } from 'typeorm';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import { assertReferencesInOrganization } from '../../common/utils/organization-references';
-import {
-  getOperatingMode,
-  OPERATING_MODE_SELECT,
-  type OperatingMode,
-} from '../../common/utils/operating-mode.util';
+import { getOperatingMode } from '../../common/utils/operating-mode.util';
 import {
   AdminAction,
   AdminAuditLog,
@@ -236,7 +233,12 @@ export class WaiterSettlementsService {
       subject,
       requestedEventId,
     );
-    const organization = await this.organization(manager, organizationId);
+    // Betriebsart der abgerechneten Veranstaltung.
+    const organization = await this.organization(
+      manager,
+      organizationId,
+      event.id,
+    );
     const mode = getOperatingMode(organization);
     const cols = subjectColumns(subject);
 
@@ -662,6 +664,7 @@ export class WaiterSettlementsService {
       {
         printerId: target.printerId,
         deviceId: target.deviceId ?? view.deviceId,
+        eventId: view.eventId,
       },
       settlementPrintData(view, { reprint }),
     );
@@ -684,7 +687,7 @@ export class WaiterSettlementsService {
     if (!this.orderPrint) return false;
     return this.orderPrint.printWaiterSettlement(
       organizationId,
-      target,
+      { ...target, eventId: summary.eventId },
       summaryPrintData(summary, deviceName),
     );
   }
@@ -741,11 +744,13 @@ export class WaiterSettlementsService {
   private async organization(
     manager: EntityManager,
     organizationId: string,
+    eventId: string,
   ): Promise<Organization> {
-    const organization = await manager.getRepository(Organization).findOne({
-      where: { id: organizationId },
-      select: { ...OPERATING_MODE_SELECT },
-    });
+    const organization = await loadEventModeContext(
+      manager,
+      organizationId,
+      eventId,
+    );
     if (!organization) {
       throw new NotFoundException({
         code: ErrorCodes.NOT_FOUND,
@@ -754,12 +759,6 @@ export class WaiterSettlementsService {
       });
     }
     return organization;
-  }
-
-  async operatingMode(organizationId: string): Promise<OperatingMode> {
-    return getOperatingMode(
-      await this.organization(this.dataSource.manager, organizationId),
-    );
   }
 
   /**

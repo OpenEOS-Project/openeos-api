@@ -16,6 +16,8 @@ function setup(legal: Record<string, string> | undefined) {
     id: EVENT_ID,
     organizationId: ORG_ID,
     // Test mode skips the opening-hours check.
+    operatingMode: null,
+    operatingModeSince: null,
     status: EventStatus.TEST,
     settings: { shop: { enabled: true } },
   };

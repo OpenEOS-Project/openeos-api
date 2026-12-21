@@ -1,3 +1,4 @@
+import { loadEventModeContexts } from '../../common/utils/event-operating-mode';
 import { createHash, randomBytes } from 'crypto';
 import * as QRCode from 'qrcode';
 import {
@@ -16,6 +17,7 @@ import { In, MoreThan, Not, Repository } from 'typeorm';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import {
   OPERATING_MODE_SELECT,
+  isCashAllowed,
   isOrdersOnly,
 } from '../../common/utils/operating-mode.util';
 import { DeploymentService } from '../../common/services/deployment.service';
@@ -239,6 +241,8 @@ export class ReceiptsService {
     orderIds: string[],
   ): Promise<{
     organization: Organization;
+    /** Bargeld in der Veranstaltung dieser Bestellungen moeglich? */
+    cashAllowed: boolean;
     timeZone: string;
     documents: ReceiptDocument[];
     /** Je Bestellung die Zahlung des Belegs (gleiche Reihenfolge). */
@@ -253,15 +257,24 @@ export class ReceiptsService {
       });
     }
     const organization = await this.organization(organizationId);
-    if (isOrdersOnly(organization)) {
-      throw this.notAvailable(
-        'In der Betriebsart „Nur Bons“ gibt es keine Kassenbelege.',
-      );
-    }
     const orders = await this.orderRepository.find({
       where: { id: In(ids), organizationId },
     });
     if (orders.length !== ids.length) throw this.notAvailable();
+    const contexts = [
+      ...(
+        await loadEventModeContexts(
+          this.organizationRepository.manager,
+          organizationId,
+          orders.map((o) => o.eventId),
+        )
+      ).values(),
+    ];
+    if (contexts.some((c) => isOrdersOnly(c))) {
+      throw this.notAvailable(
+        'In der Betriebsart „Nur Bons“ gibt es keine Kassenbelege.',
+      );
+    }
     const byId = new Map(orders.map((o) => [o.id, o]));
     const showWaiter = await this.templateShowsWaiter(organization);
     const documents: ReceiptDocument[] = [];
@@ -293,6 +306,7 @@ export class ReceiptsService {
     }
     return {
       organization,
+      cashAllowed: contexts.some((c) => isCashAllowed(c)),
       timeZone: resolveOrderTimeZone(organization.settings?.timezone),
       documents,
       payments,

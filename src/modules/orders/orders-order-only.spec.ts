@@ -13,6 +13,10 @@ import type { User } from '../../database/entities';
 import type { CreateOrderDto } from './dto';
 import { OrdersService } from './orders.service';
 import { saveOrderWithNumbers } from './order-numbering';
+import {
+  eventModeColumns,
+  modeOrganizationRepository,
+} from '../payments/testing/mode-fixtures';
 
 jest.mock('uuid', () => ({
   v4: () => jest.requireActual<typeof import('crypto')>('crypto').randomUUID(),
@@ -52,16 +56,23 @@ function setup(
     find: jest.fn(() => Promise.resolve(items)),
     save: jest.fn((list: Row[]) => Promise.resolve(list)),
   };
-  const organizationRepository = {
-    findOne: jest.fn(() =>
-      Promise.resolve({ id: ORG, settings: {}, ...orgSettings }),
-    ),
-  };
+  const organizationRepository = modeOrganizationRepository(() => ({
+    id: ORG,
+    settings: {},
+    ...orgSettings,
+  }));
   const orderPrintService = {
     handleOrderCreated: jest.fn(() => Promise.resolve()),
   };
   const productionStationRepository = {
     findOne: jest.fn(() => Promise.resolve(null)),
+  };
+  const event = {
+    id: 'event-1',
+    organizationId: ORG,
+    status: 'active',
+    settings: {},
+    ...eventModeColumns(orgSettings),
   };
   const none = undefined as never;
   const service = new OrdersService(
@@ -71,7 +82,7 @@ function setup(
     organizationRepository as never,
     none,
     none,
-    none,
+    { findOne: jest.fn(() => Promise.resolve(event)) } as never,
     productionStationRepository as never,
     orderPrintService as never,
     none,
@@ -92,6 +103,7 @@ function setup(
       const order = {
         id: 'order-1',
         orderNumber: 'N-1',
+        eventId: 'event-1',
         completedAt: null,
         ...data,
       };
@@ -111,6 +123,7 @@ const item = (
 
 const createDto = (fulfillmentType: OrderFulfillmentType): CreateOrderDto =>
   ({
+    eventId: 'event-1',
     fulfillmentType,
     items: [{ productId: 'p-1', quantity: 1 }],
   }) as unknown as CreateOrderDto;

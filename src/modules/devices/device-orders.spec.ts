@@ -503,6 +503,7 @@ function setupController(
     id: EVENT,
     organizationId: ORG,
     status: options.eventStatus ?? EventStatus.ACTIVE,
+    operatingMode: null,
     settings: {
       ...(options.tables ? { tables: options.tables } : {}),
       ...(orderingMode ? { orderingMode } : {}),

@@ -1,3 +1,4 @@
+import { loadRunningModeContext } from '../../common/utils/event-operating-mode';
 import {
   Injectable,
   BadRequestException,
@@ -26,10 +27,7 @@ import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import { SumUpApiService, type SumUpOnlineCheckout } from './sumup-api.service';
 import type { SumUpCredentials } from './interfaces/sumup.interfaces';
 import { assertIntegrationEnabled } from '../integrations/integration-catalog';
-import {
-  OPERATING_MODE_SELECT,
-  assertPaymentsAllowed,
-} from '../../common/utils/operating-mode.util';
+import { assertPaymentsAllowed } from '../../common/utils/operating-mode.util';
 
 @Injectable()
 export class SumUpService {
@@ -205,11 +203,12 @@ export class SumUpService {
   ): Promise<SumUp.Readers.CreateReaderCheckoutResponse> {
     await this.checkMembership(organizationId, user.id);
     // „Nur Bons“: kein Kassieren am Lesegeraet (403 ORDER_ONLY_MODE).
-    const organization = await this.organizationRepository.findOne({
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
-    assertPaymentsAllowed(organization);
+    assertPaymentsAllowed(
+      await loadRunningModeContext(
+        this.organizationRepository.manager,
+        organizationId,
+      ),
+    );
     // Testmodus: keine echte Kartenzahlung am Lesegeraet.
     // Auch im Zustand „Geplant“: dort bucht die Kasse Testbestellungen.
     const events = await this.eventRepository.find({

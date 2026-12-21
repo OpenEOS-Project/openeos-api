@@ -86,6 +86,8 @@ describe('EventBillingService – Monatsdeckel', () => {
       name: 'Weihnachtsmarkt',
       startDate: day('2026-12-01'),
       endDate: day('2026-12-12'),
+      operatingMode: null,
+      operatingModeSince: null,
       billingStatus: 'none',
       priceCharged: null,
       billedDays: null,

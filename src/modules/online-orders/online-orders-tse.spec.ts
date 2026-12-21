@@ -13,6 +13,7 @@ import {
 import type { TseReceiptView } from '../tse/tse-view';
 import { OnlinePaymentMethod } from './dto';
 import { OnlineOrdersService } from './online-orders.service';
+import { modeOrganizationRepository } from '../payments/testing/mode-fixtures';
 
 /*
  * QR-Bestellung am Tisch: Positivliste „Bargeldlos“ und die entfernte
@@ -102,16 +103,12 @@ function setup(options: { tse?: boolean; operatingMode?: string } = {}) {
     }),
     findOne: jest.fn(() => Promise.resolve(order)),
   };
-  const organizationRepository = {
-    findOne: jest.fn(() =>
-      Promise.resolve({
-        id: ORG_ID,
-        country: 'DE',
-        operatingMode: options.operatingMode ?? 'full',
-        settings: {},
-      }),
-    ),
-  };
+  const organizationRepository = modeOrganizationRepository(() => ({
+    id: ORG_ID,
+    country: 'DE',
+    operatingMode: options.operatingMode ?? 'full',
+    settings: {},
+  }));
   const sumUp = {
     createOnlineCheckout: jest.fn(),
     getCheckoutStatus: jest.fn(),

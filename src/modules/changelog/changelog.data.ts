@@ -16,6 +16,25 @@ import type { ChangelogEintrag, ChangelogVersionsArt } from './changelog.types';
  */
 export const CHANGELOG: ChangelogEintrag[] = [
   // ---------------------------------------------------------------------
+  // Betriebsart je Veranstaltung
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-21',
+    art: 'neu',
+    titel: {
+      de: 'Betriebsart für jede Veranstaltung einzeln',
+      en: 'Operating mode for each event',
+    },
+    kurz: {
+      de: 'Du wählst jetzt für jede Veranstaltung, ob sie mit „Nur Bons“, „Bargeldlos“ oder „Alle Funktionen“ läuft. Die Einstellung der Organisation ist die Vorgabe für neue Veranstaltungen.',
+      en: 'You now choose for each event whether it runs with “Orders only”, “Cashless” or “All features”. The organization setting is the default for new events.',
+    },
+    text: {
+      de: 'Das Sommerfest mit Bargeld, das Vereinsheim bargeldlos, der Kuchenverkauf nur mit Bons: Das geht jetzt nebeneinander. Die Betriebsart wählst du beim Anlegen der Veranstaltung oder später auf ihrer Seite. Kasse, Shop, Bons und Berichte richten sich nach der Veranstaltung. Deine bestehenden Veranstaltungen behalten die Betriebsart, die deine Organisation bisher hatte. Unter Einstellungen → Betriebsart legst du nur noch die Vorgabe für neue Veranstaltungen fest; bestehende ändern sich dadurch nicht. Ändern dürfen Admins, und jeder Wechsel steht im Verlauf. Nach der ersten echten Bestellung und nach dem Ende einer Veranstaltung bleibt ihre Betriebsart fest. Für Bargeld gilt weiter: In Deutschland geht es nur mit aktiver Cloud-TSE, egal welche Betriebsart du wählst.',
+      en: 'The summer fair with cash, the clubhouse cashless, the cake sale with order tickets only: you can now run them side by side. You choose the operating mode when you create the event or later on its page. POS, shop, tickets and reports follow the event. Your existing events keep the operating mode your organization had so far. Under Settings → Operating mode you now only set the default for new events; existing ones do not change. Admins can change it, and every change is recorded in the history. After the first real order and after the end of an event its operating mode stays fixed. For cash nothing changes: in Germany it needs an active Cloud TSE, whichever operating mode you choose.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // OpenEOS-Hinweis auf Belegen, Tischkarten und Kundenanzeige
   // ---------------------------------------------------------------------
   {

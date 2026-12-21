@@ -1,4 +1,8 @@
 import {
+  OPERATING_MODES,
+  isOperatingMode,
+} from '../../common/utils/operating-mode.util';
+import {
   Controller,
   Get,
   Post,
@@ -58,17 +62,26 @@ export class EventBillingController {
   })
   @ApiQuery({ name: 'start', required: true, description: 'JJJJ-MM-TT' })
   @ApiQuery({ name: 'end', required: false, description: 'JJJJ-MM-TT' })
+  @ApiQuery({
+    name: 'operatingMode',
+    required: false,
+    enum: OPERATING_MODES,
+    description:
+      'Betriebsart der geplanten Veranstaltung (für `tse`); ohne Angabe die Vorgabe der Organisation.',
+  })
   async previewPrice(
     @Param('organizationId', ParseUUIDPipe) organizationId: string,
     @Query('start') start: string,
     @Query('end') end: string | undefined,
     @CurrentUser() user: User,
+    @Query('operatingMode') operatingMode?: string,
   ) {
     const data = await this.eventBillingService.previewPrice(
       organizationId,
       start,
       end,
       user,
+      isOperatingMode(operatingMode) ? operatingMode : undefined,
     );
     return { data };
   }

@@ -18,6 +18,7 @@ import { DeviceApiController } from '../devices/device-api.controller';
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { SumUpApiService } from './sumup-api.service';
 import { SumUpService } from './sumup.service';
+import { modeOrganizationRepository } from '../payments/testing/mode-fixtures';
 
 jest.mock('uuid', () => ({
   v4: () => jest.requireActual<typeof import('crypto')>('crypto').randomUUID(),
@@ -71,9 +72,9 @@ describe('SumUp admin endpoints (SumUpService)', () => {
     enabled: boolean | undefined,
     events: { id: string; status: EventStatus }[] = [],
   ) {
-    const organizationRepository = {
-      findOne: jest.fn(() => Promise.resolve(organization(enabled))),
-    } as unknown as Repository<Organization>;
+    const organizationRepository = modeOrganizationRepository(() =>
+      organization(enabled),
+    ) as unknown as Repository<Organization>;
     const userOrganizationRepository = {
       findOne: jest.fn(() =>
         Promise.resolve({ role: OrganizationRole.ADMIN } as UserOrganization),
@@ -160,9 +161,9 @@ describe('SumUp device endpoints (DeviceApiController)', () => {
     enabled: boolean | undefined,
     eventStatus: EventStatus = EventStatus.ACTIVE,
   ) {
-    const organizationRepository = {
-      findOne: jest.fn(() => Promise.resolve(organization(enabled))),
-    };
+    const organizationRepository = modeOrganizationRepository(() =>
+      organization(enabled),
+    );
     const event = { id: 'event-1', status: eventStatus };
     const eventRepository = {
       find: jest.fn(() => Promise.resolve([event])),

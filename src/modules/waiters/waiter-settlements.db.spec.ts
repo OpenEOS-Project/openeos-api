@@ -47,6 +47,7 @@ import {
 } from './waiter-settlements.service';
 import { WaiterTransferService } from './waiter-transfer.service';
 import { WaitersService } from './waiters.service';
+import { applyModeSource } from '../payments/testing/mode-fixtures';
 
 /**
  * Kellnerabrechnung, Tischuebergabe und Datenschutz der Bedienungen gegen
@@ -223,6 +224,7 @@ describeWithDb('Kellnerabrechnung against Postgres', () => {
        VALUES ($1, 'Sommerfest', now() - interval '1 day', now() + interval '1 day', $2) RETURNING id`,
       [orgId, o.eventStatus ?? 'active'],
     );
+    await applyModeSource(sql, orgId);
     const [{ id: categoryId }] = await sql(
       `INSERT INTO categories (event_id, name) VALUES ($1, 'Getränke') RETURNING id`,
       [eventId],

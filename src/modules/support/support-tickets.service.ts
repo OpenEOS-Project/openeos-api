@@ -266,7 +266,7 @@ export class SupportTicketsService {
             ['Rolle', roleLabel],
             ['Priority-Support', priority ? 'ja' : 'nein'],
             [
-              'Betriebsart',
+              'Betriebsart (Vorgabe)',
               OPERATING_MODE_LABELS[organization.operatingMode] ??
                 organization.operatingMode,
             ],

@@ -1,4 +1,8 @@
 import {
+  loadEventModeContext,
+  loadRunningModeContext,
+} from '../../common/utils/event-operating-mode';
+import {
   BadRequestException,
   ConflictException,
   Injectable,
@@ -11,11 +15,8 @@ import { DataSource } from 'typeorm';
 
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import { assertReferencesInOrganization } from '../../common/utils/organization-references';
-import {
-  assertCashAllowed,
-  OPERATING_MODE_SELECT,
-} from '../../common/utils/operating-mode.util';
-import { Organization } from '../../database/entities/organization.entity';
+import { assertCashAllowed } from '../../common/utils/operating-mode.util';
+
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { TseSigningService } from '../tse/tse-signing.service';
 import { rowsOf } from '../tse/tse-sql.util';
@@ -291,12 +292,11 @@ export class WaiterCashAuditService {
       print?: boolean;
     } = {},
   ): Promise<{ payout: TipPayoutView; printed: boolean }> {
-    const organization = await this.dataSource
-      .getRepository(Organization)
-      .findOne({
-        where: { id: organizationId },
-        select: OPERATING_MODE_SELECT,
-      });
+    // Aus der Kasse der angegebenen, sonst der laufenden Veranstaltung.
+    const manager = this.dataSource.manager;
+    const organization = options.eventId
+      ? await loadEventModeContext(manager, organizationId, options.eventId)
+      : await loadRunningModeContext(manager, organizationId);
     const waiter = await this.waiter(organizationId, waiterId);
     if (!organization || !waiter) throw this.notFound();
     await assertReferencesInOrganization(this.dataSource, { organizationId }, [
@@ -394,6 +394,7 @@ export class WaiterCashAuditService {
         {
           printerId: options.printerId ?? null,
           deviceId: actor.deviceId ?? null,
+          eventId: options.eventId ?? null,
         },
         tipPayoutPrintData({
           waiterName: waiter.name,

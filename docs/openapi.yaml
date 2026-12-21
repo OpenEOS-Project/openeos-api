@@ -1263,7 +1263,7 @@ paths:
       tags: *a16
   /api/organizations/{id}/operating-mode:
     get:
-      description: "Betriebsart (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“), Land, TSE, abgeleitete Werte (`cashAllowed`, `cashWithoutTseByOperator` = Bargeld nur wegen ALLOW_CASH_WITHOUT_TSE der eigenen Installation, `pricesVisible`), wählbare Betriebsarten (`options`, Grund `unavailableReason`: `country_required`; `full` ist auch in Deutschland ohne TSE wählbar, Bargeld dann gesperrt, bis eine TSE aktiv ist — siehe `cashAllowed`), Herstellerbescheinigung (`certificateAvailable`: DE, solange kein Bargeld möglich ist) und Verlauf (frühere Einträge `full_legacy` = „Alle Funktionen (Bestand)“, bis 2026-12-19)."
+      description: "Vorgabe der Betriebsart für neue Veranstaltungen — jede Veranstaltung hat ihre eigene (`GET /organizations/{organizationId}/events/{eventId}/operating-mode`). Werte: (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“), Land, TSE, abgeleitete Werte (`cashAllowed`, `cashWithoutTseByOperator` = Bargeld nur wegen ALLOW_CASH_WITHOUT_TSE der eigenen Installation, `pricesVisible`), wählbare Betriebsarten (`options`, Grund `unavailableReason`: `country_required`; `full` ist auch in Deutschland ohne TSE wählbar, Bargeld dann gesperrt, bis eine TSE aktiv ist — siehe `cashAllowed`), Herstellerbescheinigung (`certificateAvailable`: DE, solange weder die Vorgabe noch eine Veranstaltung Bargeld zulässt) und Verlauf (frühere Einträge `full_legacy` = „Alle Funktionen (Bestand)“, bis 2026-12-19)."
       operationId: organizations_getOperatingMode
       parameters:
         - name: id
@@ -1278,7 +1278,7 @@ paths:
       summary: Operating mode with options and change log
       tags: *a16
     patch:
-      description: Wechselt die Betriebsart. `full` geht in Deutschland nur mit aktiver Cloud-TSE (sonst 403 TSE_REQUIRED_FOR_CASH); ohne Land 400 COUNTRY_REQUIRED. Jeder Wechsel hebt den Bestand auf, steht im Verlauf und im Protokoll und geht sofort an die Kassen.
+      description: Wechselt die Vorgabe der Betriebsart für neue Veranstaltungen; bestehende Veranstaltungen behalten ihre. `full` geht in Deutschland auch ohne aktive Cloud-TSE, Bargeld bleibt dann gesperrt; ohne Land 400 COUNTRY_REQUIRED. Jeder Wechsel steht im Verlauf und im Protokoll.
       operationId: organizations_setOperatingMode
       parameters:
         - name: id
@@ -1300,7 +1300,7 @@ paths:
       tags: *a16
   /api/organizations/{id}/operating-mode/certificate.pdf:
     get:
-      description: "Herstellerbescheinigung für die Verfahrensdokumentation: Bargeld kann in dieser Organisation nicht erfasst werden; Bargeld ist ausschließlich mit aktiver zertifizierter TSE möglich. Nur in Deutschland in den Betriebsarten `orders_only` und `cashless`."
+      description: "Herstellerbescheinigung für die Verfahrensdokumentation: Bargeld kann in dieser Organisation nicht erfasst werden; Bargeld ist ausschließlich mit aktiver zertifizierter TSE möglich. Nur in Deutschland, solange weder die Vorgabe noch eine Veranstaltung Bargeld zulässt; nennt die Betriebsart je Veranstaltung."
       operationId: organizations_getOperatingModeCertificate
       parameters:
         - name: id
@@ -5085,7 +5085,7 @@ paths:
       tags: *a48
   /api/organizations/{organizationId}/events:
     post:
-      description: Legt eine neue Veranstaltung mit Status `inactive` an. Scope `events:write` und Modulrecht Veranstaltungen; freischalten und aktivieren geht nur in der App. Mit `copyFromEventId` übernimmt sie Kategorien, Produkte und Produktionsstationen jener Veranstaltung in derselben Transaktion (Zusammenfassung in `copySummary`); ohne Angabe oder mit `null` bleibt sie leer. Dieselbe Vorlage mit gleichem Namen und Beginn binnen 30 Sekunden ein zweites Mal → 409 `EVENT_COPY_IN_PROGRESS`. `venue` setzt den Festort gleich beim Anlegen (`null` = Anschrift der Organisation; ohne Angabe übernimmt eine Vorlage ihren Festort).
+      description: Legt eine neue Veranstaltung mit Status `inactive` an. Scope `events:write` und Modulrecht Veranstaltungen; freischalten und aktivieren geht nur in der App. Mit `copyFromEventId` übernimmt sie Kategorien, Produkte und Produktionsstationen jener Veranstaltung in derselben Transaktion (Zusammenfassung in `copySummary`); ohne Angabe oder mit `null` bleibt sie leer. Dieselbe Vorlage mit gleichem Namen und Beginn binnen 30 Sekunden ein zweites Mal → 409 `EVENT_COPY_IN_PROGRESS`. `venue` setzt den Festort gleich beim Anlegen (`null` = Anschrift der Organisation; ohne Angabe übernimmt eine Vorlage ihren Festort). `operatingMode` setzt die Betriebsart (ohne Angabe die der Vorlage bzw. die Vorgabe der Organisation).
       operationId: createEvent
       parameters:
         - name: organizationId
@@ -5296,6 +5296,58 @@ paths:
       summary: Aktive Veranstaltung abrufen
       tags: *a51
       x-api-token-scope: read
+  /api/organizations/{organizationId}/events/{eventId}/operating-mode:
+    get:
+      description: "Betriebsart dieser Veranstaltung (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“) mit den abgeleiteten Werten (`cashAllowed`, `tokensAllowed`, `pricesVisible`; Land und TSE gehören zur Organisation), Vorgabe der Organisation (`organizationOperatingMode`), wählbare Betriebsarten (`options`), Sperre (`lockedReason`: `real_orders`, `ended` oder `null`) und Verlauf (`fromMode` null = beim Anlegen gewählt)."
+      operationId: events_getOperatingMode
+      parameters:
+        - name: organizationId
+          required: true
+          in: path
+          description: ID der Organisation
+          schema:
+            format: uuid
+            type: string
+        - name: eventId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ""
+      security: &a52
+        - *a50
+      summary: Operating mode of an event with options and change log
+      tags: *a51
+    patch:
+      description: Wechselt die Betriebsart dieser Veranstaltung. Nur Admins; steht im Verlauf und im Protokoll und geht sofort an die Kassen. Mit echten Buchungen 409 `EVENT_MODE_LOCKED_REAL_ORDERS`, nach dem Ende 409 `EVENT_MODE_LOCKED_ENDED`, ohne Land der Organisation 400 `COUNTRY_REQUIRED`. `full` geht in Deutschland auch ohne aktive Cloud-TSE – Bargeld bleibt dann gesperrt.
+      operationId: events_setOperatingMode
+      parameters:
+        - name: organizationId
+          required: true
+          in: path
+          description: ID der Organisation
+          schema:
+            format: uuid
+            type: string
+        - name: eventId
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetOperatingModeDto"
+      responses:
+        "200":
+          description: ""
+      security: *a52
+      summary: Switch the operating mode of an event (admins, logged)
+      tags: *a51
   /api/organizations/{organizationId}/events/{eventId}:
     get:
       description: "Eine Veranstaltung mit Einstellungen und Abrechnungsstand. Dazu die abgeleitete Phase: `phase` (`inactive`, `test`, `planned` = freigeschaltet, vor dem Verkaufsfenster – Kasse bucht Testbestellungen –, `active`, `ended` = keine neuen Bestellungen), `realSalesFrom`/`realSalesUntil` (Verkaufsfenster samt Vorlauf und Kulanz), `presaleEnabled` und `phaseDetails` (u. a. `permanent`/`openEnded` für Dauerbetrieb, `currentBusinessDay` mit Tageswechsel `dayStartHour`). Im offenen Dauerbetrieb (`isPermanent`, `endDate` null) ist `realSalesUntil` null. Scope `read`."
@@ -5375,8 +5427,7 @@ paths:
       responses:
         "204":
           description: ""
-      security: &a52
-        - *a50
+      security: *a52
       tags: *a51
   /api/organizations/{organizationId}/events/{eventId}/activate:
     post:
@@ -5681,6 +5732,16 @@ paths:
           in: query
           description: JJJJ-MM-TT
           schema:
+            type: string
+        - name: operatingMode
+          required: false
+          in: query
+          description: Betriebsart der geplanten Veranstaltung (für `tse`); ohne Angabe die Vorgabe der Organisation.
+          schema:
+            enum:
+              - orders_only
+              - cashless
+              - full
             type: string
         - name: end
           required: false
@@ -13904,7 +13965,7 @@ components:
           description: Freiwillige Einwilligung je Newsletter-Thema. Gespeichert werden Zeitpunkt und Herkunft (registration); wirksam erst mit bestaetigter E-Mail-Adresse.
           items:
             type: string
-            enum: &a145
+            enum: &a146
               - releases
               - tips
               - seasonal
@@ -14554,7 +14615,7 @@ components:
       properties:
         mode:
           type: string
-          enum:
+          enum: &a143
             - orders_only
             - cashless
             - full
@@ -15161,7 +15222,7 @@ components:
           type: string
           example: cash
           description: "Zahlungsmethode (Wertmarken nur über die Kasse: `POST /device-api/payments/batch` bzw. Bestellung mit Zahlung)"
-          enum: &a143
+          enum: &a144
             - cash
             - card
             - sumup_terminal
@@ -16437,6 +16498,11 @@ components:
           type: object
           allOf:
             - $ref: "#/components/schemas/EventVenueDto"
+        operatingMode:
+          type: string
+          enum: *a143
+          example: cashless
+          description: "Betriebsart der Veranstaltung: `orders_only` („Nur Bons“), `cashless` („Bargeldlos“), `full` („Alle Funktionen“). Ohne Angabe die der Vorlage (`copyFromEventId`), sonst die Vorgabe der Organisation. Etwas anderes wählen nur Admins (403 `EVENT_MODE_ADMIN_ONLY`). `full` geht in Deutschland auch ohne aktive Cloud-TSE, Bargeld bleibt dann gesperrt."
         copyFromEventId:
           type: string
           format: uuid
@@ -16990,7 +17056,7 @@ components:
           type: string
           example: card
           description: "Zahlungsmethode (Wertmarken nur über die Kasse: `POST /device-api/payments/batch` bzw. Bestellung mit Zahlung)"
-          enum: *a143
+          enum: *a144
         items:
           description: Liste der zu bezahlenden Positionen
           type: array
@@ -17934,7 +18000,7 @@ components:
           description: Nennwert in Euro (Verkaufspreis = Einlösewert)
         kind:
           type: string
-          enum: &a144
+          enum: &a145
             - multi_purpose
             - single_purpose
           default: multi_purpose
@@ -17984,7 +18050,7 @@ components:
           description: Nennwert in Euro (Verkaufspreis = Einlösewert)
         kind:
           type: string
-          enum: *a144
+          enum: *a145
           default: multi_purpose
           description: "`multi_purpose` = Mehrzweckgutschein (Standard, § 3 Abs. 15 UStG: Steuer bei Einlösung); `single_purpose` = Einzweckgutschein (§ 3 Abs. 14 UStG: nur für Artikel mit genau einem Steuersatz, Steuer beim Verkauf)."
         vatRate:
@@ -18214,7 +18280,7 @@ components:
           description: "Nur diese Themen abbestellen; fehlt das Feld: alle."
           items:
             type: string
-            enum: *a145
+            enum: *a146
         List-Unsubscribe:
           type: string
     NewsletterSubscribeDto:
@@ -18229,7 +18295,7 @@ components:
           description: Mindestens ein Thema
           items:
             type: string
-            enum: *a145
+            enum: *a146
         locale:
           type: string
           enum:
@@ -18655,7 +18721,7 @@ components:
           description: Abonnierte Ereignisse (mindestens eines)
           items:
             type: string
-            enum: &a146
+            enum: &a147
               - order.created
               - order.paid
               - order.completed
@@ -18696,7 +18762,7 @@ components:
           type: array
           items:
             type: string
-            enum: *a146
+            enum: *a147
         active:
           type: boolean
           description: Ein- oder ausschalten. Einschalten setzt eine automatische Abschaltung und die Fehlerserie zurück.
@@ -18722,7 +18788,7 @@ components:
           nullable: true
         role:
           type: string
-          enum: &a147
+          enum: &a148
             - service
             - lead
           default: service
@@ -18756,7 +18822,7 @@ components:
           example: Ben
         role:
           type: string
-          enum: *a147
+          enum: *a148
       required:
         - name
     BulkCreateWaitersDto:
@@ -18768,7 +18834,7 @@ components:
           nullable: true
         role:
           type: string
-          enum: *a147
+          enum: *a148
           default: service
         items:
           maxItems: 200
@@ -18792,7 +18858,7 @@ components:
           nullable: true
         role:
           type: string
-          enum: *a147
+          enum: *a148
         permissions:
           type: object
         eventId:
