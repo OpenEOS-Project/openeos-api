@@ -1,4 +1,10 @@
 import {
+  withEventMode,
+  findRunningEvent,
+  loadEventModeContext,
+  loadRunningModeContext,
+} from '../../common/utils/event-operating-mode';
+import {
   orderProductWhere,
   priceSelectedOptions,
 } from '../products/product-option-pricing';
@@ -77,11 +83,9 @@ import { OrganizationViewService } from '../organizations/organization-view.serv
 import type { TseReceiptView } from '../tse/tse-view';
 import {
   assertCashAllowed,
-  isCashlessPaymentMethod,
   assertPaymentsAllowed,
   handOverOnCompletion,
   isOrdersOnly,
-  OPERATING_MODE_SELECT,
   shouldAutoCompleteOrderOnly,
 } from '../../common/utils/operating-mode.util';
 import { PrintersService } from '../printers/printers.service';
@@ -269,7 +273,17 @@ export class DeviceApiController {
         // operatingModeSince, tseActive, cashAllowed,
         // pricesVisible, tse. Die Kasse richtet Preise, Zahlarten und
         // Abschluss danach; der Server prueft jede Zahlung trotzdem selbst.
-        ...(await this.organizationView.derived(organization)),
+        // Betriebsart ist die der laufenden Veranstaltung (ohne: Vorgabe),
+        // damit auch aeltere Oberflaechen an der Kasse richtig rechnen.
+        ...(await this.organizationView.derived(
+          withEventMode(
+            organization,
+            await findRunningEvent(
+              this.organizationRepository.manager,
+              organizationId,
+            ),
+          ),
+        )),
       },
     };
   }
@@ -283,7 +297,7 @@ export class DeviceApiController {
   async getDiscountVouchers(@CurrentDevice() device: Device) {
     const organizationId = requireOrganization(device);
     // „Nur Bons“: keine Rabatte und Gutscheine.
-    if (await this.isOrdersOnlyOrg(organizationId)) return { data: [] };
+    if (await this.isOrdersOnlyNow(organizationId)) return { data: [] };
     const vouchers =
       await this.discountVouchersService.findActiveForOrg(organizationId);
     return { data: vouchers };
@@ -297,7 +311,7 @@ export class DeviceApiController {
   async getPfandTypes(@CurrentDevice() device: Device) {
     const organizationId = requireOrganization(device);
     // „Nur Bons“: kein Pfand.
-    if (await this.isOrdersOnlyOrg(organizationId)) return { data: [] };
+    if (await this.isOrdersOnlyNow(organizationId)) return { data: [] };
     const pfandTypes =
       await this.pfandTypesService.findActiveForOrg(organizationId);
     return { data: pfandTypes };
@@ -730,7 +744,7 @@ export class DeviceApiController {
     // „Nur Bons“: Bestellungen ja, aber ohne Zahlung, Trinkgeld und
     // Rabatt (403 ORDER_ONLY_MODE), bevor irgendetwas angelegt wird.
     if (createDto.payment || Number(createDto.tipAmount || 0) > 0) {
-      await this.assertPaymentsAllowedFor(organizationId);
+      await this.assertPaymentsAllowedFor(organizationId, createDto.eventId);
     }
 
     // Testmodus: keine echte SumUp-Kartenzahlung; Bar und manuelle Karte
@@ -744,6 +758,7 @@ export class DeviceApiController {
       // settle() danach wieder zurueckrollen muesste.
       await this.assertPaymentMethodAllowed(
         organizationId,
+        createDto.eventId,
         createDto.payment.paymentMethod,
       );
     }
@@ -810,9 +825,11 @@ export class DeviceApiController {
 
           // Resolve the Pfand policy for this order's fulfillment type
           // (e.g. no deposit for table service).
-          const organization = await manager.findOne(Organization, {
-            where: { id: organizationId },
-          });
+          const organization = await loadEventModeContext(
+            manager,
+            organizationId,
+            createDto.eventId,
+          );
           // „Nur Bons“: kein Pfand (keine Betraege).
           const chargePfand =
             !isOrdersOnly(organization) &&
@@ -1149,7 +1166,6 @@ export class DeviceApiController {
     @CurrentOperator() operator: Operator | null = null,
   ) {
     const organizationId = requireOrganization(device);
-    await this.assertPaymentsAllowedFor(organizationId);
 
     const order = await this.orderRepository.findOne({
       where: { id: createDto.orderId, organizationId },
@@ -1163,6 +1179,9 @@ export class DeviceApiController {
         message: 'Bestellung nicht gefunden',
       });
     }
+
+    // Betriebsart der Veranstaltung, zu der die Bestellung gehoert.
+    await this.assertPaymentsAllowedFor(organizationId, order.eventId);
 
     if (order.paymentStatus === PaymentStatus.PAID) {
       throw new BadRequestException({
@@ -1190,6 +1209,7 @@ export class DeviceApiController {
     const provider = this.getProviderForMethod(createDto.paymentMethod);
     await this.assertPaymentMethodAllowed(
       organizationId,
+      order.eventId,
       createDto.paymentMethod,
     );
     await this.assertSumUpAllowedForOrder(order, createDto.paymentMethod);
@@ -1288,7 +1308,11 @@ export class DeviceApiController {
     @CurrentOperator() operator: Operator | null = null,
   ) {
     const organizationId = requireOrganization(device);
-    await this.assertPaymentsAllowedFor(organizationId);
+    const eventId = await this.eventIdOfOrder(
+      organizationId,
+      createDto.orderId,
+    );
+    await this.assertPaymentsAllowedFor(organizationId, eventId);
     // Wertmarken gehen nur ueber das Kassieren (Sammelzahlung bzw.
     // Bestellung mit Zahlung), nicht ueber die Aufteilung nach Positionen.
     if (String(createDto.paymentMethod) === String(PaymentMethod.TOKENS)) {
@@ -1302,6 +1326,7 @@ export class DeviceApiController {
 
     await this.assertPaymentMethodAllowed(
       organizationId,
+      eventId,
       createDto.paymentMethod,
     );
     const provider = this.getProviderForMethod(createDto.paymentMethod);
@@ -1466,7 +1491,9 @@ export class DeviceApiController {
     const organizationId = requireOrganization(device);
     if (body?.reason !== 'payment') assertOperatorMay(operator, 'cashDrawer');
     // Bargeldlos: keine Kassenlade (ein reiner Bargeldvorgang).
-    await this.assertPaymentMethodAllowed(organizationId);
+    const context = await this.runningContext(organizationId);
+    assertPaymentsAllowed(context);
+    assertCashAllowed(context);
     const cashDrawerPrinterId = device.settings?.cashDrawerPrinterId as
       | string
       | undefined;
@@ -1531,7 +1558,7 @@ export class DeviceApiController {
     @Body() body: DeviceSumupCheckoutDto,
   ) {
     const organizationId = requireOrganization(device);
-    await this.assertPaymentsAllowedFor(organizationId);
+    assertPaymentsAllowed(await this.runningContext(organizationId));
     // Testmodus: keine echte Kartenzahlung (400 SUMUP_DISABLED_IN_TEST_MODE).
     await this.assertSumUpAllowedForOrganization(organizationId);
     const readerId = device.settings?.sumupReaderId;
@@ -1849,7 +1876,10 @@ export class DeviceApiController {
   ) {
     const organizationId = requireOrganization(device);
     // „Nur Bons“: die Kasse vor Ort erstattet nie (auch nicht online).
-    await this.assertPaymentsAllowedFor(organizationId);
+    await this.assertPaymentsAllowedFor(
+      organizationId,
+      await this.eventIdOfOrder(organizationId, orderId),
+    );
     const actor = await this.refundsService.resolveDeviceActor(
       device,
       body,
@@ -1942,7 +1972,7 @@ export class DeviceApiController {
       });
     } else {
       // „Nur Bons“: keine Kassenbons (keine Preise).
-      await this.assertPaymentsAllowedFor(organizationId);
+      await this.assertPaymentsAllowedFor(organizationId, order.eventId);
       // Receipt: find the last payment for this order
       const lastPayment = await this.paymentRepository.findOne({
         where: { orderId: order.id },
@@ -2254,57 +2284,71 @@ export class DeviceApiController {
   }
 
   /**
-   * Darf die Organisation mit dieser Zahlart buchen?
+   * Geht diese Zahlart in der Veranstaltung der Bestellung?
    *
    * - SumUp nur bei eingeschaltetem SumUp. `card` ist ein fremdes
    *   Kartengeraet ohne Anbindung und bleibt immer moeglich.
    * - Bargeld nur, wo die Betriebsart es erlaubt (`assertCashAllowed`:
-   *   nicht in `cashless`, in Deutschland nur mit TSE). Ohne Zahlart gilt
-   *   der Vorgang als reiner Bargeldvorgang (Kassenlade).
+   *   nicht in `cashless`, in Deutschland nur mit TSE).
    * - In `cashless` nur die Positivliste (Karte, SumUp, Online); jede
    *   andere Zahlart geht durch `assertCashAllowed` und wird abgewiesen.
    */
   private async assertPaymentMethodAllowed(
     organizationId: string,
-    method?: PaymentMethod,
+    eventId: string | null | undefined,
+    method: PaymentMethod,
   ): Promise<void> {
-    // „Nur Bons“ zuerst: dort gibt es gar keine Zahlart (und keine
-    // Kassenlade) — 403 ORDER_ONLY_MODE statt einer Zahlart-Meldung.
-    await this.assertPaymentsAllowedFor(organizationId);
-    const sumup =
-      method !== undefined &&
-      this.getProviderForMethod(method) === PaymentProvider.SUMUP;
-    // Alles ausserhalb der Positivliste (Bargeld, kuenftige Wertmarken
-    // o. Ae.) braucht die Organisation fuer die Pruefung der Betriebsart.
-    const cashLike = method === undefined || !isCashlessPaymentMethod(method);
-    if (!sumup && !cashLike) return;
-    const organization = await this.organizationRepository.findOne({
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
-    if (sumup) assertIntegrationEnabled(organization?.settings, 'sumup');
+    const organization = await loadEventModeContext(
+      this.organizationRepository.manager,
+      organizationId,
+      eventId,
+    );
+    // „Nur Bons“ zuerst: dort gibt es gar keine Zahlart — 403
+    // ORDER_ONLY_MODE statt einer Zahlart-Meldung.
+    assertPaymentsAllowed(organization);
+    if (this.getProviderForMethod(method) === PaymentProvider.SUMUP) {
+      assertIntegrationEnabled(organization?.settings, 'sumup');
+    }
     assertCashAllowed(organization, method);
   }
 
-  /** Betriebsart „Nur Bons“ (orders_only)? */
-  private async isOrdersOnlyOrg(organizationId: string): Promise<boolean> {
-    return isOrdersOnly(
-      await this.organizationRepository.findOne({
-        where: { id: organizationId },
-        select: OPERATING_MODE_SELECT,
-      }),
+  /** Laufende Veranstaltung (sonst Vorgabe): Kassenlade, Lesegeraet, Listen. */
+  private runningContext(organizationId: string) {
+    return loadRunningModeContext(
+      this.organizationRepository.manager,
+      organizationId,
     );
   }
 
-  /** 403 ORDER_ONLY_MODE, wenn die Organisation „Nur Bons“ nutzt. */
+  /** Veranstaltung einer Bestellung; unbekannt = `null` (strenge Pruefung). */
+  private async eventIdOfOrder(
+    organizationId: string,
+    orderId: string,
+  ): Promise<string | null> {
+    const order = await this.orderRepository.findOne({
+      where: { id: orderId, organizationId },
+      select: { id: true, eventId: true },
+    });
+    return order?.eventId ?? null;
+  }
+
+  /** Laufende Veranstaltung in „Nur Bons“ (orders_only)? */
+  private async isOrdersOnlyNow(organizationId: string): Promise<boolean> {
+    return isOrdersOnly(await this.runningContext(organizationId));
+  }
+
+  /** 403 ORDER_ONLY_MODE, wenn die Veranstaltung „Nur Bons“ nutzt. */
   private async assertPaymentsAllowedFor(
     organizationId: string,
+    eventId: string | null | undefined,
   ): Promise<void> {
-    const organization = await this.organizationRepository.findOne({
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
-    assertPaymentsAllowed(organization);
+    assertPaymentsAllowed(
+      await loadEventModeContext(
+        this.organizationRepository.manager,
+        organizationId,
+        eventId,
+      ),
+    );
   }
 
   /**

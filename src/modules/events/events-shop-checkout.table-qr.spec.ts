@@ -63,6 +63,7 @@ function setup(
     organizationId: ORG_ID,
     name: 'Sommerfest',
     status: options.status ?? EventStatus.TEST,
+    operatingMode: null,
     isDemo: options.isDemo ?? false,
     settings: {
       shop: { enabled: true, serviceFee: 0.5 },

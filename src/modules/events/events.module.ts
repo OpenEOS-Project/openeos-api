@@ -42,6 +42,7 @@ import {
 import { EventsShopWithdrawalController } from './events-shop-withdrawal.controller';
 import { ShopWithdrawalService } from './shop-withdrawal.service';
 import { EventCopyService } from './event-copy.service';
+import { EventOperatingModeService } from './event-operating-mode.service';
 import { DemoEventService } from './demo/demo-event.service';
 import { DemoEventController } from './demo/demo-event.controller';
 
@@ -99,6 +100,7 @@ import { DemoEventController } from './demo/demo-event.controller';
     StripeInvoiceService,
     ShopWithdrawalService,
     EventCopyService,
+    EventOperatingModeService,
     DemoEventService,
   ],
   exports: [

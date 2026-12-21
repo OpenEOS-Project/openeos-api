@@ -9,7 +9,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
-import { OPERATING_MODE_SELECT } from '../../common/utils/operating-mode.util';
+import { loadEventModeContext } from '../../common/utils/event-operating-mode';
 import { Category } from '../../database/entities/category.entity';
 import { Event } from '../../database/entities/event.entity';
 import { Organization } from '../../database/entities/organization.entity';
@@ -79,10 +79,11 @@ export class TokenTypesService {
     organizationId: string,
     eventId: string | null,
   ): Promise<TokenType[]> {
-    const organization = await this.manager.findOne(Organization, {
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
+    const organization = await loadEventModeContext(
+      this.manager,
+      organizationId,
+      eventId,
+    );
     if (!isTokensAllowed(organization)) return [];
     return this.tokenTypeRepository.find({
       where: eventId

@@ -13,11 +13,9 @@ import { PfandType } from '../../database/entities/pfand-type.entity';
 import { Event, EventStatus } from '../../database/entities/event.entity';
 import { Organization } from '../../database/entities/organization.entity';
 import { EventPhaseService } from '../events/event-phase.service';
-import {
-  assertCashAllowed,
-  OPERATING_MODE_SELECT,
-} from '../../common/utils/operating-mode.util';
+import { assertCashAllowed } from '../../common/utils/operating-mode.util';
 import { assertPaymentsAllowed } from '../../common/utils/operating-mode.util';
+import { loadEventModeContext } from '../../common/utils/event-operating-mode';
 import {
   PfandReturn,
   PfandReturnLine,
@@ -88,9 +86,11 @@ export class PfandReturnsService {
     dto: CreatePfandReturnDto,
     context: PfandReturnContext = {},
   ): Promise<PfandReturnResult> {
-    const organization = await this.pfandReturnRepository.manager.findOne(
-      Organization,
-      { where: { id: organizationId }, select: OPERATING_MODE_SELECT },
+    // Betriebsart der Veranstaltung (ohne Angabe: die strengere).
+    const organization = await loadEventModeContext(
+      this.pfandReturnRepository.manager,
+      organizationId,
+      context.eventId,
     );
     // „Nur Bons“: keine Auszahlung aus einer Kasse.
     assertPaymentsAllowed(organization);

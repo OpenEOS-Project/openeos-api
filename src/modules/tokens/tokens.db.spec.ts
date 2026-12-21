@@ -37,6 +37,7 @@ import type { TseSigningService } from '../tse/tse-signing.service';
 import { WaiterSettlementsService } from '../waiters/waiter-settlements.service';
 import { TokenTransactionsService } from './token-transactions.service';
 import { TokenTypesService } from './token-types.service';
+import { applyModeSource } from '../payments/testing/mode-fixtures';
 
 /**
  * Wertmarken gegen ein echtes Postgres: Markentypen (Einzweck-Pruefung,
@@ -233,6 +234,7 @@ describeWithDb('Wertmarken against Postgres', () => {
       `INSERT INTO events (organization_id, name, status) VALUES ($1, 'Fest', 'active') RETURNING id`,
       [orgId],
     );
+    await applyModeSource(q, orgId);
     const [getraenke] = await q<{ id: string }>(
       `INSERT INTO categories (event_id, name) VALUES ($1, 'Getränke') RETURNING id`,
       [event.id],
@@ -443,6 +445,7 @@ describeWithDb('Wertmarken against Postgres', () => {
       const t = await marke(w);
       await expect(
         txs.sell(w.orgId, {
+          eventId: w.eventId,
           paymentMethod: 'card',
           lines: [{ tokenTypeId: t.id, count: 1 }],
         }),
@@ -464,6 +467,7 @@ describeWithDb('Wertmarken against Postgres', () => {
     const t = await marke(de);
     expect(await types.findForDevice(de.orgId, de.eventId)).toHaveLength(1);
     const sold = await txs.sell(de.orgId, {
+      eventId: de.eventId,
       paymentMethod: 'card',
       lines: [{ tokenTypeId: t.id, count: 1 }],
     });
@@ -523,13 +527,17 @@ describeWithDb('Wertmarken against Postgres', () => {
     // Ruecktausch: nur erlaubte Typen, hoechstens der Bestand.
     await expect(
       txs.buyback(w.orgId, {
+        eventId: w.eventId,
         lines: [{ tokenTypeId: noBuyback.id, count: 1 }],
       }),
     ).rejects.toMatchObject({
       response: { reason: 'TOKEN_BUYBACK_NOT_ALLOWED' },
     });
     await expect(
-      txs.buyback(w.orgId, { lines: [{ tokenTypeId: t.id, count: 21 }] }),
+      txs.buyback(w.orgId, {
+        eventId: w.eventId,
+        lines: [{ tokenTypeId: t.id, count: 21 }],
+      }),
     ).rejects.toMatchObject({
       response: {
         reason: 'TOKEN_BUYBACK_EXCEEDS_OUTSTANDING',
@@ -577,6 +585,7 @@ describeWithDb('Wertmarken against Postgres', () => {
       user,
     );
     const sale = await txs.sell(w.orgId, {
+      eventId: w.eventId,
       paymentMethod: 'card',
       lines: [{ tokenTypeId: drinks.id, count: 10 }],
     });
@@ -599,6 +608,7 @@ describeWithDb('Wertmarken against Postgres', () => {
       [ku.orgId],
     );
     const kuSale = await txs.sell(ku.orgId, {
+      eventId: ku.eventId,
       paymentMethod: 'cash',
       lines: [{ tokenTypeId: kuType.id, count: 2 }],
     });

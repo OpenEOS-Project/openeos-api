@@ -32,10 +32,19 @@ export interface CertificateOperator {
 
 export interface CertificateHistoryEntry {
   at: Date;
-  fromMode: string;
+  /** `null`: Veranstaltung mit abweichender Betriebsart angelegt. */
+  fromMode: string | null;
   toMode: string;
   reason: string | null;
   bySupport: boolean;
+  /** Veranstaltung; ohne: Vorgabe der Organisation. */
+  eventName?: string | null;
+}
+
+/** Veranstaltung mit ihrer Betriebsart. */
+export interface CertificateEvent {
+  name: string;
+  mode: CertificateMode;
 }
 
 export type CertificateMode = 'orders_only' | 'cashless' | 'full';
@@ -51,7 +60,15 @@ export interface CertificateInput {
       country?: string;
     } | null;
   };
+  /** Vorgabe der Organisation. */
   mode: CertificateMode;
+  /** Noch nicht beendete Veranstaltungen. */
+  events?: CertificateEvent[];
+  /**
+   * Freieste Betriebsart ueber Vorgabe und alle Veranstaltungen (auch
+   * beendete): bestimmt, was die Bescheinigung zusagt. Ohne: `mode`.
+   */
+  widestMode?: CertificateMode;
   country: string;
   tseActive: boolean;
   since: Date;
@@ -196,19 +213,27 @@ export function buildCertificateContent(
     ...(input.operator.email ? [input.operator.email] : []),
   ];
   const orgAddress = addressLines(input.organization.address);
-  const ordersOnly = input.mode === 'orders_only';
-  const name =
-    input.mode === 'full'
+  const events = input.events ?? [];
+  const widest = input.widestMode ?? input.mode;
+  const mixed =
+    widest !== input.mode || events.some((e) => e.mode !== input.mode);
+  const ordersOnly = widest === 'orders_only';
+  const nameOf = (mode: CertificateMode) =>
+    mode === 'full'
       ? '„Alle Funktionen“ (ohne aktive TSE)'
-      : modeShortLabel(input.mode);
+      : modeShortLabel(mode);
+  const name = nameOf(input.mode);
 
   const sections: CertificateSection[] = [
     {
       heading: 'Bescheinigung',
       paragraphs: [
-        `Der Hersteller bescheinigt, dass für die oben genannte Organisation seit dem ${since} die Betriebsart ${name} eingestellt ist. Bargeld kann in dieser Organisation nicht erfasst werden; Bargeld ist ausschließlich mit aktiver zertifizierter TSE möglich.`,
-        `Die Organisation kann selbst zwischen den Betriebsarten „Nur Bons“, „Bargeldlos“ und „Alle Funktionen“ wechseln. Bargeld erfasst OpenEOS für Organisationen in Deutschland in keiner Betriebsart ohne aktive zertifizierte Cloud-TSE: Der Server prüft das bei jeder einzelnen Barzahlung, nicht nur beim Umschalten. In „Nur Bons“ und „Bargeldlos“ gibt es kein Bargeld, auch nicht mit TSE. Weder die Organisation noch der Hersteller können Bargeld ohne aktive TSE einschalten${input.tseActive ? '.' : '; derzeit ist für die Organisation keine TSE aktiv.'} Das Land der Organisation, an dem diese Regel hängt, kann die Organisation nach dem ersten Festlegen nicht selbst ändern.`,
-        ...(input.mode === 'full'
+        mixed
+          ? `Der Hersteller bescheinigt, dass für die oben genannte Organisation seit dem ${since} die Betriebsart ${name} als Vorgabe eingestellt ist und ihre Veranstaltungen in den unten aufgeführten Betriebsarten laufen. Bargeld kann in keiner davon erfasst werden; Bargeld ist ausschließlich mit aktiver zertifizierter TSE möglich.`
+          : `Der Hersteller bescheinigt, dass für die oben genannte Organisation seit dem ${since} die Betriebsart ${name} eingestellt ist. Bargeld kann in dieser Organisation nicht erfasst werden; Bargeld ist ausschließlich mit aktiver zertifizierter TSE möglich.`,
+        'Die Betriebsart gehört zur einzelnen Veranstaltung; die Einstellung der Organisation ist die Vorgabe für neue Veranstaltungen. Diese Bescheinigung gibt es nur, solange weder die Vorgabe noch eine Veranstaltung Bargeld zulässt.',
+        `Die Organisation kann selbst zwischen den Betriebsarten „Nur Bons“, „Bargeldlos“ und „Alle Funktionen“ wählen. Bargeld erfasst OpenEOS für Organisationen in Deutschland in keiner Betriebsart ohne aktive zertifizierte Cloud-TSE: Der Server prüft das bei jeder einzelnen Barzahlung, nicht nur beim Umschalten. In „Nur Bons“ und „Bargeldlos“ gibt es kein Bargeld, auch nicht mit TSE. Weder die Organisation noch der Hersteller können Bargeld ohne aktive TSE einschalten${input.tseActive ? '.' : '; derzeit ist für die Organisation keine TSE aktiv.'} Das Land der Organisation, an dem diese Regel hängt, kann die Organisation nach dem ersten Festlegen nicht selbst ändern.`,
+        ...(widest === 'full'
           ? [
               'In der Betriebsart „Alle Funktionen“ wird Bargeld erst erfasst, sobald für die Organisation eine zertifizierte Cloud-TSE aktiv ist; jede Barzahlung ist dann TSE-gesichert. Diese Bescheinigung gilt deshalb nur für den Zeitraum ohne aktive TSE.',
             ]
@@ -216,6 +241,19 @@ export function buildCertificateContent(
         'Jeder Wechsel der Betriebsart wird mit Zeitpunkt, handelnder Person, alter und neuer Betriebsart (beim Hersteller zusätzlich mit Grund) protokolliert; der Verlauf ist unten abgedruckt.',
       ],
     },
+    ...(mixed
+      ? [
+          {
+            heading: 'Betriebsart je Veranstaltung',
+            paragraphs: [
+              `Vorgabe für neue Veranstaltungen: ${name}. Nicht beendete Veranstaltungen:`,
+            ],
+            bullets: events.length
+              ? events.map((e) => `${e.name}: ${nameOf(e.mode)}`)
+              : ['keine'],
+          },
+        ]
+      : []),
     {
       heading: 'Technische Durchsetzung',
       paragraphs: [
@@ -279,7 +317,9 @@ export function buildCertificateContent(
 
   return {
     title: 'Herstellerbescheinigung',
-    subtitle: `OpenEOS in der Betriebsart ${name} – Bargeld kann nicht erfasst werden`,
+    subtitle: mixed
+      ? 'OpenEOS mit Betriebsart je Veranstaltung – Bargeld kann nicht erfasst werden'
+      : `OpenEOS in der Betriebsart ${name} – Bargeld kann nicht erfasst werden`,
     operator: { label: 'Hersteller', lines: operatorLines },
     organization: {
       label: 'Organisation',
@@ -293,7 +333,10 @@ export function buildCertificateContent(
       ['Version', input.version],
       ['Organisations-ID', input.organization.id],
       ['Land', input.country === 'DE' ? 'Deutschland (DE)' : input.country],
-      ['Betriebsart', modeLabel(input.mode)],
+      [
+        mixed ? 'Vorgabe der Betriebsart' : 'Betriebsart',
+        modeLabel(input.mode),
+      ],
       [
         'TSE',
         input.tseActive
@@ -308,7 +351,9 @@ export function buildCertificateContent(
       columns: ['Zeitpunkt', 'Wechsel', 'Grund'],
       rows: input.history.map((h) => [
         formatDateTime(h.at, tz),
-        `${modeShortLabel(h.fromMode)} zu ${modeShortLabel(h.toMode)}`,
+        `${h.eventName ? `${h.eventName}: ` : ''}${
+          h.fromMode ? `${modeShortLabel(h.fromMode)} zu ` : 'angelegt mit '
+        }${modeShortLabel(h.toMode)}`,
         historyReason(h),
       ]),
     },

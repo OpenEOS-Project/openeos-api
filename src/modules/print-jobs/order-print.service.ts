@@ -1,7 +1,5 @@
-import {
-  OPERATING_MODE_SELECT,
-  isOrdersOnly,
-} from '../../common/utils/operating-mode.util';
+import { isOrdersOnly } from '../../common/utils/operating-mode.util';
+import { loadEventModeContext } from '../../common/utils/event-operating-mode';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { EventPhaseService } from '../events/event-phase.service';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -159,12 +157,22 @@ export class OrderPrintService {
   }
 
   /** Betriebsart „Nur Bons“: Bons ohne Preise, keine Kassenbons. */
-  private async hidesPrices(organizationId: string): Promise<boolean> {
-    const organization = await this.organizationRepository.findOne({
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
-    return isOrdersOnly(organization);
+  private async hidesPrices(
+    organizationId: string,
+    data: ReceiptPaymentData,
+  ): Promise<boolean> {
+    const manager = this.organizationRepository.manager;
+    const eventId =
+      data.order?.eventId ??
+      (
+        await manager.findOne(Order, {
+          where: { id: data.orderId, organizationId },
+          select: { id: true, eventId: true },
+        })
+      )?.eventId;
+    return isOrdersOnly(
+      await loadEventModeContext(manager, organizationId, eventId),
+    );
   }
 
   /** Aktive Positionen fuer den Bestellbon (Menge, Name, Betrag, Notiz). */
@@ -804,7 +812,7 @@ export class OrderPrintService {
 
       // Betriebsart „Nur Bons“: keine Kassenbons (keine Preise, keine
       // Zahlungen; Online-Zahlungen aus der Zeit davor eingeschlossen).
-      if (await this.hidesPrices(organizationId)) return false;
+      if (await this.hidesPrices(organizationId, data)) return false;
 
       // Receipt printing on payment.
       const receipt = orderFlow.receiptPrinting;
@@ -993,6 +1001,7 @@ export class OrderPrintService {
         },
         null,
         PFAND_RETURN_RECEIPT_TEMPLATE,
+        pfandReturn.eventId,
       );
       return true;
     } catch (error) {
@@ -1052,6 +1061,7 @@ export class OrderPrintService {
         },
         null,
         TOKEN_RECEIPT_TEMPLATE,
+        tx.eventId,
       );
       return true;
     } catch (error) {
@@ -1069,7 +1079,11 @@ export class OrderPrintService {
    */
   async printWaiterSettlement(
     organizationId: string,
-    target: { printerId?: string | null; deviceId?: string | null },
+    target: {
+      printerId?: string | null;
+      deviceId?: string | null;
+      eventId?: string | null;
+    },
     data: Record<string, unknown>,
   ): Promise<boolean> {
     try {
@@ -1092,6 +1106,7 @@ export class OrderPrintService {
         { organization: await this.buildOrgPayload(organizationId), ...data },
         null,
         WAITER_SETTLEMENT_TEMPLATE,
+        target.eventId,
       );
       return true;
     } catch (error) {

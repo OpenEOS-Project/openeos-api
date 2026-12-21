@@ -17,6 +17,10 @@ import { GatewayService } from '../gateway/gateway.service';
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { paymentMethodLabel } from '../print-jobs/receipt-labels';
 import { TseSigningService } from '../tse/tse-signing.service';
+import {
+  eventModeColumns,
+  modeOrganizationRepository,
+} from './testing/mode-fixtures';
 import { transactionManager } from './testing/transaction-manager';
 
 /**
@@ -80,12 +84,11 @@ const device = {
 } as unknown as Device;
 
 function setup(org: Organization, isTest: boolean) {
-  const organizationRepository = {
-    findOne: jest.fn(() => Promise.resolve(org)),
-  };
+  const organizationRepository = modeOrganizationRepository(() => org);
   const event = {
     id: 'event-1',
     status: isTest ? EventStatus.TEST : EventStatus.ACTIVE,
+    ...eventModeColumns(org),
   };
   const eventRepository = {
     find: jest.fn(() => Promise.resolve([event])),

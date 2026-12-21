@@ -1,4 +1,8 @@
 import {
+  loadEventModeContexts,
+  loadEventModeContext,
+} from '../../common/utils/event-operating-mode';
+import {
   orderProductWhere,
   priceSelectedOptions,
 } from '../products/product-option-pricing';
@@ -76,7 +80,6 @@ import { orderStatusFromItems } from './order-status';
 import { workflowDoneForClose } from './close-without-payment';
 import { assertMayManageOrders } from './order-permissions';
 import {
-  OPERATING_MODE_SELECT,
   assertOrderOnlyCompletable,
   handOverOnCompletion,
   assertPaymentsAllowed,
@@ -208,7 +211,7 @@ export class OrdersService {
     // „Nur Bons“: wie an der Kasse — Theken-/Abholbestellungen ohne
     // Stationsarbeit sind mit dem Anlegen ausgegeben und abgeschlossen,
     // alles andere schliesst die Ausgabe bzw. „Abschließen“.
-    if (isOrdersOnly(await this.modeOrganization(organizationId))) {
+    if (isOrdersOnly(await this.modeContext(organizationId, order.eventId))) {
       await this.autoCompleteOrderOnly(order.id, order.fulfillmentType);
     }
 
@@ -349,12 +352,15 @@ export class OrdersService {
         { id: w.id, name: w.name, shortName: w.short_name, color: w.color },
       ]),
     );
-    const orderOnly =
-      items.length > 0 &&
-      isOrdersOnly(await this.modeOrganization(organizationId));
+    const contexts = await this.modeContexts(
+      organizationId,
+      items.map((order) => order.eventId),
+    );
     const withStatus = items.map((order) =>
       Object.assign(order, {
-        displayStatus: displayStatusOf(order, { orderOnly }),
+        displayStatus: displayStatusOf(order, {
+          orderOnly: isOrdersOnly(contexts.get(order.eventId ?? null)),
+        }),
         paymentMethods: methodsOf.get(order.id) ?? [],
         waiter:
           waiterOf.get(order.waiterId ?? order.createdByWaiterId ?? '') ?? null,
@@ -482,7 +488,9 @@ export class OrdersService {
 
     // „Nur Bons“: kein Trinkgeld (gehoert zur Zahlung).
     if (Number(updateDto.tipAmount || 0) > 0) {
-      assertPaymentsAllowed(await this.modeOrganization(organizationId));
+      assertPaymentsAllowed(
+        await this.modeContext(organizationId, order.eventId),
+      );
     }
 
     Object.assign(order, updateDto);
@@ -899,7 +907,9 @@ export class OrdersService {
       activeItems.length > 0 &&
       activeItems.every((i) => i.status === OrderItemStatus.DELIVERED);
 
-    const orderOnly = isOrdersOnly(await this.modeOrganization(organizationId));
+    const orderOnly = isOrdersOnly(
+      await this.modeContext(organizationId, updatedOrder.eventId),
+    );
     if (orderOnly) {
       // „Nur Bons“: Ausgabe statt Zahlung schliesst die Bestellung ab
       // (Theke/Abholung; Tische schliesst die Bedienung selbst).
@@ -956,7 +966,6 @@ export class OrdersService {
   ): Promise<DeliverItemsResult> {
     const ids = Array.from(new Set(itemIds));
     const now = new Date();
-    const orderOnly = isOrdersOnly(await this.modeOrganization(organizationId));
 
     const outcome = await this.orderRepository.manager.transaction(
       async (manager) => {
@@ -1020,6 +1029,11 @@ export class OrdersService {
         }
         if (toDeliver.length) await manager.save(toDeliver);
 
+        const contexts = await loadEventModeContexts(
+          manager,
+          organizationId,
+          toDeliver.map((i) => orderById.get(i.orderId)?.eventId),
+        );
         const changedOrders: Order[] = [];
         for (const orderId of new Set(toDeliver.map((i) => i.orderId))) {
           const order = await manager.findOne(Order, {
@@ -1027,6 +1041,7 @@ export class OrdersService {
             relations: ['items'],
           });
           if (!order) continue;
+          const orderOnly = isOrdersOnly(contexts.get(order.eventId ?? null));
           const previous = order.status;
           const previousReadyAt = order.readyAt;
           order.status = orderStatusFromItems(order.items, order.status);
@@ -1147,8 +1162,15 @@ export class OrdersService {
     orderIds: string[],
   ): Promise<{ orders: { id: string; status: OrderStatus }[] }> {
     const ids = Array.from(new Set(orderIds));
-    const organization = await this.modeOrganization(organizationId);
-    if (!isOrdersOnly(organization)) {
+    const targets = await this.orderRepository.find({
+      where: { id: In(ids), organizationId },
+      select: { id: true, eventId: true },
+    });
+    const contexts = await this.modeContexts(
+      organizationId,
+      targets.length > 0 ? targets.map((o) => o.eventId) : [null],
+    );
+    if (![...contexts.values()].every((c) => isOrdersOnly(c))) {
       throw new BadRequestException({
         code: ErrorCodes.VALIDATION_ERROR,
         reason: ErrorReasons.ORDER_NOT_FULLY_PAID,
@@ -1244,14 +1266,24 @@ export class OrdersService {
     );
   }
 
-  /** Organisation mit allem, was die Betriebsart braucht. */
-  private async modeOrganization(
+  /** Organisation mit der Betriebsart der Veranstaltung. */
+  private modeContext(organizationId: string, eventId: string | null) {
+    return loadEventModeContext(
+      this.organizationRepository.manager,
+      organizationId,
+      eventId,
+    );
+  }
+
+  private modeContexts(
     organizationId: string,
-  ): Promise<Organization | null> {
-    return this.organizationRepository.findOne({
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
+    eventIds: readonly (string | null)[],
+  ) {
+    return loadEventModeContexts(
+      this.organizationRepository.manager,
+      organizationId,
+      eventIds,
+    );
   }
 
   async callOrder(
@@ -1303,8 +1335,7 @@ export class OrdersService {
     // „Nur Bons“: abschliessen ohne Zahlung, aber nicht, solange eine
     // Station noch daran arbeitet.
     const now = new Date();
-    const organization = await this.modeOrganization(organizationId);
-    if (isOrdersOnly(organization)) {
+    if (isOrdersOnly(await this.modeContext(organizationId, order.eventId))) {
       assertOrderOnlyCompletable(order.items ?? []);
       // Wie „Abgeholt“/„Tisch abschließen“ an der Kasse: nichts bleibt offen.
       const handedOver = handOverOnCompletion(order.items ?? [], now);
@@ -1460,9 +1491,10 @@ export class OrdersService {
    * policy. Betriebsart „Nur Bons“: nie (keine Betraege).
    */
   private async shouldChargePfand(order: Order): Promise<boolean> {
-    const organization = await this.organizationRepository.findOne({
-      where: { id: order.organizationId },
-    });
+    const organization = await this.modeContext(
+      order.organizationId,
+      order.eventId,
+    );
     if (isOrdersOnly(organization)) return false;
     return isPfandChargedForFulfillment(
       order.fulfillmentType,

@@ -1,3 +1,4 @@
+import { withEventMode } from '../../common/utils/event-operating-mode';
 import { testOrderLimitFor } from './demo-event.policy';
 import { priceSelectedOptions } from '../products/product-option-pricing';
 import {
@@ -358,10 +359,13 @@ export class EventsShopCheckoutController {
       });
     }
     // Betriebsart „Nur Bons“: keine Online-Bestellung mit Vorkasse.
-    const modeOrg = await this.organizationRepository.findOne({
-      where: { id: event.organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
+    const modeOrg = withEventMode(
+      await this.organizationRepository.findOne({
+        where: { id: event.organizationId },
+        select: OPERATING_MODE_SELECT,
+      }),
+      event,
+    );
     assertPaymentsAllowed(modeOrg);
     // Positivliste „Bargeldlos“: der Shop nimmt nur SumUp Online. Eine
     // Testzahlung ist kein Geld und geht in jeder Betriebsart ausser

@@ -6,6 +6,7 @@ import {
   IsObject,
   IsDateString,
   IsNotEmpty,
+  IsIn,
   IsUUID,
   IsBoolean,
   ValidateIf,
@@ -13,6 +14,10 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  OPERATING_MODES,
+  type OperatingMode,
+} from '../../../common/utils/operating-mode.util';
 import { EventVenueDto } from './event-venue.dto';
 
 export class CreateEventDto {
@@ -77,6 +82,16 @@ export class CreateEventDto {
   @ValidateNested()
   @Type(() => EventVenueDto)
   venue?: EventVenueDto | null;
+
+  @ApiPropertyOptional({
+    enum: OPERATING_MODES,
+    example: 'cashless',
+    description:
+      'Betriebsart der Veranstaltung: `orders_only` („Nur Bons“), `cashless` („Bargeldlos“), `full` („Alle Funktionen“). Ohne Angabe die der Vorlage (`copyFromEventId`), sonst die Vorgabe der Organisation. Etwas anderes wählen nur Admins (403 `EVENT_MODE_ADMIN_ONLY`). `full` geht in Deutschland auch ohne aktive Cloud-TSE, Bargeld bleibt dann gesperrt.',
+  })
+  @IsOptional()
+  @IsIn(OPERATING_MODES, { message: 'Bitte wähle eine Betriebsart.' })
+  operatingMode?: OperatingMode;
 
   @ApiPropertyOptional({
     type: String,

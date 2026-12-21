@@ -281,7 +281,7 @@ describe('SupportTicketsService (Zammad)', () => {
     expect(body).toContain(`Org-ID: ${ORG_A}`);
     expect(body).toContain('Rolle: Mitglied');
     expect(body).toContain('Priority-Support: nein');
-    expect(body).toContain('Betriebsart: Bargeldlos');
+    expect(body).toContain('Betriebsart (Vorgabe): Bargeldlos');
     expect(body).toContain('App-Version: 1.9.0');
     expect(body).toContain('Seite: https://app.example.org/printers');
     expect(body).toContain('Browser: Mozilla/5.0 Test');

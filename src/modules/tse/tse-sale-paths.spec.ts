@@ -26,6 +26,10 @@ import { RefundsService } from '../refunds/refunds.service';
 import type { TseSigningService } from './tse-signing.service';
 import type { TseReceiptView } from './tse-view';
 import { transactionManager } from '../payments/testing/transaction-manager';
+import {
+  modeManager,
+  modeOrganizationRepository,
+} from '../payments/testing/mode-fixtures';
 
 /**
  * Jeder Weg, auf dem Geld in OpenEOS verbucht wird, signiert ueber die
@@ -156,7 +160,11 @@ describe('Kasse (DeviceApiController)', () => {
     const orderPrintService = {
       handlePaymentReceived: jest.fn(() => Promise.resolve()),
     };
-    const event = { id: 'event-1', status: EventStatus.ACTIVE };
+    const event = {
+      id: 'event-1',
+      status: EventStatus.ACTIVE,
+      operatingMode: null,
+    };
     const gatewayService = {
       sendOpenCashDrawer: jest.fn(),
       notifyPfandReturned: jest.fn(),
@@ -164,7 +172,7 @@ describe('Kasse (DeviceApiController)', () => {
     const pfandReturnsService = new PfandReturnsService(
       {
         manager: {
-          findOne: jest.fn(() => Promise.resolve(organization())),
+          ...modeManager(() => organization()),
           transaction: jest.fn(
             (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> =>
               fn({
@@ -206,7 +214,7 @@ describe('Kasse (DeviceApiController)', () => {
     });
     const none = undefined as never;
     const controller = new DeviceApiController(
-      { findOne: jest.fn(() => Promise.resolve(organization())) } as never,
+      modeOrganizationRepository(() => organization()) as never,
       {
         find: jest.fn(() => Promise.resolve([event])),
         findOne: jest.fn(() => Promise.resolve(event)),
@@ -393,7 +401,7 @@ describe('Verwaltung (PaymentsService)', () => {
       { save: jest.fn() } as never,
       { create: jest.fn(), save: jest.fn() } as never,
       { findOne: jest.fn(() => Promise.resolve({ role: 'admin' })) } as never,
-      { findOne: jest.fn(() => Promise.resolve(organization())) } as never,
+      modeOrganizationRepository(() => organization()) as never,
       print as never,
       signing as unknown as TseSigningService,
     );

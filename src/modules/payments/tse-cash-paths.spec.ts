@@ -18,6 +18,13 @@ import { BatchPaymentDto } from './dto/batch-payment.dto';
 import { PaymentsBatchService } from './payments-batch.service';
 import { PaymentsService } from './payments.service';
 import { tseStatus } from '../../common/utils/tse.util';
+import {
+  eventModeColumns,
+  batchManager,
+  expectNoOrderLock,
+  modeManager,
+  modeOrganizationRepository,
+} from './testing/mode-fixtures';
 import { transactionManager } from './testing/transaction-manager';
 
 /**
@@ -101,10 +108,14 @@ describe('Alle Funktionen in Deutschland ohne TSE — Kasse (DeviceApiController
   } as unknown as Device;
 
   function setup(kind: Kind, order: Order = openOrder()) {
-    const organizationRepository = {
-      findOne: jest.fn(() => Promise.resolve(organization(kind))),
+    const organizationRepository = modeOrganizationRepository(() =>
+      organization(kind),
+    );
+    const event = {
+      id: 'event-1',
+      status: EventStatus.ACTIVE,
+      ...eventModeColumns(organization(kind)),
     };
-    const event = { id: 'event-1', status: EventStatus.ACTIVE };
     const eventRepository = {
       find: jest.fn(() => Promise.resolve([event])),
       findOne: jest.fn(() => Promise.resolve(event)),
@@ -156,9 +167,7 @@ describe('Alle Funktionen in Deutschland ohne TSE — Kasse (DeviceApiController
                 pfandReturnRepository.save(row),
             }),
         ),
-        findOne: jest.fn((entity: unknown) =>
-          Promise.resolve(entity === Organization ? organization(kind) : null),
-        ),
+        ...modeManager(() => organization(kind)),
       },
       create: jest.fn((data: Partial<PfandReturn>) => ({
         id: 'pr-1',
@@ -264,6 +273,7 @@ describe('Alle Funktionen in Deutschland ohne TSE — Kasse (DeviceApiController
       setup('de_new');
     await expectBlocked(
       controller.createPfandReturn(device, {
+        eventId: 'event-1',
         lines: [{ pfandTypeId: 'pt-1', quantity: 2 }],
       }),
     );
@@ -346,10 +356,7 @@ describe('Alle Funktionen in Deutschland ohne TSE — Kasse (DeviceApiController
 
 describe('Alle Funktionen in Deutschland ohne TSE — Sammelzahlung (PaymentsBatchService)', () => {
   function batch(kind: Kind) {
-    const manager = {
-      findOne: jest.fn(() => Promise.resolve(organization(kind))),
-      find: jest.fn(() => Promise.resolve([])),
-    };
+    const manager = batchManager(() => organization(kind));
     const service = new PaymentsBatchService(
       {
         transaction: (work: (m: unknown) => Promise<unknown>) => work(manager),
@@ -368,7 +375,7 @@ describe('Alle Funktionen in Deutschland ohne TSE — Sammelzahlung (PaymentsBat
         orderIds: ['order-1'],
       } as BatchPaymentDto),
     );
-    expect(manager.find).not.toHaveBeenCalled();
+    expectNoOrderLock(manager);
   });
 
   it('loads country, mode and TSE flag with the organization', async () => {
@@ -416,9 +423,7 @@ describe('Alle Funktionen in Deutschland ohne TSE — Verwaltung (PaymentsServic
       { save: jest.fn() } as never,
       { create: jest.fn(), save: jest.fn() } as never,
       { findOne: jest.fn(() => Promise.resolve({ role: 'admin' })) } as never,
-      {
-        findOne: jest.fn(() => Promise.resolve(organization('de_new'))),
-      } as never,
+      modeOrganizationRepository(() => organization('de_new')) as never,
       { handlePaymentReceived: jest.fn(() => Promise.resolve()) } as never,
     );
     await expectBlocked(

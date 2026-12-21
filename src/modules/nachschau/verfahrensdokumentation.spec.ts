@@ -110,7 +110,13 @@ describe('Verfahrensdokumentation', () => {
       tse: { current: null, units: [], firstActivatedAt: null },
       establishments: [],
       taxOffice: { mode: 'manual', mandate: 'none', notifications: [] },
-      operatingMode: { mode: 'cashless', since: null, history: [] },
+      operatingMode: {
+        mode: 'cashless',
+        since: null,
+        history: [],
+        events: [],
+      },
+      certificateAvailable: true,
       outages: {
         total: 0,
         open: 0,

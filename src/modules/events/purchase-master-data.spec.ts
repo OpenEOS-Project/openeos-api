@@ -253,6 +253,8 @@ function setup(
     name: 'Sommerfest',
     startDate: new Date('2026-12-12T15:00:00Z'),
     endDate: new Date('2026-12-12T23:00:00Z'),
+    operatingMode: null,
+    operatingModeSince: null,
     billingStatus: 'none',
     tseIncluded: null,
     tseSurcharge: null,
@@ -541,7 +543,9 @@ describe('EventBillingService — required data at purchase', () => {
 
   it('billing info exposes the master data status for the dialog', () => {
     const f = setup(freshOrg());
-    const status = f.billing.masterDataStatus(freshOrg());
+    const status = f.billing.masterDataStatus(freshOrg(), {
+      operatingMode: null,
+    } as never);
     expect(status.missing).toEqual(['legalName', 'street', 'zip', 'city']);
     expect(status.missingWithTse).toContain('taxNumber');
     expect(f).toBeDefined();
@@ -628,7 +632,11 @@ describe('EventBillingService — required data at purchase', () => {
 
     it('automatic Kassenmeldung: the billing status says so and the mandate is required', () => {
       const f = setup(freshOrg(complete), { mandate: 'none' });
-      const status = f.billing.masterDataStatus(freshOrg(complete), 'none');
+      const status = f.billing.masterDataStatus(
+        freshOrg(complete),
+        { operatingMode: null } as never,
+        'none',
+      );
       expect(status.kassenmeldung).toEqual({ automatic: true });
       expect(status.missingWithTse).toEqual(['transmissionMandate']);
     });
@@ -638,7 +646,11 @@ describe('EventBillingService — required data at purchase', () => {
         mandate: 'none',
         automatic: false,
       });
-      const status = f.billing.masterDataStatus(freshOrg(complete), 'none');
+      const status = f.billing.masterDataStatus(
+        freshOrg(complete),
+        { operatingMode: null } as never,
+        'none',
+      );
       expect(status.kassenmeldung).toEqual({ automatic: false });
       expect(status.mandate.status).toBe('none');
       expect(status.missingWithTse).toEqual([]);
@@ -663,7 +675,11 @@ describe('EventBillingService — required data at purchase', () => {
         mandate: 'granted',
         automatic: false,
       });
-      const status = f.billing.masterDataStatus(freshOrg(complete), 'granted');
+      const status = f.billing.masterDataStatus(
+        freshOrg(complete),
+        { operatingMode: null } as never,
+        'granted',
+      );
       expect(status.mandate.status).toBe('granted');
       expect(status.kassenmeldung.automatic).toBe(false);
     });

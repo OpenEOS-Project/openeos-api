@@ -16,6 +16,7 @@ import {
   cashChange,
   cashReceivedMetadata,
 } from './receipt-tax.util';
+import { modeOrganizationRepository } from '../payments/testing/mode-fixtures';
 
 jest.mock('uuid', () => ({
   v4: () => jest.requireActual<typeof import('crypto')>('crypto').randomUUID(),
@@ -155,9 +156,9 @@ describe('OrderPrintService receipt payload', () => {
         ...extraSettings,
       },
     } as unknown as Organization;
-    const organizationRepository = {
-      findOne: jest.fn(() => Promise.resolve(organization)),
-    } as unknown as Repository<Organization>;
+    const organizationRepository = modeOrganizationRepository(
+      () => organization,
+    ) as unknown as Repository<Organization>;
     const orderItemRepository = {
       find: jest.fn(() => Promise.resolve(items)),
     } as unknown as Repository<OrderItem>;

@@ -19,6 +19,13 @@ import { SumUpService } from '../sumup/sumup.service';
 import { BatchPaymentDto } from './dto/batch-payment.dto';
 import { PaymentsBatchService } from './payments-batch.service';
 import { PaymentsService } from './payments.service';
+import {
+  eventModeColumns,
+  batchManager,
+  expectNoOrderLock,
+  modeManager,
+  modeOrganizationRepository,
+} from './testing/mode-fixtures';
 import { transactionManager } from './testing/transaction-manager';
 
 /**
@@ -99,10 +106,14 @@ describe('„Nur Bons“ — Kasse (DeviceApiController)', () => {
   } as unknown as Device;
 
   function setup(orderOnly: boolean) {
-    const organizationRepository = {
-      findOne: jest.fn(() => Promise.resolve(organization(orderOnly))),
+    const organizationRepository = modeOrganizationRepository(() =>
+      organization(orderOnly),
+    );
+    const event = {
+      id: 'event-1',
+      status: EventStatus.ACTIVE,
+      ...eventModeColumns(organization(orderOnly)),
     };
-    const event = { id: 'event-1', status: EventStatus.ACTIVE };
     const eventRepository = {
       find: jest.fn(() => Promise.resolve([event])),
       findOne: jest.fn(() => Promise.resolve(event)),
@@ -154,11 +165,7 @@ describe('„Nur Bons“ — Kasse (DeviceApiController)', () => {
                 pfandReturnRepository.save(row),
             }),
         ),
-        findOne: jest.fn((entity: unknown) =>
-          Promise.resolve(
-            entity === Organization ? organization(orderOnly) : null,
-          ),
-        ),
+        ...modeManager(() => organization(orderOnly)),
       },
       create: jest.fn((data: Partial<PfandReturn>) => ({
         id: 'pr-1',
@@ -259,6 +266,7 @@ describe('„Nur Bons“ — Kasse (DeviceApiController)', () => {
     const { controller, pfandReturnRepository, gatewayService } = setup(true);
     await expectOrderOnly(
       controller.createPfandReturn(device, {
+        eventId: 'event-1',
         lines: [{ pfandTypeId: 'pt-1', quantity: 2 }],
       }),
     );
@@ -308,10 +316,7 @@ describe('„Nur Bons“ — Sammelzahlung (PaymentsBatchService)', () => {
   it.each(METHODS)(
     'POST /device-api/payments/batch: rejects %s before locking orders',
     async (paymentMethod) => {
-      const manager = {
-        findOne: jest.fn(() => Promise.resolve(organization(true))),
-        find: jest.fn(() => Promise.resolve([])),
-      };
+      const manager = batchManager(() => organization(true));
       const service = new PaymentsBatchService(
         {
           transaction: (work: (m: unknown) => Promise<unknown>) =>
@@ -326,7 +331,7 @@ describe('„Nur Bons“ — Sammelzahlung (PaymentsBatchService)', () => {
           orderIds: ['order-1'],
         } as BatchPaymentDto),
       );
-      expect(manager.find).not.toHaveBeenCalled();
+      expectNoOrderLock(manager);
     },
   );
 });
@@ -345,7 +350,7 @@ describe('„Nur Bons“ — Verwaltung', () => {
       { save: jest.fn() } as never,
       { create: jest.fn(), save: jest.fn() } as never,
       { findOne: jest.fn(() => Promise.resolve({ role: 'admin' })) } as never,
-      { findOne: jest.fn(() => Promise.resolve(organization(true))) } as never,
+      modeOrganizationRepository(() => organization(true)) as never,
       { handlePaymentReceived: jest.fn() } as never,
     );
     return { service, paymentRepository };
@@ -386,7 +391,7 @@ describe('„Nur Bons“ — Verwaltung', () => {
   it('POST /organizations/:id/sumup/readers/:id/checkout: rejected', async () => {
     const sumUpApiService = { initiateCheckout: jest.fn() };
     const service = new SumUpService(
-      { findOne: jest.fn(() => Promise.resolve(organization(true))) } as never,
+      modeOrganizationRepository(() => organization(true)) as never,
       { findOne: jest.fn(() => Promise.resolve({ role: 'admin' })) } as never,
       sumUpApiService as never,
       {} as never,
@@ -410,7 +415,7 @@ describe('„Nur Bons“ — Verwaltung', () => {
       orderRepository as never,
       none,
       none,
-      { findOne: jest.fn(() => Promise.resolve(organization(true))) } as never,
+      modeOrganizationRepository(() => organization(true)) as never,
       { findOne: jest.fn(() => Promise.resolve({ role: 'admin' })) } as never,
       none,
       none,

@@ -553,9 +553,10 @@ export function displayStatusSql(alias: string): string {
     WHEN ${alias}.refunded_amount > 0 THEN 'partly_refunded'
     WHEN ${alias}.payment_status IN ('unpaid', 'partly_paid') AND ${alias}.total > 0
       AND ${alias}.closed_without_payment_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM organizations dso
-        WHERE dso.id = ${alias}.organization_id
-          AND dso.operating_mode = 'orders_only') THEN 'unpaid'
+      AND COALESCE(
+        (SELECT dse.operating_mode FROM events dse WHERE dse.id = ${alias}.event_id),
+        (SELECT dso.operating_mode FROM organizations dso WHERE dso.id = ${alias}.organization_id)
+      ) IS DISTINCT FROM 'orders_only' THEN 'unpaid'
     WHEN ${alias}.status = 'completed' THEN 'completed'
     WHEN ${alias}.status = 'ready' THEN 'ready'
     ELSE 'in_kitchen'

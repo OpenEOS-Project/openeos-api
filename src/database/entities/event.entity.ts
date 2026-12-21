@@ -8,7 +8,7 @@ import {
   Index,
 } from 'typeorm';
 import { SoftDeleteEntity } from './base.entity';
-import { Organization } from './organization.entity';
+import { Organization, type OperatingMode } from './organization.entity';
 import { Category } from './category.entity';
 import { Product } from './product.entity';
 import { Order } from './order.entity';
@@ -384,6 +384,32 @@ export class Event extends SoftDeleteEntity {
     nullable: true,
   })
   salesStartedAt: Date | null;
+
+  /**
+   * Betriebsart dieser Veranstaltung (common/utils/event-operating-mode.ts).
+   * NULL = Vorgabe der Organisation: nur Zeilen, die eine aeltere
+   * API-Version waehrend eines Rollouts angelegt hat. Wechsel nur ueber
+   * EventOperatingModeService (Admins, protokolliert, nicht mehr nach
+   * echten Buchungen).
+   */
+  @Column({
+    name: 'operating_mode',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+    // Nur EventOperatingModeService wechselt (SQL, mit Verlauf): ein
+    // `save()` mit veraltetem Stand darf die Betriebsart nie zurueckdrehen.
+    update: false,
+  })
+  operatingMode: OperatingMode | null;
+
+  @Column({
+    name: 'operating_mode_since',
+    type: 'timestamp with time zone',
+    nullable: true,
+    update: false,
+  })
+  operatingModeSince: Date | null;
 
   /**
    * Demo-Veranstaltung mit Beispieldaten (DemoEventService): steht immer im

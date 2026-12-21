@@ -112,6 +112,7 @@ export const AUTO_REASON_CANCELLATION =
 
 interface LockedOrg {
   country: string | null;
+  /** Betriebsart der Veranstaltung (ohne: Vorgabe). */
   operating_mode: string;
   tse_active: boolean | null;
   settings: Organization['settings'] | null;
@@ -230,7 +231,11 @@ export class TseAutoActivationService {
   }): Promise<TseAutoResult> {
     if (!this.config.enabled) return NOTHING;
     const enabled = await this.dataSource.transaction(async (manager) => {
-      const org = await this.lock(manager, params.organizationId);
+      const org = await this.lock(
+        manager,
+        params.organizationId,
+        params.eventId,
+      );
       if (!org || (org.country ?? '').toUpperCase() !== 'DE') return null;
       if (org.operating_mode !== 'full') return null;
       // Nur mit ausdruecklichem Ja beim Kauf (auch in „Alle Funktionen“).
@@ -267,12 +272,14 @@ export class TseAutoActivationService {
   // ------------------------------------------------------- Betriebsart
 
   /**
-   * Nach einem Wechsel auf „Alle Funktionen“ (Verein oder Support): die TSE
-   * folgt automatisch nur fuer eine bezahlte Veranstaltung, die mit Cloud-TSE
-   * gekauft wurde (`tse_included`).
+   * Nach dem Wechsel einer Veranstaltung auf „Alle Funktionen“: die TSE
+   * folgt automatisch nur, wenn diese Veranstaltung mit Cloud-TSE gekauft
+   * wurde (`tse_included`) und noch ansteht. Ein Wechsel der Vorgabe loest
+   * nichts aus.
    */
   async onModeSwitchedToFull(
     organizationId: string,
+    eventId: string,
     actorUserId: string | null,
   ): Promise<TseAutoResult> {
     if (!this.config.enabled) return NOTHING;
@@ -280,10 +287,10 @@ export class TseAutoActivationService {
       await this.units.qualifyingEvents(organizationId, new Date(), {
         tseIncluded: true,
       })
-    )[0];
+    ).find((event) => event.id === eventId);
     if (!first) return NOTHING;
     const enabled = await this.dataSource.transaction(async (manager) => {
-      const org = await this.lock(manager, organizationId);
+      const org = await this.lock(manager, organizationId, eventId);
       if (!org || (org.country ?? '').toUpperCase() !== 'DE') return null;
       if (org.operating_mode !== 'full') return null;
       return this.enableIntegration(
@@ -527,14 +534,20 @@ export class TseAutoActivationService {
   private async lock(
     manager: EntityManager,
     organizationId: string,
+    /** Betriebsart dieser Veranstaltung statt der Vorgabe. */
+    eventId: string | null = null,
   ): Promise<LockedOrg | null> {
     const [row] = rowsOf<LockedOrg>(
       await manager.query(
-        `SELECT country, operating_mode, tse_active, settings
-           FROM organizations
-          WHERE id = $1 AND deleted_at IS NULL
-          FOR UPDATE`,
-        [organizationId],
+        `SELECT o.country,
+                COALESCE((SELECT e.operating_mode FROM events e
+                           WHERE e.id = $2::uuid AND e.organization_id = o.id),
+                         o.operating_mode) AS operating_mode,
+                o.tse_active, o.settings
+           FROM organizations o
+          WHERE o.id = $1 AND o.deleted_at IS NULL
+          FOR UPDATE OF o`,
+        [organizationId, eventId],
       ),
     );
     return row ?? null;

@@ -32,13 +32,11 @@ import {
 } from '../../database/entities/payment.entity';
 import { GatewayService } from '../gateway/gateway.service';
 import { assertIntegrationEnabled } from '../integrations/integration-catalog';
-import {
-  assertCashAllowed,
-  OPERATING_MODE_SELECT,
-} from '../../common/utils/operating-mode.util';
+import { assertCashAllowed } from '../../common/utils/operating-mode.util';
 import { closedWithoutPaymentError } from '../orders/close-without-payment';
 import { assertTestPaymentAllowed } from '../../common/utils/test-payment.util';
 import { assertPaymentsAllowed } from '../../common/utils/operating-mode.util';
+import { loadEventModeContexts } from '../../common/utils/event-operating-mode';
 import { OrderPrintService } from '../print-jobs/order-print.service';
 import { TseSigningService } from '../tse/tse-signing.service';
 import type { TseReceiptView } from '../tse/tse-view';
@@ -279,34 +277,52 @@ export class PaymentsBatchService {
   ): Promise<SettledBatch> {
     const provider = providerForMethod(dto.paymentMethod);
     const batchId = randomUUID();
-    const organization = await manager.findOne(Organization, {
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
+    /* Betriebsart je beteiligter Veranstaltung: jede Bestellung der
+       Sammelzahlung muss den Vorgang erlauben. Vor der Sperre gelesen; die
+       Veranstaltung einer Bestellung aendert sich nie, und mit einer echten
+       Bestellung ist ihre Betriebsart fest. */
+    const targets = await manager.find(Order, {
+      where: { id: In(dto.orderIds), organizationId },
+      select: { id: true, eventId: true },
     });
-    // SumUp nur bei eingeschalteter Integration; fremdes Kartengeraet geht
-    // immer, Bargeld nicht im bargeldlosen Modus (Trinkgeld und erhaltenes
-    // Bargeld haengen an derselben Zahlart).
-    // „Nur Bons“: keine Zahlung an der Kasse (403 ORDER_ONLY_MODE).
-    assertPaymentsAllowed(organization);
+    const contexts = [
+      ...(
+        await loadEventModeContexts(
+          manager,
+          organizationId,
+          targets.length > 0 ? targets.map((o) => o.eventId) : [null],
+        )
+      ).values(),
+    ];
+    const organization = contexts[0] ?? null;
     // Wertmarken: wie Bargeld eine Kassenfunktion — nur „Alle Funktionen“,
     // in Deutschland nur mit aktiver Cloud-TSE (Steuerberater 2026-11-10,
     // Frage 13). Vor der Pruefung des Geldes, damit die Meldung passt.
     const tokensOnly = dto.paymentMethod === PaymentMethod.TOKENS;
     const tenders = mergeTenders(dto.tokens);
-    if (tenders.length > 0 || tokensOnly) {
-      assertTokensAllowed(organization);
-      if (tenders.length === 0) {
-        throw new BadRequestException({
-          code: ErrorCodes.VALIDATION_ERROR,
-          reason: ErrorReasons.TOKEN_LINES_INVALID,
-          message: 'Gib an, welche Wertmarken der Gast gegeben hat.',
-        });
-      }
+    for (const context of contexts) {
+      // „Nur Bons“: keine Zahlung an der Kasse (403 ORDER_ONLY_MODE).
+      assertPaymentsAllowed(context);
+      if (tenders.length > 0 || tokensOnly) assertTokensAllowed(context);
     }
+    if (tokensOnly && tenders.length === 0) {
+      throw new BadRequestException({
+        code: ErrorCodes.VALIDATION_ERROR,
+        reason: ErrorReasons.TOKEN_LINES_INVALID,
+        message: 'Gib an, welche Wertmarken der Gast gegeben hat.',
+      });
+    }
+    // SumUp nur bei eingeschalteter Integration; fremdes Kartengeraet geht
+    // immer, Bargeld nicht im bargeldlosen Modus (Trinkgeld und erhaltenes
+    // Bargeld haengen an derselben Zahlart).
     if (provider === PaymentProvider.SUMUP) {
       assertIntegrationEnabled(organization?.settings, 'sumup');
     }
-    if (!tokensOnly) assertCashAllowed(organization, dto.paymentMethod);
+    if (!tokensOnly) {
+      for (const context of contexts) {
+        assertCashAllowed(context, dto.paymentMethod);
+      }
+    }
 
     const locked = await manager.find(Order, {
       where: { id: In(dto.orderIds), organizationId },
