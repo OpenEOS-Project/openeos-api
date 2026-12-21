@@ -16,6 +16,25 @@ import type { ChangelogEintrag, ChangelogVersionsArt } from './changelog.types';
  */
 export const CHANGELOG: ChangelogEintrag[] = [
   // ---------------------------------------------------------------------
+  // Registrierung mit einer schon vergebenen Adresse
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-21',
+    art: 'verbessert',
+    titel: {
+      de: 'Schon ein Konto? Der Weg zur Anmeldung kommt per Mail',
+      en: 'Already have an account? The way to sign in comes by email',
+    },
+    kurz: {
+      de: 'Registrierst du dich mit einer Adresse, zu der es schon ein Konto gibt, bekommst du eine Mail mit dem Weg zur Anmeldung.',
+      en: 'If you register with an address that already has an account, you get an email that shows you how to sign in.',
+    },
+    text: {
+      de: 'Hast du vergessen, dass du schon ein Konto hast, und registrierst dich noch einmal, schicken wir dir eine Mail mit den Links zur Anmeldung und zu „Passwort vergessen“. Dein bestehendes Konto bleibt dabei, wie es ist.',
+      en: 'If you forgot that you already have an account and register again, we send you an email with the links to sign in and to “Forgot password”. Your existing account stays as it is.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // OpenEOS-Hinweis auf Belegen, Tischkarten und Kundenanzeige
   // ---------------------------------------------------------------------
   {

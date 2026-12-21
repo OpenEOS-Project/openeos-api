@@ -110,15 +110,14 @@ export class AuthController {
   @ApiOperation({
     summary: 'Register a new user',
     description:
-      'Creates an account. Without a password the account is used via login links, and one is sent straight away.',
+      'Creates an account. Without a password the account is used via login links, and one is sent straight away. The response is the same if the address already has an account; that account stays unchanged and gets a notice by email.',
   })
   @ApiResponse({
     status: 201,
-    description: 'Registered; mail sent',
+    description: 'Request accepted; further steps by email',
     type: RegisterResponseDto,
   })
   @ApiResponse({ status: 400, description: 'Invalid input data' })
-  @ApiResponse({ status: 409, description: 'Email already exists' })
   async register(@Body() registerDto: RegisterDto, @Req() request: Request) {
     const result = await this.authService.register(
       registerDto,
@@ -126,9 +125,6 @@ export class AuthController {
     );
 
     return {
-      user: this.sanitizeUser(
-        await this.organizationView.forMemberships(result.user),
-      ),
       requiresEmailVerification: result.requiresEmailVerification,
       magicLinkSent: result.magicLinkSent,
       // Ohne Passwort fuehrt der zugesandte Link direkt hinein; die

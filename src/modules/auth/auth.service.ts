@@ -3,7 +3,6 @@ import {
   UnauthorizedException,
   ForbiddenException,
   BadRequestException,
-  ConflictException,
   Logger,
   Inject,
   Optional,
@@ -87,6 +86,11 @@ export const ACCOUNT_LOCK_THRESHOLD = 20;
 const LOCK_DURATION_MINUTES = 15;
 
 const BCRYPT_ROUNDS = 12;
+/* Mindestdauer einer Registrierung: Suche, Organisation und Nachweise fallen
+   darin nicht auf. Liegt ueber der ueblichen Dauer samt Passwort-Hash. */
+const REGISTER_MIN_DURATION_MS = 1000;
+/* organizations.slug fasst 100 Zeichen; Rest fuer den angehaengten Zaehler. */
+const SLUG_BASE_MAX_LENGTH = 90;
 const REFRESH_TOKEN_EXPIRY_DAYS = 7;
 const PASSWORD_RESET_EXPIRY_HOURS = 1;
 const EMAIL_VERIFICATION_EXPIRY_HOURS = 24;
@@ -162,27 +166,23 @@ export class AuthService {
     });
   }
 
+  /**
+   * Registrierung. Die Antwort haengt nur von der Eingabe ab, nicht davon, ob
+   * es zu der Adresse schon ein Konto gibt: Ein bestehendes Konto bleibt
+   * unveraendert, sein Postfach bekommt stattdessen einen Hinweis. Mails
+   * laufen nach der Antwort, Fehler dabei stehen im Log; beide Wege dauern
+   * mindestens REGISTER_MIN_DURATION_MS. Unter hoher Last kann eine neue
+   * Registrierung trotzdem etwas laenger brauchen.
+   */
   async register(
     registerDto: RegisterDto,
     client?: AcceptanceClient,
   ): Promise<{
-    user: User;
     requiresEmailVerification: true;
     /** Ohne Passwort ging statt der Bestaetigung ein Anmeldelink raus. */
     magicLinkSent: boolean;
   }> {
-    const {
-      email,
-      password,
-      firstName,
-      lastName,
-      organizationName,
-      country,
-      newsletterOptIn,
-      newsletterTopics,
-      acceptTerms,
-      confirmBusiness,
-    } = registerDto;
+    const { email, password, acceptTerms, confirmBusiness } = registerDto;
 
     /* Die DTO-Pruefung verlangt beide Haken schon; hier noch einmal, falls
        register() einmal von woanders aufgerufen wird. */
@@ -210,23 +210,96 @@ export class AuthService {
       });
     }
 
-    // Check if user already exists
-    const existingUser = await this.userRepository.findOne({
-      where: { email: email.toLowerCase() },
-    });
-
-    if (existingUser) {
-      throw new ConflictException({
-        code: ErrorCodes.USER_EXISTS,
-        message: 'Ein Benutzer mit dieser E-Mail-Adresse existiert bereits',
-      });
-    }
+    const minDuration = new Promise((resolve) =>
+      setTimeout(resolve, REGISTER_MIN_DURATION_MS),
+    );
 
     /* Ohne Passwort bleibt die Spalte leer — das Konto laeuft dann ueber
        Anmeldelinks. */
     const passwordHash = password
       ? await bcrypt.hash(password, BCRYPT_ROUNDS)
       : null;
+
+    if (await this.findAccountForRegistration(email)) {
+      this.runAfterResponse('notice to existing account', () =>
+        this.notifyExistingAccount(email),
+      );
+    } else {
+      await this.createRegisteredAccount(registerDto, passwordHash, client);
+    }
+
+    await minDuration;
+    return {
+      requiresEmailVerification: true,
+      magicLinkSent: !passwordHash,
+    };
+  }
+
+  /** Auch geloeschte Konten: Ihre Adresse ist weiterhin vergeben. */
+  private findAccountForRegistration(email: string): Promise<User | null> {
+    return this.userRepository.findOne({
+      where: { email: email.toLowerCase() },
+      withDeleted: true,
+    });
+  }
+
+  /** Startet Arbeit, auf die die Antwort nicht wartet; Fehler nur ins Log. */
+  private runAfterResponse(label: string, task: () => Promise<unknown>): void {
+    void (async () => {
+      try {
+        await task();
+      } catch (error) {
+        this.logger.error(
+          `Registration: ${label} failed: ${(error as Error).message}`,
+        );
+      }
+    })();
+  }
+
+  /**
+   * Hinweis an ein bestehendes Konto nach einer erneuten Registrierung. Ohne
+   * Namen: Eingaben der Registrierung gehoeren nicht in diese Mail, und bei
+   * unbestaetigten Konten stammt auch der gespeicherte Name nur daher.
+   */
+  private async notifyExistingAccount(email: string): Promise<void> {
+    const user = await this.findAccountForRegistration(email);
+    if (!user || !user.isActive || user.deletedAt) return;
+    if (!(await this.mailAllowed('registrationNotice', user.email))) return;
+
+    const locale = user.preferences?.locale === 'en' ? 'en' : 'de';
+    const appUrl =
+      this.configService.get<string>('APP_URL') || 'http://localhost:3000';
+    const base = `${appUrl}${locale === 'en' ? '/en' : ''}`;
+    const sent = await this.emailService.sendAccountExistsEmail({
+      to: user.email,
+      locale,
+      loginUrl: `${base}/login`,
+      resetUrl: `${base}/forgot-password`,
+    });
+    if (sent) {
+      this.logger.log(`Registration notice issued for user ${user.id}`);
+    }
+  }
+
+  /**
+   * Legt Konto, Organisation und Nachweise an und stoesst die Mails an. Hat
+   * eine gleichzeitige Registrierung die Adresse gerade belegt, gilt der
+   * Hinweis fuer bestehende Konten.
+   */
+  private async createRegisteredAccount(
+    registerDto: RegisterDto,
+    passwordHash: string | null,
+    client?: AcceptanceClient,
+  ): Promise<void> {
+    const {
+      email,
+      firstName,
+      lastName,
+      organizationName,
+      country,
+      newsletterOptIn,
+      newsletterTopics,
+    } = registerDto;
 
     // Generate the email verification token up front so it's created
     // atomically with the user in the same transaction
@@ -241,10 +314,11 @@ export class AuthService {
     await queryRunner.connect();
     await queryRunner.startTransaction();
     let registeredOrganization: Organization | null = null;
+    let user: User;
 
     try {
       // Create user
-      const user = this.userRepository.create({
+      user = this.userRepository.create({
         email: email.toLowerCase(),
         passwordHash,
         firstName,
@@ -337,50 +411,59 @@ export class AuthService {
       }
 
       await queryRunner.commitTransaction();
-
-      this.logger.log(`User registered: ${user.email}`);
-
-      /* Mails ausserhalb der Transaktion, damit ein langsamer oder
-         ausgefallener Mailserver nie eine gelungene Registrierung
-         zuruecknimmt. */
-
-      /* Ohne Passwort waeren es sonst zwei Mails hintereinander, die
-         dasselbe verlangen: Adresse bestaetigen und dann anmelden. Der
-         Anmeldelink erledigt beides — das Einloesen setzt die Bestaetigung
-         mit. */
-      if (passwordHash) {
-        const appUrl =
-          this.configService.get<string>('APP_URL') || 'http://localhost:3000';
-        const verifyUrl = `${appUrl}/verify-email?token=${verificationToken}`;
-        await this.emailService.sendEmailVerificationEmail({
-          to: user.email,
-          firstName: user.firstName,
-          verifyUrl,
-        });
-      } else {
-        await this.requestLoginMagicLink(user.email);
-      }
-
-      await this.notifyAdminOfRegistration(user);
-
-      // Welche Fassungen angenommen wurden, mit Links und PDFs.
-      await this.legalService?.sendRegistrationEmail({
-        user,
-        organizationName: registeredOrganization?.name ?? null,
-        acceptedAt: new Date(),
-      });
-
-      return {
-        user,
-        requiresEmailVerification: true,
-        magicLinkSent: !passwordHash,
-      };
     } catch (error) {
       await queryRunner.rollbackTransaction();
+      /* Nur die Adresse zaehlt: Bei einem anderen doppelten Wert gibt es das
+         Konto nicht, dann bleibt es beim Fehler. */
+      const code =
+        (error as { code?: string }).code ??
+        (error as { driverError?: { code?: string } }).driverError?.code;
+      if (code === '23505' && (await this.findAccountForRegistration(email))) {
+        this.runAfterResponse('notice to existing account', () =>
+          this.notifyExistingAccount(email),
+        );
+        return;
+      }
       throw error;
     } finally {
       await queryRunner.release();
     }
+
+    this.logger.log(`User registered: ${user.email}`);
+
+    /* Ohne Passwort waeren es sonst zwei Mails hintereinander, die dasselbe
+       verlangen: Adresse bestaetigen und dann anmelden. Der Anmeldelink
+       erledigt beides — das Einloesen setzt die Bestaetigung mit. */
+    if (passwordHash) {
+      const appUrl =
+        this.configService.get<string>('APP_URL') || 'http://localhost:3000';
+      const verifyUrl = `${appUrl}/verify-email?token=${verificationToken}`;
+      this.runAfterResponse('verification mail', () =>
+        this.emailService.sendEmailVerificationEmail({
+          to: user.email,
+          firstName: user.firstName,
+          verifyUrl,
+        }),
+      );
+    } else {
+      this.runAfterResponse('login link', () =>
+        this.requestLoginMagicLink(user.email),
+      );
+    }
+
+    this.runAfterResponse('admin notice', () =>
+      this.notifyAdminOfRegistration(user),
+    );
+
+    // Welche Fassungen angenommen wurden, mit Links und PDFs.
+    const acceptedAt = new Date();
+    this.runAfterResponse('legal mail', async () =>
+      this.legalService?.sendRegistrationEmail({
+        user,
+        organizationName: registeredOrganization?.name ?? null,
+        acceptedAt,
+      }),
+    );
   }
 
   /**
@@ -525,8 +608,7 @@ export class AuthService {
 
     /* Konten aus der Registrierung ohne Passwort haben keinen Hash. Hier
        eine allgemeine "Anmeldedaten falsch"-Meldung auszugeben, hiesse,
-       Leute nach einem Passwort suchen zu lassen, das es nie gab. Dass
-       das Konto existiert, verraet die Registrierung ohnehin. */
+       Leute nach einem Passwort suchen zu lassen, das es nie gab. */
     if (!user.passwordHash) {
       throw new UnauthorizedException({
         code: ErrorCodes.PASSWORD_LOGIN_UNAVAILABLE,
@@ -1198,6 +1280,7 @@ export class AuthService {
       })
       .replace(/ß/g, 'ss')
       .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, SLUG_BASE_MAX_LENGTH)
       .replace(/^-|-$/g, '');
 
     let slug = baseSlug;
