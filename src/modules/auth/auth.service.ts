@@ -1044,6 +1044,18 @@ export class AuthService {
        Nachweis waere eine Huerde ohne Erkenntnisgewinn. */
     if (!user.emailVerifiedAt) {
       user.emailVerifiedAt = new Date();
+      user.emailVerificationToken = null;
+      user.emailVerificationExpiresAt = null;
+      /* Das Passwort stammt aus der Zeit vor dem Nachweis und kann von
+         jemand anderem gesetzt sein, der die fremde Adresse registriert
+         hat. Bliebe es, kaeme er ab jetzt damit in das Konto. Also weg
+         damit; ein neues setzt die Person ueber „Passwort vergessen“. */
+      if (user.passwordHash) {
+        user.passwordHash = null;
+        this.logger.log(
+          `Unverified password dropped on first login link for user ${user.id}`,
+        );
+      }
     }
     user.failedLoginAttempts = 0;
     user.lockedUntil = null;
