@@ -595,6 +595,9 @@ export class EmailService {
         ueberschrift('Mehrere falsche Passwörter.') +
           absatz(
             `Hallo ${options.firstName}, bei deinem Konto wurde mehrmals ein falsches Passwort eingegeben. Die Anmeldung mit Passwort pausiert deshalb für ${options.minutes} Minuten. Angemeldete Geräte bleiben angemeldet, und mit dem Anmeldelink per E-Mail kommst du jederzeit rein.`,
+          ) +
+          absatz(
+            'Solange die Pause läuft, lehnt die Anmeldeseite auch das richtige Passwort ab, ohne den Grund zu nennen. Wähle dort „Anmeldelink senden“, wenn du nicht warten willst.',
           ),
         knopf(options.loginUrl, 'Zur Anmeldung'),
         hinweis(

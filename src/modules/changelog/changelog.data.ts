@@ -16,6 +16,25 @@ import type { ChangelogEintrag, ChangelogVersionsArt } from './changelog.types';
  */
 export const CHANGELOG: ChangelogEintrag[] = [
   // ---------------------------------------------------------------------
+  // Eine Meldung bei fehlgeschlagener Anmeldung
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-21',
+    art: 'verbessert',
+    titel: {
+      de: 'Anmeldung klappt nicht? Der Anmeldelink ist einen Klick entfernt',
+      en: 'Can’t sign in? The login link is one click away',
+    },
+    kurz: {
+      de: 'Klappt die Anmeldung mit Passwort nicht, zeigt die Seite immer dieselbe Meldung und bietet dir direkt den Anmeldelink per E-Mail an.',
+      en: 'If signing in with a password fails, the page always shows the same message and offers you the login link by email right there.',
+    },
+    text: {
+      de: 'Die Meldung nennt keinen Grund mehr, etwa eine Pause nach mehreren falschen Passwörtern. Darüber informiert dich weiterhin eine E-Mail. Ist dein neues Konto noch nicht bestätigt, schicken wir dir die Bestätigungsmail beim Anmelden noch einmal.',
+      en: 'The message no longer gives a reason, such as a pause after several wrong passwords. An email still tells you about that. If your new account is not confirmed yet, we send you the confirmation email again when you sign in.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // Registrierung mit einer schon vergebenen Adresse
   // ---------------------------------------------------------------------
   {

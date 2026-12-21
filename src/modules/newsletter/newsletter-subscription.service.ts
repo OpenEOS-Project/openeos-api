@@ -152,13 +152,20 @@ export class NewsletterSubscriptionService {
     if (!(await this.mailAllowed(email))) return;
 
     const confirmUrl = `${websitePath(this.siteUrl, locale, '/newsletter/bestaetigen')}?token=${encodeURIComponent(token)}`;
-    await this.emailService.sendNewsletterConfirmationEmail({
-      to: email,
-      locale,
-      confirmUrl,
-      topicLabels: pendingTopics.map((t) => NEWSLETTER_TOPIC_LABELS[t][locale]),
-      daysValid: NEWSLETTER_CONFIRM_DAYS,
-    });
+    // Ohne zu warten: Die Dauer der Antwort soll nichts ueber Abos sagen.
+    void this.emailService
+      .sendNewsletterConfirmationEmail({
+        to: email,
+        locale,
+        confirmUrl,
+        topicLabels: pendingTopics.map(
+          (t) => NEWSLETTER_TOPIC_LABELS[t][locale],
+        ),
+        daysValid: NEWSLETTER_CONFIRM_DAYS,
+      })
+      .catch((error: Error) =>
+        this.logger.error(`Newsletter confirmation failed: ${error.message}`),
+      );
   }
 
   private async mailAllowed(email: string): Promise<boolean> {

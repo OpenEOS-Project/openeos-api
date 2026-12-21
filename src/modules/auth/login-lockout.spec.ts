@@ -1,9 +1,7 @@
-import { UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ThrottlerStorageService } from '@nestjs/throttler';
 import * as bcrypt from 'bcrypt';
 
-import { ErrorCodes } from '../../common/constants/error-codes';
 import { TargetLimitService } from '../../common/rate-limit/target-limit.service';
 import { ACCOUNT_LOCK_THRESHOLD, AuthService } from './auth.service';
 import {
@@ -107,14 +105,9 @@ describe('password login backoff', () => {
       await expect(wrong(service, '203.0.113.1')).resolves.toBeNull();
     }
     // Auch das richtige Passwort wartet jetzt — von dieser Adresse.
-    const error = await service
-      .validateUser('helga@example.org', PASSWORD, '203.0.113.1')
-      .catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(UnauthorizedException);
-    expect((error as UnauthorizedException).getResponse()).toMatchObject({
-      code: ErrorCodes.ACCOUNT_LOCKED,
-      params: { minutes: 15 },
-    });
+    await expect(
+      service.validateUser('helga@example.org', PASSWORD, '203.0.113.1'),
+    ).resolves.toBeNull();
     storage.onApplicationShutdown();
   });
 
@@ -135,12 +128,14 @@ describe('password login backoff', () => {
       await wrong(service, `203.0.113.${i}`);
     }
     expect(user.lockedUntil).not.toBeNull();
-    const error = await service
-      .validateUser('helga@example.org', PASSWORD, '198.51.100.9')
-      .catch((e: unknown) => e);
-    expect((error as UnauthorizedException).getResponse()).toMatchObject({
-      code: ErrorCodes.ACCOUNT_LOCKED,
-    });
+    await expect(
+      service.validateUser('helga@example.org', PASSWORD, '198.51.100.9'),
+    ).resolves.toBeNull();
+    // Nach Ablauf der Sperre geht dasselbe Passwort wieder.
+    user.lockedUntil = new Date(Date.now() - 1000);
+    await expect(
+      service.validateUser('helga@example.org', PASSWORD, '198.51.100.9'),
+    ).resolves.toBe(user);
     storage.onApplicationShutdown();
   });
 
@@ -149,6 +144,7 @@ describe('password login backoff', () => {
     for (let i = 0; i < 3 * ATTEMPTS_PER_ROUND; i++) {
       await wrong(service, `203.0.113.${i % 3}`);
     }
+    await new Promise((resolve) => setImmediate(resolve));
     expect(emailService.sendLoginLockedEmail).toHaveBeenCalledTimes(1);
     expect(emailService.sendLoginLockedEmail).toHaveBeenCalledWith(
       expect.objectContaining({ to: 'helga@example.org', minutes: 15 }),

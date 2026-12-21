@@ -6,6 +6,10 @@ import { AuthService } from '../auth.service';
 import { User } from '../../../database/entities';
 import { ErrorCodes } from '../../../common/constants/error-codes';
 
+/* Mindestdauer einer abgelehnten Anmeldung: Suche, Zaehler und Sperren
+   fallen darin nicht auf. Liegt ueber der Dauer des Passwort-Vergleichs. */
+export const LOGIN_FAILURE_MIN_DURATION_MS = 1000;
+
 @Injectable()
 export class LocalStrategy extends PassportStrategy(Strategy) {
   constructor(private readonly authService: AuthService) {
@@ -22,21 +26,24 @@ export class LocalStrategy extends PassportStrategy(Strategy) {
     email: string,
     password: string,
   ): Promise<User> {
+    const minDuration = new Promise((resolve) =>
+      setTimeout(resolve, LOGIN_FAILURE_MIN_DURATION_MS),
+    );
     const user = await this.authService.validateUser(
       email,
       password,
       req?.ip ?? null,
     );
-    /* validateUser() liefert null sowohl fuer eine unbekannte E-Mail als
-       auch fuer ein falsches Passwort (dort zaehlt es vorher den
-       Fehlversuch). Beides bekommt denselben Code und dieselbe Meldung,
-       damit sich nicht ablesen laesst, ob es das Konto gibt. Der Code ist
-       das, was die Oberflaeche uebersetzt — mit UNAUTHORIZED sah jeder die
-       deutsche Meldung. */
+    /* validateUser() liefert null bei jedem Fehlschlag: unbekannte Adresse,
+       falsches Passwort, Sperre, deaktiviert, ohne Passwort, unbestaetigt.
+       Alle bekommen denselben Code, dieselbe Meldung und dieselbe
+       Mindestdauer. Den Code uebersetzt die Oberflaeche. */
     if (!user) {
+      await minDuration;
       throw new UnauthorizedException({
         code: ErrorCodes.INVALID_CREDENTIALS,
-        message: 'Falsche E-Mail oder Passwort',
+        message:
+          'Anmeldung nicht möglich. Prüfe E-Mail und Passwort oder lass dir einen Anmeldelink schicken.',
       });
     }
     return user;
