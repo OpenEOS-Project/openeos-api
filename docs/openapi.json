@@ -2149,7 +2149,7 @@
     },
     "/api/organizations/{id}/operating-mode": {
       "get": {
-        "description": "Betriebsart (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“), Land, TSE, abgeleitete Werte (`cashAllowed`, `cashWithoutTseByOperator` = Bargeld nur wegen ALLOW_CASH_WITHOUT_TSE der eigenen Installation, `pricesVisible`), wählbare Betriebsarten (`options`, Grund `unavailableReason`: `country_required`; `full` ist auch in Deutschland ohne TSE wählbar, Bargeld dann gesperrt, bis eine TSE aktiv ist — siehe `cashAllowed`), Herstellerbescheinigung (`certificateAvailable`: DE, solange kein Bargeld möglich ist) und Verlauf (frühere Einträge `full_legacy` = „Alle Funktionen (Bestand)“, bis 2026-12-19).",
+        "description": "Vorgabe der Betriebsart für neue Veranstaltungen — jede Veranstaltung hat ihre eigene (`GET /organizations/{organizationId}/events/{eventId}/operating-mode`). Werte: (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“), Land, TSE, abgeleitete Werte (`cashAllowed`, `cashWithoutTseByOperator` = Bargeld nur wegen ALLOW_CASH_WITHOUT_TSE der eigenen Installation, `pricesVisible`), wählbare Betriebsarten (`options`, Grund `unavailableReason`: `country_required`; `full` ist auch in Deutschland ohne TSE wählbar, Bargeld dann gesperrt, bis eine TSE aktiv ist — siehe `cashAllowed`), Herstellerbescheinigung (`certificateAvailable`: DE, solange weder die Vorgabe noch eine Veranstaltung Bargeld zulässt) und Verlauf (frühere Einträge `full_legacy` = „Alle Funktionen (Bestand)“, bis 2026-12-19).",
         "operationId": "organizations_getOperatingMode",
         "parameters": [
           {
@@ -2177,7 +2177,7 @@
         ]
       },
       "patch": {
-        "description": "Wechselt die Betriebsart. `full` geht in Deutschland nur mit aktiver Cloud-TSE (sonst 403 TSE_REQUIRED_FOR_CASH); ohne Land 400 COUNTRY_REQUIRED. Jeder Wechsel hebt den Bestand auf, steht im Verlauf und im Protokoll und geht sofort an die Kassen.",
+        "description": "Wechselt die Vorgabe der Betriebsart für neue Veranstaltungen; bestehende Veranstaltungen behalten ihre. `full` geht in Deutschland auch ohne aktive Cloud-TSE, Bargeld bleibt dann gesperrt; ohne Land 400 COUNTRY_REQUIRED. Jeder Wechsel steht im Verlauf und im Protokoll.",
         "operationId": "organizations_setOperatingMode",
         "parameters": [
           {
@@ -2217,7 +2217,7 @@
     },
     "/api/organizations/{id}/operating-mode/certificate.pdf": {
       "get": {
-        "description": "Herstellerbescheinigung für die Verfahrensdokumentation: Bargeld kann in dieser Organisation nicht erfasst werden; Bargeld ist ausschließlich mit aktiver zertifizierter TSE möglich. Nur in Deutschland in den Betriebsarten `orders_only` und `cashless`.",
+        "description": "Herstellerbescheinigung für die Verfahrensdokumentation: Bargeld kann in dieser Organisation nicht erfasst werden; Bargeld ist ausschließlich mit aktiver zertifizierter TSE möglich. Nur in Deutschland, solange weder die Vorgabe noch eine Veranstaltung Bargeld zulässt; nennt die Betriebsart je Veranstaltung.",
         "operationId": "organizations_getOperatingModeCertificate",
         "parameters": [
           {
@@ -8793,7 +8793,7 @@
     },
     "/api/organizations/{organizationId}/events": {
       "post": {
-        "description": "Legt eine neue Veranstaltung mit Status `inactive` an. Scope `events:write` und Modulrecht Veranstaltungen; freischalten und aktivieren geht nur in der App. Mit `copyFromEventId` übernimmt sie Kategorien, Produkte und Produktionsstationen jener Veranstaltung in derselben Transaktion (Zusammenfassung in `copySummary`); ohne Angabe oder mit `null` bleibt sie leer. Dieselbe Vorlage mit gleichem Namen und Beginn binnen 30 Sekunden ein zweites Mal → 409 `EVENT_COPY_IN_PROGRESS`. `venue` setzt den Festort gleich beim Anlegen (`null` = Anschrift der Organisation; ohne Angabe übernimmt eine Vorlage ihren Festort).",
+        "description": "Legt eine neue Veranstaltung mit Status `inactive` an. Scope `events:write` und Modulrecht Veranstaltungen; freischalten und aktivieren geht nur in der App. Mit `copyFromEventId` übernimmt sie Kategorien, Produkte und Produktionsstationen jener Veranstaltung in derselben Transaktion (Zusammenfassung in `copySummary`); ohne Angabe oder mit `null` bleibt sie leer. Dieselbe Vorlage mit gleichem Namen und Beginn binnen 30 Sekunden ein zweites Mal → 409 `EVENT_COPY_IN_PROGRESS`. `venue` setzt den Festort gleich beim Anlegen (`null` = Anschrift der Organisation; ohne Angabe übernimmt eine Vorlage ihren Festort). `operatingMode` setzt die Betriebsart (ohne Angabe die der Vorlage bzw. die Vorgabe der Organisation).",
         "operationId": "createEvent",
         "parameters": [
           {
@@ -9098,6 +9098,94 @@
           "Events"
         ],
         "x-api-token-scope": "read"
+      }
+    },
+    "/api/organizations/{organizationId}/events/{eventId}/operating-mode": {
+      "get": {
+        "description": "Betriebsart dieser Veranstaltung (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“) mit den abgeleiteten Werten (`cashAllowed`, `tokensAllowed`, `pricesVisible`; Land und TSE gehören zur Organisation), Vorgabe der Organisation (`organizationOperatingMode`), wählbare Betriebsarten (`options`), Sperre (`lockedReason`: `real_orders`, `ended` oder `null`) und Verlauf (`fromMode` null = beim Anlegen gewählt).",
+        "operationId": "events_getOperatingMode",
+        "parameters": [
+          {
+            "name": "organizationId",
+            "required": true,
+            "in": "path",
+            "description": "ID der Organisation",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "eventId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Operating mode of an event with options and change log",
+        "tags": [
+          "Events"
+        ]
+      },
+      "patch": {
+        "description": "Wechselt die Betriebsart dieser Veranstaltung. Nur Admins; steht im Verlauf und im Protokoll und geht sofort an die Kassen. Mit echten Buchungen 409 `EVENT_MODE_LOCKED_REAL_ORDERS`, nach dem Ende 409 `EVENT_MODE_LOCKED_ENDED`, ohne Land der Organisation 400 `COUNTRY_REQUIRED`. `full` geht in Deutschland auch ohne aktive Cloud-TSE – Bargeld bleibt dann gesperrt.",
+        "operationId": "events_setOperatingMode",
+        "parameters": [
+          {
+            "name": "organizationId",
+            "required": true,
+            "in": "path",
+            "description": "ID der Organisation",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "eventId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetOperatingModeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Switch the operating mode of an event (admins, logged)",
+        "tags": [
+          "Events"
+        ]
       }
     },
     "/api/organizations/{organizationId}/events/{eventId}": {
@@ -9740,6 +9828,20 @@
             "in": "query",
             "description": "JJJJ-MM-TT",
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "operatingMode",
+            "required": false,
+            "in": "query",
+            "description": "Betriebsart der geplanten Veranstaltung (für `tse`); ohne Angabe die Vorgabe der Organisation.",
+            "schema": {
+              "enum": [
+                "orders_only",
+                "cashless",
+                "full"
+              ],
               "type": "string"
             }
           },
@@ -26885,6 +26987,16 @@
                 "$ref": "#/components/schemas/EventVenueDto"
               }
             ]
+          },
+          "operatingMode": {
+            "type": "string",
+            "enum": [
+              "orders_only",
+              "cashless",
+              "full"
+            ],
+            "example": "cashless",
+            "description": "Betriebsart der Veranstaltung: `orders_only` („Nur Bons“), `cashless` („Bargeldlos“), `full` („Alle Funktionen“). Ohne Angabe die der Vorlage (`copyFromEventId`), sonst die Vorgabe der Organisation. Etwas anderes wählen nur Admins (403 `EVENT_MODE_ADMIN_ONLY`). `full` geht in Deutschland auch ohne aktive Cloud-TSE, Bargeld bleibt dann gesperrt."
           },
           "copyFromEventId": {
             "type": "string",

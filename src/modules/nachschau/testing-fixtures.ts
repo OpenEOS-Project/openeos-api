@@ -128,8 +128,10 @@ export function sampleOverview(
           fromMode: 'cashless',
           toMode: 'full',
           bySupport: false,
+          eventName: null,
         },
       ],
+      events: [],
     },
     outages: {
       total: 2,

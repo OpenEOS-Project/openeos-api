@@ -97,7 +97,9 @@ export class OnlineOrdersController {
             }
           : null,
         // Betriebsart „Nur Bons“: keine Bestellung per QR-Code.
-        onlineOrderingAvailable: !isOrdersOnly(session.organization),
+        onlineOrderingAvailable: !isOrdersOnly(
+          await this.onlineOrdersService.modeContext(session),
+        ),
         /* Impressum und Datenschutzhinweis des Vereins (wie im Shop), dazu
            die Plattform-Links von OpenEOS. Fehlt eins davon
            (`complete: false`), lehnt POST submit mit 403

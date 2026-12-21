@@ -287,8 +287,10 @@ export class ReportsController {
       user,
     );
     const ordersOnly =
-      (await this.reportsService.getOperatingMode(organizationId)) ===
-      'orders_only';
+      (await this.reportsService.getOperatingMode(
+        organizationId,
+        queryDto.eventId,
+      )) === 'orders_only';
     return { data: ordersOnly ? countsOnly(report) : report };
   }
 

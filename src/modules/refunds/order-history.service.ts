@@ -1,3 +1,4 @@
+import { loadEventModeContext } from '../../common/utils/event-operating-mode';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -11,15 +12,11 @@ import {
   Order,
   OrderItem,
   OrderEvent,
-  Organization,
   Payment,
   Refund,
   Waiter,
 } from '../../database/entities';
-import {
-  OPERATING_MODE_SELECT,
-  isOrdersOnly,
-} from '../../common/utils/operating-mode.util';
+import { isOrdersOnly } from '../../common/utils/operating-mode.util';
 import { OrderItemStatus } from '../../database/entities/order-item.entity';
 import {
   PaymentMethod,
@@ -473,12 +470,17 @@ export class OrderHistoryService {
 
   /** Detail einer Bestellung inkl. Zahlungen, Erstattungen und Verlauf. */
   /** „Nur Bons“: kein Status „offen“ (siehe displayStatusSql). */
-  private async isOrderOnly(organizationId: string): Promise<boolean> {
-    const organization = await this.orderRepository.manager.findOne(
-      Organization,
-      { where: { id: organizationId }, select: OPERATING_MODE_SELECT },
+  private async isOrderOnly(
+    organizationId: string,
+    eventId: string | null,
+  ): Promise<boolean> {
+    return isOrdersOnly(
+      await loadEventModeContext(
+        this.orderRepository.manager,
+        organizationId,
+        eventId,
+      ),
     );
-    return isOrdersOnly(organization);
   }
 
   async detail(organizationId: string, orderId: string) {
@@ -650,7 +652,7 @@ export class OrderHistoryService {
       status: order.status,
       paymentStatus: order.paymentStatus,
       displayStatus: displayStatusOf(order, {
-        orderOnly: await this.isOrderOnly(organizationId),
+        orderOnly: await this.isOrderOnly(organizationId, order.eventId),
       }),
       subtotal: Number(order.subtotal),
       taxTotal: Number(order.taxTotal),

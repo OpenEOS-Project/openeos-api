@@ -68,7 +68,10 @@ export interface VdInput {
   timeZone: string;
   operator: string;
   vatExempt: boolean;
-  /** Bargeld gerade erlaubt (aktive TSE in „Alle Funktionen“). */
+  /**
+   * Bargeld gerade erlaubt (aktive TSE, Vorgabe oder eine Veranstaltung in
+   * „Alle Funktionen“).
+   */
   cashAllowed: boolean;
   devices: VdDevice[];
   pfand: {
@@ -160,7 +163,12 @@ export function buildVerfahrensdokumentation(input: VdInput): VdContent {
   const org = o.organization;
   const name = org.legalName || org.name;
   const address = org.addressLines.join(', ');
-  const mode = o.operatingMode.mode;
+  const defaultMode = o.operatingMode.mode;
+  // Alle Betriebsarten im Einsatz: Vorgabe und Veranstaltungen.
+  const modes = new Set([
+    defaultMode,
+    ...o.operatingMode.events.map((e) => e.mode),
+  ]);
   const tseUnits = o.tse.units.filter((u) => u.activatedAt);
   const hasTse = tseUnits.length > 0;
   const current = o.tse.current;
@@ -169,6 +177,9 @@ export function buildVerfahrensdokumentation(input: VdInput): VdContent {
   );
 
   const blocks: VdBlock[] = [];
+  // Liegt nur bei, solange keine Veranstaltung Bargeld zulaesst.
+  const certificateNote = (text: string) =>
+    o.certificateAvailable ? ` ${text}` : '';
   const h2 = (text: string) => blocks.push({ kind: 'h2', text });
   const p = (...runs: VdRun[]) => blocks.push({ kind: 'p', runs });
   const note = (...runs: VdRun[]) => blocks.push({ kind: 'note', runs });
@@ -402,37 +413,52 @@ export function buildVerfahrensdokumentation(input: VdInput): VdContent {
   // 4. Betriebsart
   h2('4. Betriebsart');
   const modeChoices: { checked: boolean; runs: VdInline }[] = [
-    { checked: mode === 'orders_only', runs: ['Nur Bons'] },
-    { checked: mode === 'cashless', runs: ['Bargeldlos'] },
+    { checked: modes.has('orders_only'), runs: ['Nur Bons'] },
+    { checked: modes.has('cashless'), runs: ['Bargeldlos'] },
     {
-      checked: mode === 'full' && !input.cashAllowed,
+      checked: modes.has('full') && !input.cashAllowed,
       runs: [
         'Alle Funktionen ohne aktive TSE (Karte und online, Bargeld gesperrt)',
       ],
     },
     {
-      checked: mode === 'full' && input.cashAllowed,
+      checked: modes.has('full') && input.cashAllowed,
       runs: ['Alle Funktionen (mit Cloud-TSE)'],
     },
   ];
-  p('Der Verein arbeitet in der Betriebsart (Stand der Daten, aus OpenEOS):');
-  blocks.push({ kind: 'choices', items: modeChoices });
   p(
-    `Seit: ${day(o.operatingMode.since)}. Der Verlauf der Betriebsarten aus OpenEOS steht unten und liegt der Nachschau-Mappe als Anlage bei.`,
+    'Die Betriebsart ist je Veranstaltung eingestellt; die Organisation hat eine Vorgabe für neue Veranstaltungen. Im Einsatz (Stand der Daten, aus OpenEOS):',
   );
-  if (mode === 'orders_only') {
+  blocks.push({ kind: 'choices', items: modeChoices });
+  if (o.operatingMode.events.length) {
+    blocks.push({
+      kind: 'table',
+      columns: ['Veranstaltung', 'Beginn', 'Betriebsart'],
+      widths: [0.5, 0.2, 0.3],
+      rows: o.operatingMode.events.map((e) => [
+        [e.name],
+        [day(e.startDate)],
+        [modeShortLabel(e.mode)],
+      ]),
+    });
+  }
+  p(
+    `Vorgabe für neue Veranstaltungen: ${modeShortLabel(defaultMode)}, seit: ${day(o.operatingMode.since)}. Mit echten Bestellungen und nach dem Ende lässt sich die Betriebsart einer Veranstaltung nicht mehr ändern. Der Verlauf der Betriebsarten aus OpenEOS steht unten und liegt der Nachschau-Mappe als Anlage bei.`,
+  );
+  if (modes.has('orders_only')) {
     p(
       'Nur Bons. OpenEOS nimmt Bestellungen auf und druckt Küchen- und Bestellbons, ohne Preise und ohne Zahlungen. Kassiert wird außerhalb von OpenEOS: ',
       fill('offene Ladenkasse / Wertmarken, siehe Abschnitt 13'),
-      '. Ablauf: Bestellung am Gerät, Küchenbon, Kassieren außerhalb. Die Herstellerbescheinigung („Bargeld kann nicht erfasst werden“) liegt bei. Die Bestelldaten werden exportiert und zehn Jahre aufbewahrt (AEAO zu § 146a Nr. 2.1.1). Kontrolle: Die Bestellmengen werden mit dem Kassenbericht der offenen Ladenkasse und dem Wertmarkenrücklauf abgeglichen durch ',
+      `. Ablauf: Bestellung am Gerät, Küchenbon, Kassieren außerhalb.${certificateNote('Die Herstellerbescheinigung („Bargeld kann nicht erfasst werden“) liegt bei.')} Die Bestelldaten werden exportiert und zehn Jahre aufbewahrt (AEAO zu § 146a Nr. 2.1.1). Kontrolle: Die Bestellmengen werden mit dem Kassenbericht der offenen Ladenkasse und dem Wertmarkenrücklauf abgeglichen durch `,
       fill('Name'),
       '.',
     );
   }
-  if (mode === 'cashless' || (mode === 'full' && !input.cashAllowed)) {
+  const fullWithoutCash = modes.has('full') && !input.cashAllowed;
+  if (modes.has('cashless') || fullWithoutCash) {
     p(
-      mode === 'cashless'
-        ? 'Bargeldlos. OpenEOS nimmt nur bargeldlose Zahlungen an; eine TSE wird nicht eingesetzt. Grundlage: Das System kann keine baren Zahlungsvorgänge vor Ort erfassen (BMF-FAQ; AEAO zu § 146a Nr. 1.2). Die Herstellerbescheinigung liegt bei. Es gilt:'
+      modes.has('cashless')
+        ? `Bargeldlos. OpenEOS nimmt nur bargeldlose Zahlungen an; eine TSE wird nicht eingesetzt. Grundlage: Das System kann in dieser Betriebsart keine baren Zahlungsvorgänge vor Ort erfassen (BMF-FAQ; AEAO zu § 146a Nr. 1.2).${certificateNote('Die Herstellerbescheinigung liegt bei.')}${fullWithoutCash ? ' Das gilt ebenso für „Alle Funktionen“, solange keine TSE aktiv ist.' : ''} Es gilt:`
         : 'Alle Funktionen ohne aktive TSE. OpenEOS nimmt nur Karte und Online-Zahlungen an; Bargeld und Wertmarken sind technisch gesperrt, bis die Cloud-TSE aktiv ist. Die Herstellerbescheinigung für den Zeitraum ohne aktive TSE liegt bei. Es gilt:',
     );
     blocks.push({
@@ -471,7 +497,7 @@ export function buildVerfahrensdokumentation(input: VdInput): VdContent {
       ],
     });
   }
-  if (mode === 'full' && (input.cashAllowed || hasTse)) {
+  if (modes.has('full') && (input.cashAllowed || hasTse)) {
     p(
       'Alle Funktionen (mit Cloud-TSE). OpenEOS nimmt Bargeld, Karte und Online-Zahlungen an. Jeder Vorgang wird mit der Cloud-TSE abgesichert, auch Online-Zahlungen, Bestellungen vor dem Küchenbon, Kassenbuch, Kellnerabrechnungen, Verkauf, Annahme und Rücktausch von Wertmarken (Abschnitt 13) und Trainingsbuchungen. Bargeld ist ohne aktive TSE technisch gesperrt.',
     );
@@ -487,10 +513,12 @@ export function buildVerfahrensdokumentation(input: VdInput): VdContent {
     rows: o.operatingMode.history.length
       ? o.operatingMode.history.map((h) => [
           [formatDateTime(new Date(h.at), tz)],
-          [`${modeShortLabel(h.fromMode)} zu ${modeShortLabel(h.toMode)}`],
+          [
+            `${h.eventName ?? 'Vorgabe'}: ${h.fromMode ? `${modeShortLabel(h.fromMode)} zu ` : 'angelegt mit '}${modeShortLabel(h.toMode)}`,
+          ],
           [h.bySupport ? 'OpenEOS-Support' : 'Organisation'],
         ])
-      : [[['–'], [`seit Beginn ${modeShortLabel(mode)}`], ['–']]],
+      : [[['–'], [`seit Beginn ${modeShortLabel(defaultMode)}`], ['–']]],
   });
 
   // 5. Pfand
@@ -702,9 +730,9 @@ export function buildVerfahrensdokumentation(input: VdInput): VdContent {
 
   // 9. Wechselgeld
   h2('9. Wechselgeld, Geldtransit und Kassensturz');
-  if (mode !== 'full') {
+  if (!modes.has('full')) {
     note(
-      'Nur mit Bargeld – in der aktuellen Betriebsart erfasst OpenEOS kein Bargeld; der Abschnitt entfällt, solange das so bleibt.',
+      'Nur mit Bargeld – in den aktuellen Betriebsarten erfasst OpenEOS kein Bargeld; der Abschnitt entfällt, solange das so bleibt.',
     );
   } else {
     blocks.push({

@@ -1450,7 +1450,7 @@ paths:
         - Veranstaltungen
       x-api-token-scope: read
     post:
-      description: Legt eine neue Veranstaltung mit Status `inactive` an. Scope `events:write` und Modulrecht Veranstaltungen; freischalten und aktivieren geht nur in der App. Mit `copyFromEventId` übernimmt sie Kategorien, Produkte und Produktionsstationen jener Veranstaltung in derselben Transaktion (Zusammenfassung in `copySummary`); ohne Angabe oder mit `null` bleibt sie leer. Dieselbe Vorlage mit gleichem Namen und Beginn binnen 30 Sekunden ein zweites Mal → 409 `EVENT_COPY_IN_PROGRESS`. `venue` setzt den Festort gleich beim Anlegen (`null` = Anschrift der Organisation; ohne Angabe übernimmt eine Vorlage ihren Festort).
+      description: Legt eine neue Veranstaltung mit Status `inactive` an. Scope `events:write` und Modulrecht Veranstaltungen; freischalten und aktivieren geht nur in der App. Mit `copyFromEventId` übernimmt sie Kategorien, Produkte und Produktionsstationen jener Veranstaltung in derselben Transaktion (Zusammenfassung in `copySummary`); ohne Angabe oder mit `null` bleibt sie leer. Dieselbe Vorlage mit gleichem Namen und Beginn binnen 30 Sekunden ein zweites Mal → 409 `EVENT_COPY_IN_PROGRESS`. `venue` setzt den Festort gleich beim Anlegen (`null` = Anschrift der Organisation; ohne Angabe übernimmt eine Vorlage ihren Festort). `operatingMode` setzt die Betriebsart (ohne Angabe die der Vorlage bzw. die Vorgabe der Organisation).
       operationId: createEvent
       parameters:
         - name: organizationId
@@ -5082,6 +5082,14 @@ components:
           type: object
           allOf:
             - $ref: "#/components/schemas/EventVenueDto"
+        operatingMode:
+          type: string
+          enum:
+            - orders_only
+            - cashless
+            - full
+          example: cashless
+          description: "Betriebsart der Veranstaltung: `orders_only` („Nur Bons“), `cashless` („Bargeldlos“), `full` („Alle Funktionen“). Ohne Angabe die der Vorlage (`copyFromEventId`), sonst die Vorgabe der Organisation. Etwas anderes wählen nur Admins (403 `EVENT_MODE_ADMIN_ONLY`). `full` geht in Deutschland auch ohne aktive Cloud-TSE, Bargeld bleibt dann gesperrt."
         copyFromEventId:
           type: string
           format: uuid

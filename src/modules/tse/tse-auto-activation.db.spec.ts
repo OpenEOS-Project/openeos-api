@@ -287,7 +287,7 @@ describeWithDb('Cloud-TSE all inclusive (database)', () => {
   it('switch to full with a paid event enables the integration (source operating_mode)', async () => {
     const id = await org('DE', 'full', false);
     const eventId = await event(id, new Date(Date.now() + 30 * 86400_000));
-    const result = await auto.onModeSwitchedToFull(id, null);
+    const result = await auto.onModeSwitchedToFull(id, eventId, null);
     expect(result).toMatchObject({ integrationEnabled: true });
     expect((await orgRow(id)).settings.integrations?.tse).toMatchObject({
       enabled: true,
@@ -295,21 +295,25 @@ describeWithDb('Cloud-TSE all inclusive (database)', () => {
     });
 
     const withoutTse = await org('DE', 'full', false);
-    await event(
+    const plainId = await event(
       withoutTse,
       new Date(Date.now() + 30 * 86400_000),
       'paid',
       false,
     );
-    expect((await auto.onModeSwitchedToFull(withoutTse, null)).tseFollows).toBe(
-      false,
-    );
+    expect(
+      (await auto.onModeSwitchedToFull(withoutTse, plainId, null)).tseFollows,
+    ).toBe(false);
 
     const unpaid = await org('DE', 'full', false);
-    await event(unpaid, new Date(Date.now() + 30 * 86400_000), 'none');
-    expect((await auto.onModeSwitchedToFull(unpaid, null)).tseFollows).toBe(
-      false,
+    const unpaidId = await event(
+      unpaid,
+      new Date(Date.now() + 30 * 86400_000),
+      'none',
     );
+    expect(
+      (await auto.onModeSwitchedToFull(unpaid, unpaidId, null)).tseFollows,
+    ).toBe(false);
   });
 
   it('autoCreate ignores paid events bought without Cloud-TSE (and cancelled ones)', async () => {

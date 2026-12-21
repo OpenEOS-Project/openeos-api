@@ -89,6 +89,8 @@ describe('EventsShopPublicController.getShop — legal information', () => {
       id: '2ef07d24-536b-4209-9248-afa3e260e934',
       organizationId: 'org-1',
       name: 'Sommerfest',
+      operatingMode: null,
+      operatingModeSince: null,
       status: 'active',
       startDate: new Date('2026-10-24T08:00:00Z'),
       endDate: new Date('2026-10-24T20:00:00Z'),
@@ -148,6 +150,8 @@ describe('EventsShopPublicController.getShop — online payment', () => {
     id: '2ef07d24-536b-4209-9248-afa3e260e934',
     organizationId: 'org-1',
     name: 'Sommerfest',
+    operatingMode: null,
+    operatingModeSince: null,
     status: 'active',
     startDate: new Date('2026-10-24T08:00:00Z'),
     endDate: new Date('2026-10-24T20:00:00Z'),
@@ -215,6 +219,8 @@ describe('EventsShopPublicController.getProducts — product pictures', () => {
     const event = {
       id: '2ef07d24-536b-4209-9248-afa3e260e934',
       organizationId: 'org-1',
+      operatingMode: null,
+      operatingModeSince: null,
       status: 'active',
       settings: { shop: { enabled: true } },
     };

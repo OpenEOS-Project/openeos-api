@@ -161,9 +161,42 @@ function setup(options: { closings?: boolean; certificate?: boolean } = {}) {
           bySupport: false,
         },
       ]),
-      stateFor: jest
+      eventHistory: jest.fn().mockResolvedValue([
+        {
+          createdAt: new Date('2026-12-01T10:00:00Z'),
+          eventId: 'ev-2',
+          eventName: 'Kaffeestube',
+          fromMode: null,
+          toMode: 'orders_only',
+        },
+      ]),
+      eventModes: jest.fn().mockResolvedValue([
+        {
+          id: 'ev-2',
+          name: 'Kaffeestube',
+          startDate: new Date('2026-12-20T08:00:00Z'),
+          endDate: null,
+          mode: 'orders_only',
+          since: new Date('2026-12-01T10:00:00Z'),
+          isDemo: false,
+          deleted: false,
+          ended: false,
+        },
+        {
+          id: 'demo',
+          name: 'Demo',
+          startDate: null,
+          endDate: null,
+          mode: 'full',
+          since: null,
+          isDemo: true,
+          deleted: false,
+          ended: false,
+        },
+      ]),
+      certificateAvailableFor: jest
         .fn()
-        .mockReturnValue({ certificateAvailable: options.certificate ?? true }),
+        .mockResolvedValue(options.certificate ?? true),
       certificatePdf: jest.fn().mockResolvedValue({
         pdf: Buffer.from('%PDF-cert'),
         filename: 'c.pdf',
@@ -242,6 +275,7 @@ describe('NachschauService', () => {
       '05_Mitteilungen-Finanzamt/Uebertragungsprotokoll_2026-12-18-eh3512d6.pdf',
       '05_Mitteilungen-Finanzamt/Mitteilungen.csv',
       '06_Betriebsarten-Verlauf.csv',
+      '06_Betriebsarten-Veranstaltungen.csv',
       '07_Ausfallprotokoll.csv',
       '00_README.txt',
       'SHA256SUMS.txt',
@@ -258,6 +292,12 @@ describe('NachschauService', () => {
     expect(readme).not.toContain('HINWEISE');
     expect(files['SHA256SUMS.txt'].toString()).toContain('  00_README.txt');
     expect(files['07_Ausfallprotokoll.csv'].toString()).toContain('E_TIMEOUT');
+    expect(files['06_Betriebsarten-Verlauf.csv'].toString()).toContain(
+      'Veranstaltung Kaffeestube',
+    );
+    const perEvent = files['06_Betriebsarten-Veranstaltungen.csv'].toString();
+    expect(perEvent).toContain('Kaffeestube');
+    expect(perEvent).not.toContain('Demo');
     expect(files['06_Betriebsarten-Verlauf.csv'].toString()).toContain(
       '„Alle Funktionen“',
     );

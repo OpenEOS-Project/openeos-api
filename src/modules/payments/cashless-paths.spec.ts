@@ -19,6 +19,11 @@ import { getMetadataStorage } from 'class-validator';
 import { CreateRefundDto } from '../refunds/dto/refund.dto';
 import { allocateRefundFor } from '../refunds/refund-calc';
 import { PaymentsService } from './payments.service';
+import {
+  eventModeColumns,
+  modeManager,
+  modeOrganizationRepository,
+} from './testing/mode-fixtures';
 import { transactionManager } from './testing/transaction-manager';
 
 /**
@@ -92,10 +97,14 @@ describe('Betriebsart „Bargeldlos“ — Kasse (DeviceApiController)', () => {
   } as unknown as Device;
 
   function setup(cashless: boolean) {
-    const organizationRepository = {
-      findOne: jest.fn(() => Promise.resolve(organization(cashless))),
+    const organizationRepository = modeOrganizationRepository(() =>
+      organization(cashless),
+    );
+    const event = {
+      id: 'event-1',
+      status: EventStatus.ACTIVE,
+      ...eventModeColumns(organization(cashless)),
     };
-    const event = { id: 'event-1', status: EventStatus.ACTIVE };
     const eventRepository = {
       find: jest.fn(() => Promise.resolve([event])),
       findOne: jest.fn(() => Promise.resolve(event)),
@@ -141,11 +150,7 @@ describe('Betriebsart „Bargeldlos“ — Kasse (DeviceApiController)', () => {
                 pfandReturnRepository.save(row),
             }),
         ),
-        findOne: jest.fn((entity: unknown) =>
-          Promise.resolve(
-            entity === Organization ? organization(cashless) : null,
-          ),
-        ),
+        ...modeManager(() => organization(cashless)),
       },
       create: jest.fn((data: Partial<PfandReturn>) => ({
         id: 'pr-1',
@@ -340,6 +345,7 @@ describe('Betriebsart „Bargeldlos“ — Kasse (DeviceApiController)', () => {
 
     await expectCashDisabled(
       controller.createPfandReturn(device, {
+        eventId: 'event-1',
         lines: [{ pfandTypeId: 'pt-1', quantity: 2 }],
       }),
     );
@@ -369,6 +375,7 @@ describe('Betriebsart „Bargeldlos“ — Kasse (DeviceApiController)', () => {
       amountReceived: 20,
     });
     await controller.createPfandReturn(device, {
+      eventId: 'event-1',
       lines: [{ pfandTypeId: 'pt-1', quantity: 2 }],
     });
     await controller.openCashDrawer(device);
@@ -404,9 +411,9 @@ describe('Betriebsart „Bargeldlos“ — Verwaltung (PaymentsService)', () => 
     const userOrganizationRepository = {
       findOne: jest.fn(() => Promise.resolve({ role: 'admin' })),
     };
-    const organizationRepository = {
-      findOne: jest.fn(() => Promise.resolve(organization(cashless))),
-    };
+    const organizationRepository = modeOrganizationRepository(() =>
+      organization(cashless),
+    );
     const orderPrintService = {
       handlePaymentReceived: jest.fn(() => Promise.resolve()),
     };

@@ -18,6 +18,7 @@ import {
 } from './order-staff';
 import { PrintJobsService } from './print-jobs.service';
 import { PrintRoutingService } from './print-routing.service';
+import { modeOrganizationRepository } from '../payments/testing/mode-fixtures';
 
 jest.mock('uuid', () => ({
   v4: () => jest.requireActual<typeof import('crypto')>('crypto').randomUUID(),
@@ -198,9 +199,9 @@ describe('OrderPrintService prints the waiter on order-based tickets', () => {
     } as unknown as Repository<Device>;
     const createFromWorkflow = jest.fn(() => Promise.resolve({}));
     const service = new OrderPrintService(
-      {
-        findOne: jest.fn(() => Promise.resolve(organization)),
-      } as unknown as Repository<Organization>,
+      modeOrganizationRepository(
+        () => organization,
+      ) as unknown as Repository<Organization>,
       {
         find: jest.fn(() => Promise.resolve(items)),
       } as unknown as Repository<OrderItem>,

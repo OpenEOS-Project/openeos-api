@@ -63,6 +63,7 @@ export class EmergencySupportService {
         startDate: true,
         endDate: true,
         settings: true,
+        operatingMode: true,
       },
     });
     if (!events.length) return NO_EMERGENCY_SUPPORT;

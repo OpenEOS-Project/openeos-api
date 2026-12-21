@@ -34,12 +34,12 @@ import { cashReceivedMetadata } from '../print-jobs/receipt-tax.util';
 import {
   assertCashAllowed,
   isCashlessPaymentMethod,
-  OPERATING_MODE_SELECT,
 } from '../../common/utils/operating-mode.util';
 import { closedWithoutPaymentError } from '../orders/close-without-payment';
 import { assertMayManageOrders } from '../orders/order-permissions';
 import { planSplitPayment } from './split-payment';
 import { assertPaymentsAllowed } from '../../common/utils/operating-mode.util';
+import { loadEventModeContext } from '../../common/utils/event-operating-mode';
 import { assertIntegrationEnabled } from '../integrations/integration-catalog';
 import { assertTestPaymentAllowed } from '../../common/utils/test-payment.util';
 import { TseSigningService } from '../tse/tse-signing.service';
@@ -78,7 +78,6 @@ export class PaymentsService {
       user,
       await this.checkMembership(organizationId, user.id),
     );
-    await this.assertPaymentsAllowedFor(organizationId);
 
     const order = await this.orderRepository.findOne({
       where: { id: createDto.orderId, organizationId },
@@ -92,6 +91,8 @@ export class PaymentsService {
         message: 'Bestellung nicht gefunden',
       });
     }
+    // Betriebsart der Veranstaltung, zu der die Bestellung gehoert.
+    await this.assertPaymentsAllowedFor(organizationId, order.eventId);
 
     if (order.paymentStatus === PaymentStatus.PAID) {
       throw new BadRequestException({
@@ -119,6 +120,7 @@ export class PaymentsService {
     const provider = this.getProviderForMethod(createDto.paymentMethod);
     await this.assertPaymentMethodAllowed(
       organizationId,
+      order.eventId,
       createDto.paymentMethod,
     );
 
@@ -194,11 +196,23 @@ export class PaymentsService {
       user,
       await this.checkMembership(organizationId, user.id),
     );
-    await this.assertPaymentsAllowedFor(organizationId);
+    const target = await this.orderRepository.findOne({
+      where: { id: splitDto.orderId, organizationId },
+      select: { id: true, eventId: true },
+    });
+    if (!target) {
+      throw new NotFoundException({
+        code: ErrorCodes.NOT_FOUND,
+        reason: ErrorReasons.ORDER_NOT_FOUND,
+        message: 'Bestellung nicht gefunden',
+      });
+    }
+    await this.assertPaymentsAllowedFor(organizationId, target.eventId);
 
     const provider = this.getProviderForMethod(splitDto.paymentMethod);
     await this.assertPaymentMethodAllowed(
       organizationId,
+      target.eventId,
       splitDto.paymentMethod,
     );
 
@@ -423,16 +437,20 @@ export class PaymentsService {
   /** „Nur Bons“: keine Zahlung, auch nicht aus der Verwaltung. */
   private async assertPaymentsAllowedFor(
     organizationId: string,
+    eventId: string | null,
   ): Promise<void> {
-    const organization = await this.organizationRepository.findOne({
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
-    assertPaymentsAllowed(organization);
+    assertPaymentsAllowed(
+      await loadEventModeContext(
+        this.organizationRepository.manager,
+        organizationId,
+        eventId,
+      ),
+    );
   }
 
   private async assertPaymentMethodAllowed(
     organizationId: string,
+    eventId: string | null,
     method: PaymentMethod,
   ): Promise<void> {
     const sumup = this.getProviderForMethod(method) === PaymentProvider.SUMUP;
@@ -440,10 +458,11 @@ export class PaymentsService {
     // (kuenftige Wertmarken o. Ae.) prueft assertCashAllowed.
     const cashLike = !isCashlessPaymentMethod(method);
     if (!sumup && !cashLike) return;
-    const organization = await this.organizationRepository.findOne({
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
+    const organization = await loadEventModeContext(
+      this.organizationRepository.manager,
+      organizationId,
+      eventId,
+    );
     if (sumup) assertIntegrationEnabled(organization?.settings, 'sumup');
     assertCashAllowed(organization, method);
   }

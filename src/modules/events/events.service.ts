@@ -60,6 +60,7 @@ import {
   toDateKey,
 } from '../../common/utils/event-schedule.util';
 import { TestOrderCleanupService } from './test-order-cleanup.service';
+import type { ClientInfo } from '../organizations/country/country.writes';
 import type { RequestMeta } from '../waiters/waiters.service';
 import { retireEventWaiters } from '../waiters/waiter-retire';
 import {
@@ -72,6 +73,11 @@ import {
   withoutLegacyEarlyStart,
 } from '../../common/utils/event-phase.util';
 import { assertNotDemoEvent } from './demo-event.policy';
+import {
+  newEventMode,
+  recordEventModeChange,
+} from './event-operating-mode.policy';
+import { OPERATING_MODE_SELECT } from '../../common/utils/operating-mode.util';
 import { MonthlyPriceCapService } from './monthly-price-cap.service';
 import {
   reallocateForNewDates,
@@ -356,8 +362,13 @@ export class EventsService {
     organizationId: string,
     createDto: CreateEventDto,
     user: User,
+    client: ClientInfo = {},
   ): Promise<Event & { copySummary?: CatalogCopyResult }> {
-    await this.checkPermission(organizationId, user.id, 'events');
+    const membership = await this.checkPermission(
+      organizationId,
+      user.id,
+      'events',
+    );
 
     const isPermanent = createDto.isPermanent === true;
     if (isPermanent) {
@@ -386,6 +397,19 @@ export class EventsService {
     // Ohne Angabe uebernimmt eine Vorlage ihren Festort (aeltere Clients).
     const venue = normalizeEventVenue(createDto.venue);
 
+    const source = createDto.copyFromEventId
+      ? await this.findSourceEvent(organizationId, createDto.copyFromEventId)
+      : null;
+    const { deviates, ...mode } = newEventMode({
+      organization: await this.organizationRepository.findOne({
+        where: { id: organizationId },
+        select: OPERATING_MODE_SELECT,
+      }),
+      source,
+      requested: createDto.operatingMode,
+      isAdmin: membership.role === OrganizationRole.ADMIN,
+    });
+
     const event = this.eventRepository.create({
       organizationId,
       name: createDto.name,
@@ -395,20 +419,35 @@ export class EventsService {
       isPermanent,
       status: EventStatus.INACTIVE,
       settings,
+      ...mode,
       ...(venue !== undefined ? { venue } : {}),
     });
+    // Abweichung von der Vorgabe steht wie ein Wechsel im Verlauf.
+    const recordMode = async (manager: EntityManager) => {
+      if (!deviates || !mode.operatingMode) return;
+      await recordEventModeChange(manager, {
+        event,
+        from: null,
+        to: mode.operatingMode,
+        user,
+        client,
+      });
+    };
 
     // Ohne Vorlage wie bisher: eine leere Veranstaltung.
-    if (!createDto.copyFromEventId) {
-      await this.eventRepository.save(event);
+    if (!source) {
+      if (deviates) {
+        await this.eventRepository.manager.transaction(async (manager) => {
+          await manager.getRepository(Event).save(event);
+          await recordMode(manager);
+        });
+      } else {
+        await this.eventRepository.save(event);
+      }
       this.logger.log(`Event created: ${event.name} (${event.id})`);
       return event;
     }
 
-    const source = await this.findSourceEvent(
-      organizationId,
-      createDto.copyFromEventId,
-    );
     // Anlegen und Uebernahme in einer Transaktion: scheitert die Kopie,
     // gibt es auch die Veranstaltung nicht.
     const copySummary = await this.eventRepository.manager.transaction(
@@ -421,6 +460,7 @@ export class EventsService {
         event.copiedFromEventId = source.id;
         if (venue === undefined) event.venue = source.venue ?? null;
         await manager.getRepository(Event).save(event);
+        await recordMode(manager);
         const { maps: _maps, ...result } = await this.copier.copyCatalog(
           manager,
           {
@@ -500,6 +540,12 @@ export class EventsService {
     const organization = await this.organizationRepository.findOne({
       where: { id: organizationId },
     });
+    // Die Kopie behaelt die Betriebsart der Vorlage.
+    const { deviates, ...mode } = newEventMode({
+      organization,
+      source,
+      isAdmin,
+    });
     const timezone = organization?.settings?.timezone || 'Europe/Berlin';
     // Abstand in Kalendertagen (Zeitzone der Organisation): Shop-Tage und
     // Schichten wandern so mit, dass der Wochentag stimmt, wenn er stimmt.
@@ -541,11 +587,21 @@ export class EventsService {
             isPermanent,
             status: EventStatus.INACTIVE,
             settings,
+            ...mode,
             // Festort (Betriebsstaette) wandert mit, wie die Einstellungen.
             venue: source.venue ?? null,
             copiedFromEventId: source.id,
           }),
         );
+        if (deviates && mode.operatingMode) {
+          await recordEventModeChange(manager, {
+            event,
+            from: null,
+            to: mode.operatingMode,
+            user,
+            client: meta,
+          });
+        }
 
         const { maps, ...catalog } = await this.copier.copyCatalog(manager, {
           organizationId,

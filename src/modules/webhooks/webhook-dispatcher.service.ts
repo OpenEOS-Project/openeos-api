@@ -8,7 +8,6 @@ import {
   Event,
   Order,
   OrderItem,
-  Organization,
   Payment,
   PfandReturn,
   Product,
@@ -17,6 +16,7 @@ import {
   WebhookEndpoint,
 } from '../../database/entities';
 import { isOrdersOnly } from '../../common/utils/operating-mode.util';
+import { loadEventModeContext } from '../../common/utils/event-operating-mode';
 import { EventPhaseService } from '../events/event-phase.service';
 import {
   MONEY_ONLY_EVENT_TYPES,
@@ -54,6 +54,26 @@ export interface BuiltEvent {
   isTest: boolean;
   data: (includeGuestData: boolean) => Record<string, unknown>;
 }
+
+const EVENT_OF_ORDER_SQL = `SELECT event_id FROM orders WHERE id = $1`;
+
+/** Veranstaltung des Datensatzes hinter einem Webhook. */
+const EVENT_OF_RESOURCE_SQL: Record<
+  Exclude<WebhookEventType, 'cash_point_closing.created'>,
+  string
+> = {
+  'order.created': EVENT_OF_ORDER_SQL,
+  'order.paid': EVENT_OF_ORDER_SQL,
+  'order.completed': EVENT_OF_ORDER_SQL,
+  'order.cancelled': EVENT_OF_ORDER_SQL,
+  'shop.order.created': EVENT_OF_ORDER_SQL,
+  'payment.created': `SELECT o.event_id FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.id = $1`,
+  'refund.created': `SELECT o.event_id FROM refunds r JOIN orders o ON o.id = r.order_id WHERE r.id = $1`,
+  'pfand_return.created': `SELECT event_id FROM pfand_returns WHERE id = $1`,
+  'event.activated': `SELECT id AS event_id FROM events WHERE id = $1`,
+  'event.phase_changed': `SELECT id AS event_id FROM events WHERE id = $1`,
+  'product.updated': `SELECT event_id FROM products WHERE id = $1`,
+};
 
 /**
  * Holt die Eintraege aus dem Postausgang (`webhook_outbox`, gefuellt von
@@ -104,14 +124,6 @@ export class WebhookDispatcherService {
         .where('e.organizationId IN (:...orgIds)', { orgIds })
         .andWhere('e.active = true')
         .getMany();
-      const organizations = await manager.getRepository(Organization).find({
-        where: orgIds.map((id) => ({ id })),
-        select: { id: true, operatingMode: true },
-      });
-      const ordersOnly = new Map(
-        organizations.map((o) => [o.id, isOrdersOnly(o)]),
-      );
-
       let created = 0;
       for (const row of rows) {
         const type = row.event_type;
@@ -122,7 +134,7 @@ export class WebhookDispatcherService {
             e.eventTypes.includes(type),
         );
         if (targets.length === 0) continue;
-        const noAmounts = ordersOnly.get(row.organization_id) ?? false;
+        const noAmounts = await this.ordersOnly(manager, type, row);
         if (noAmounts && MONEY_ONLY_EVENT_TYPES.includes(type)) continue;
 
         let built: BuiltEvent | null;
@@ -176,6 +188,26 @@ export class WebhookDispatcherService {
       }
       return created;
     });
+  }
+
+  /**
+   * „Nur Bons“ in der Veranstaltung des Datensatzes: keine Betraege. Ein
+   * Kassenabschluss entsteht nur mit Geld und haengt an keiner
+   * Veranstaltung.
+   */
+  private async ordersOnly(
+    manager: EntityManager,
+    type: WebhookEventType,
+    row: Pick<OutboxRow, 'resource_id' | 'organization_id'>,
+  ): Promise<boolean> {
+    if (type === 'cash_point_closing.created') return false;
+    const [found] = await manager.query<{ event_id: string | null }[]>(
+      EVENT_OF_RESOURCE_SQL[type],
+      [row.resource_id],
+    );
+    return isOrdersOnly(
+      await loadEventModeContext(manager, row.organization_id, found?.event_id),
+    );
   }
 
   /** Inhalt laden und abbilden; `null`, wenn es den Datensatz nicht mehr gibt. */

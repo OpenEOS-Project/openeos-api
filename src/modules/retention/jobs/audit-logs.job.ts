@@ -83,6 +83,7 @@ export class AuditLogsJob implements RetentionJob {
     for (const [table, key] of [
       ['organization_cash_policy_changes', 'cashPolicyChangesPseudonymised'],
       ['organization_operating_mode_changes', 'modeChangesPseudonymised'],
+      ['event_operating_mode_changes', 'eventModeChangesPseudonymised'],
       ['organization_cashless_changes', 'cashlessChangesPseudonymised'],
     ] as const) {
       ctx.removed(

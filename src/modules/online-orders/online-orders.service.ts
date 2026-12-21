@@ -1,3 +1,4 @@
+import { loadEventModeContext } from '../../common/utils/event-operating-mode';
 import { priceSelectedOptions } from '../products/product-option-pricing';
 import {
   assertCashAllowed,
@@ -225,6 +226,21 @@ export class OnlineOrdersService {
     return session;
   }
 
+  /**
+   * Organisation mit der Betriebsart der Veranstaltung dieser Sitzung (bzw.
+   * der Bestellung). „Nur Bons“ nimmt keine Bestellung per QR-Code an.
+   */
+  modeContext(
+    session: Pick<OnlineOrderSession, 'organizationId' | 'eventId'>,
+    eventId: string | null = session.eventId,
+  ) {
+    return loadEventModeContext(
+      this.organizationRepository.manager,
+      session.organizationId,
+      eventId,
+    );
+  }
+
   async getMenu(
     sessionToken: string,
   ): Promise<{ categories: Category[]; products: Product[] }> {
@@ -259,7 +275,7 @@ export class OnlineOrdersService {
   ): Promise<OnlineOrderSession> {
     const session = await this.getSession(sessionToken);
     // Betriebsart „Nur Bons“: keine Bestellung per QR-Code (403).
-    assertPaymentsAllowed(session.organization);
+    assertPaymentsAllowed(await this.modeContext(session));
 
     if (!session.eventId) {
       throw new NotFoundException({
@@ -378,7 +394,7 @@ export class OnlineOrdersService {
   ): Promise<Order> {
     const session = await this.getSession(sessionToken);
     // Betriebsart „Nur Bons“: keine Bestellung per QR-Code (403).
-    assertPaymentsAllowed(session.organization);
+    assertPaymentsAllowed(await this.modeContext(session));
     /* Ohne Impressum und Datenschutzhinweis des Vereins keine Bestellung —
        gleiche Regel wie im Shop (403 LEGAL_INFO_MISSING). Gesperrt wird nur
        das Aufgeben; Bezahlen und Status einer schon aufgegebenen
@@ -614,7 +630,7 @@ export class OnlineOrdersService {
   ): Promise<{ data: unknown }> {
     const session = await this.getSession(sessionToken);
     // Betriebsart „Nur Bons“: keine Bestellung per QR-Code (403).
-    assertPaymentsAllowed(session.organization);
+    assertPaymentsAllowed(await this.modeContext(session));
 
     const order = await this.orderRepository.findOne({
       where: {
@@ -645,7 +661,10 @@ export class OnlineOrdersService {
     }
     // Positivliste „Bargeldlos“ (Karte, SumUp, Online): eine Zahlart, die
     // dort nicht steht, wird abgewiesen, bevor beim Anbieter etwas entsteht.
-    assertCashAllowed(organization, payDto.paymentMethod);
+    assertCashAllowed(
+      await this.modeContext(session, order.eventId),
+      payDto.paymentMethod,
+    );
 
     const frontendUrl = this.configService.get<string>('FRONTEND_URL') || '';
     const returnUrl =

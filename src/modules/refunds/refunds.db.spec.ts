@@ -47,6 +47,7 @@ import { PinCredentialsService } from '../waiters/pin-credentials.service';
 import { PinLockoutService } from '../waiters/pin-lockout.service';
 import { WaiterSessionsService } from '../waiters/waiter-sessions.service';
 import { displayStatusSql } from './refund-calc';
+import { applyModeSource } from '../payments/testing/mode-fixtures';
 
 /**
  * Storno und Erstattung gegen ein echtes Postgres (Sperren, Transaktion,
@@ -208,6 +209,7 @@ describeWithDb('RefundsService against Postgres', () => {
            VALUES ($1, 'Fest', $2) RETURNING id`,
       [orgId, options.eventStatus ?? 'active'],
     );
+    await applyModeSource(q, orgId);
     const [category] = await q<{ id: string }>(
       `INSERT INTO categories (event_id, name) VALUES ($1, 'Essen') RETURNING id`,
       [event.id],

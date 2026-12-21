@@ -30,6 +30,11 @@ import {
   type TaxNotificationMandateEntry,
   type TaxNotificationMandateStatus,
 } from './tax-notification-mandate.service';
+import {
+  EVENT_MODE_SELECT,
+  eventOperatingMode,
+  isEventOver,
+} from '../../common/utils/event-operating-mode';
 import { TseUnit } from '../../database/entities/tse-unit.entity';
 import { taxMasterData } from '../dsfinvk/dsfinvk-master';
 import { OrganizationsService } from '../organizations/organizations.service';
@@ -147,6 +152,23 @@ export class LegalElsterService {
     private readonly mandates: TaxNotificationMandateService,
     private readonly deployment: DeploymentService,
   ) {}
+
+  /** Steht eine Veranstaltung in „Alle Funktionen“ an (oder laeuft)? */
+  private async hasFullModeEvent(organization: Organization): Promise<boolean> {
+    return (
+      await this.events.find({
+        where: { organizationId: organization.id, isDemo: false },
+        select: {
+          ...EVENT_MODE_SELECT,
+          startDate: true,
+          endDate: true,
+          isPermanent: true,
+        },
+      })
+    ).some(
+      (e) => !isEventOver(e) && eventOperatingMode(organization, e) === 'full',
+    );
+  }
 
   async elster(organizationId: string, user: User): Promise<ElsterData> {
     await this.organizationsService.checkRole(
@@ -268,7 +290,8 @@ export class LegalElsterService {
       tseRequired:
         units.length > 0 ||
         ((organization.country ?? '').toUpperCase() === 'DE' &&
-          organization.operatingMode === 'full'),
+          (organization.operatingMode === 'full' ||
+            (await this.hasFullModeEvent(organization)))),
       tse: units.map((unit) => ({
         serialNumber: unit.serialNumber,
         certificationId: unit.certificationId,
