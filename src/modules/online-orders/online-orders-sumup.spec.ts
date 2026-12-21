@@ -14,6 +14,7 @@ import {
   OnlineOrdersService,
   qrCheckoutReference,
 } from './online-orders.service';
+import { modeOrganizationRepository } from '../payments/testing/mode-fixtures';
 
 /*
  * QR-Bestellung am Tisch mit SumUp Online, Google Pay oder Apple Pay.
@@ -192,9 +193,7 @@ function setup() {
       return Promise.resolve(o);
     }),
   };
-  const organizationRepository = {
-    findOne: jest.fn(() => Promise.resolve(organization)),
-  };
+  const organizationRepository = modeOrganizationRepository(() => organization);
   const config = {
     get: jest.fn((key: string) =>
       key === 'API_PUBLIC_URL'

@@ -167,7 +167,7 @@ export class OrganizationsController {
   @ApiOperation({
     summary: 'Operating mode with options and change log',
     description:
-      'Betriebsart (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“), Land, TSE, abgeleitete Werte (`cashAllowed`, `cashWithoutTseByOperator` = Bargeld nur wegen ALLOW_CASH_WITHOUT_TSE der eigenen Installation, `pricesVisible`), wählbare Betriebsarten (`options`, Grund `unavailableReason`: `country_required`; `full` ist auch in Deutschland ohne TSE wählbar, Bargeld dann gesperrt, bis eine TSE aktiv ist — siehe `cashAllowed`), Herstellerbescheinigung (`certificateAvailable`: DE, solange kein Bargeld möglich ist) und Verlauf (frühere Einträge `full_legacy` = „Alle Funktionen (Bestand)“, bis 2026-12-19).',
+      'Vorgabe der Betriebsart für neue Veranstaltungen — jede Veranstaltung hat ihre eigene (`GET /organizations/{organizationId}/events/{eventId}/operating-mode`). Werte: (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“), Land, TSE, abgeleitete Werte (`cashAllowed`, `cashWithoutTseByOperator` = Bargeld nur wegen ALLOW_CASH_WITHOUT_TSE der eigenen Installation, `pricesVisible`), wählbare Betriebsarten (`options`, Grund `unavailableReason`: `country_required`; `full` ist auch in Deutschland ohne TSE wählbar, Bargeld dann gesperrt, bis eine TSE aktiv ist — siehe `cashAllowed`), Herstellerbescheinigung (`certificateAvailable`: DE, solange weder die Vorgabe noch eine Veranstaltung Bargeld zulässt) und Verlauf (frühere Einträge `full_legacy` = „Alle Funktionen (Bestand)“, bis 2026-12-19).',
   })
   async getOperatingMode(
     @Param('id', ParseUUIDPipe) id: string,
@@ -180,7 +180,7 @@ export class OrganizationsController {
   @ApiOperation({
     summary: 'Switch the operating mode (admins, logged)',
     description:
-      'Wechselt die Betriebsart. `full` geht in Deutschland nur mit aktiver Cloud-TSE (sonst 403 TSE_REQUIRED_FOR_CASH); ohne Land 400 COUNTRY_REQUIRED. Jeder Wechsel hebt den Bestand auf, steht im Verlauf und im Protokoll und geht sofort an die Kassen.',
+      'Wechselt die Vorgabe der Betriebsart für neue Veranstaltungen; bestehende Veranstaltungen behalten ihre. `full` geht in Deutschland auch ohne aktive Cloud-TSE, Bargeld bleibt dann gesperrt; ohne Land 400 COUNTRY_REQUIRED. Jeder Wechsel steht im Verlauf und im Protokoll.',
   })
   async setOperatingMode(
     @Param('id', ParseUUIDPipe) id: string,
@@ -202,7 +202,7 @@ export class OrganizationsController {
   @ApiOperation({
     summary: 'Manufacturer certificate for the operating mode (PDF, admins)',
     description:
-      'Herstellerbescheinigung für die Verfahrensdokumentation: Bargeld kann in dieser Organisation nicht erfasst werden; Bargeld ist ausschließlich mit aktiver zertifizierter TSE möglich. Nur in Deutschland in den Betriebsarten `orders_only` und `cashless`.',
+      'Herstellerbescheinigung für die Verfahrensdokumentation: Bargeld kann in dieser Organisation nicht erfasst werden; Bargeld ist ausschließlich mit aktiver zertifizierter TSE möglich. Nur in Deutschland, solange weder die Vorgabe noch eine Veranstaltung Bargeld zulässt; nennt die Betriebsart je Veranstaltung.',
   })
   async getOperatingModeCertificate(
     @Param('id', ParseUUIDPipe) id: string,

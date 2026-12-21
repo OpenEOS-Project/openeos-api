@@ -44,7 +44,7 @@ export class SetOperatingModeDto {
     enum: OPERATING_MODES,
     example: 'cashless',
     description:
-      'Betriebsart: `orders_only` („Nur Bons“), `cashless` („Bargeldlos“) oder `full` („Alle Funktionen“, in Deutschland nur mit aktiver Cloud-TSE)',
+      'Betriebsart: `orders_only` („Nur Bons“), `cashless` („Bargeldlos“) oder `full` („Alle Funktionen“; Bargeld in Deutschland nur mit aktiver Cloud-TSE)',
   })
   @IsIn(OPERATING_MODES, { message: 'Bitte wähle eine Betriebsart.' })
   operatingMode: OperatingMode;

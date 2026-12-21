@@ -1,3 +1,4 @@
+import { loadEventModeContext } from '../../common/utils/event-operating-mode';
 import {
   BadRequestException,
   ConflictException,
@@ -18,10 +19,7 @@ import {
   startOfDay,
 } from '../../common/utils/date-range.util';
 import { normalizeBusinessDayStartHour } from '../../common/utils/event-schedule.util';
-import {
-  OPERATING_MODE_SELECT,
-  assertCashAllowed,
-} from '../../common/utils/operating-mode.util';
+import { assertCashAllowed } from '../../common/utils/operating-mode.util';
 import { assertSumUpAllowedInMode } from '../../common/utils/sumup-test-mode.util';
 import { Event, EventStatus } from '../../database/entities/event.entity';
 import { Organization } from '../../database/entities/organization.entity';
@@ -220,10 +218,12 @@ export class TokenTransactionsService {
       }
     }
 
-    const organization = await this.manager.findOne(Organization, {
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
+    // Betriebsart der angegebenen Veranstaltung (ohne: die strengere).
+    const organization = await loadEventModeContext(
+      this.manager,
+      organizationId,
+      dto.eventId,
+    );
     assertTokensAllowed(organization);
     const sale = kind === 'sale';
     const paymentMethod = sale

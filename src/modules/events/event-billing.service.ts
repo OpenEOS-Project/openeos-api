@@ -1,3 +1,5 @@
+import type { OperatingMode } from '../../common/utils/operating-mode.util';
+import { withEventMode } from '../../common/utils/event-operating-mode';
 import { assertNotDemoEvent } from './demo-event.policy';
 import {
   Injectable,
@@ -357,7 +359,7 @@ export class EventBillingService {
     if (!this.eventPhase) return false;
     const window = salesWindow(
       event,
-      EventPhaseService.organizationContext(organization),
+      EventPhaseService.organizationContext(organization, event),
       this.eventPhase.settings,
     );
     // Dauerbetrieb ohne Ende ist nie vorbei.
@@ -396,9 +398,20 @@ export class EventBillingService {
     };
   }
 
-  private tseTerms(organization: Organization, event?: Event): EventTseTerms {
+  private tseTerms(
+    organization: Organization,
+    event?: Event | null,
+    /** Vorschau vor dem Anlegen: im Dialog gewaehlte Betriebsart. */
+    draftMode?: OperatingMode,
+  ): EventTseTerms {
     if (!this.tseAuto) return NO_TSE;
-    const terms = this.tseAuto.checkoutTerms(organization);
+    // Betriebsart der Veranstaltung, die gekauft wird.
+    const terms = this.tseAuto.checkoutTerms(
+      withEventMode(
+        organization,
+        event ?? (draftMode ? { operatingMode: draftMode } : null),
+      ),
+    );
     const unlocked =
       !!event && EVENT_PAID_BILLING_STATUSES.includes(event.billingStatus);
     return {
@@ -420,10 +433,14 @@ export class EventBillingService {
    */
   private tseChoice(
     organization: Organization,
+    event: Pick<Event, 'operatingMode'>,
     withTse: boolean | null | undefined,
   ): { included: boolean | null; surcharge: number } {
     if (!this.tseAuto) return { included: null, surcharge: 0 };
-    const included = this.tseAuto.inclusionFor(organization, withTse);
+    const included = this.tseAuto.inclusionFor(
+      withEventMode(organization, event),
+      withTse,
+    );
     return { included, surcharge: this.tseAuto.surchargeFor(included) };
   }
 
@@ -458,15 +475,19 @@ export class EventBillingService {
   /** Pflichtangaben fuer Dialog und Pruefung (siehe purchase-master-data.ts). */
   masterDataStatus(
     organization: Organization,
+    /* Ohne Veranstaltung (Angaben nur speichern): wie „Alle Funktionen“,
+       damit nichts als vollstaendig gilt, was beim Kauf dann fehlt. */
+    event: Pick<Event, 'operatingMode'> | null,
     mandate?: MandateStatus,
   ): PurchaseMasterDataStatus {
     const required = this.requiredMandate(mandate);
+    const context = event ?? { operatingMode: 'full' as const };
     const missing = missingPurchaseMasterData(organization, {
-      withTse: this.tseChoice(organization, false).included === true,
+      withTse: this.tseChoice(organization, context, false).included === true,
       mandate: required,
     });
     const missingWithTse = missingPurchaseMasterData(organization, {
-      withTse: this.tseChoice(organization, true).included === true,
+      withTse: this.tseChoice(organization, context, true).included === true,
       mandate: required,
     });
     return {
@@ -663,6 +684,7 @@ export class EventBillingService {
     );
     return this.masterDataStatus(
       organization,
+      null,
       await this.mandateStatus(organizationId),
     );
   }
@@ -915,6 +937,7 @@ export class EventBillingService {
     startDate: string,
     endDate: string | undefined,
     user: User,
+    operatingMode?: OperatingMode,
   ): Promise<EventPricePreview> {
     await this.organizationsService.checkPermission(
       organizationId,
@@ -952,7 +975,7 @@ export class EventBillingService {
         'billing.testEventMaxOrders',
         25,
       ),
-      tse: this.tseTerms(organization),
+      tse: this.tseTerms(organization, null, operatingMode),
     };
   }
 
@@ -1033,6 +1056,7 @@ export class EventBillingService {
       tse: this.tseTerms(organization, event),
       masterData: this.masterDataStatus(
         organization,
+        event,
         await this.mandateStatus(organizationId),
       ),
       venue: eventVenueOf(event),
@@ -1119,7 +1143,7 @@ export class EventBillingService {
 
     const price = await this.resolvePrice(organization, event);
     const { days } = price;
-    const tse = this.tseChoice(organization, dto.withTse);
+    const tse = this.tseChoice(organization, event, dto.withTse);
     // Was die Rechnung insgesamt verlangt: Veranstaltung + TSE-Zuschlag.
     const finalPrice =
       Math.round((price.finalPrice + tse.surcharge) * 100) / 100;
@@ -1357,7 +1381,7 @@ export class EventBillingService {
 
     const price = await this.resolvePrice(organization, event);
     const currency = organization.settings?.currency || 'EUR';
-    const tse = this.tseChoice(organization, options.withTse);
+    const tse = this.tseChoice(organization, event, options.withTse);
     this.assertPurchaseMasterData(
       organization,
       tse.included === true,
@@ -1703,7 +1727,8 @@ export class EventBillingService {
     });
     if (!organization) return;
     const answer = options.withTse ?? event.tseIncluded ?? null;
-    const withTse = this.tseChoice(organization, answer).included === true;
+    const withTse =
+      this.tseChoice(organization, event, answer).included === true;
     const mandate = await this.mandateStatus(organization.id);
     const missing = missingPurchaseMasterData(organization, {
       withTse,
@@ -1743,7 +1768,7 @@ export class EventBillingService {
     });
     if (!organization) return event;
     const answer = withTse ?? event.tseIncluded ?? null;
-    const tse = this.tseChoice(organization, answer);
+    const tse = this.tseChoice(organization, event, answer);
     event.tseIncluded = tse.included;
     // Erlassen kostet nichts — auch keinen Zuschlag.
     event.tseSurcharge = null;

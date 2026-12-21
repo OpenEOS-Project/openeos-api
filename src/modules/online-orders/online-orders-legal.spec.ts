@@ -5,6 +5,7 @@ import { OnlineOrderSession } from '../../database/entities/online-order-session
 import type { DeploymentService } from '../../common/services/deployment.service';
 import { OnlineOrdersController } from './online-orders.controller';
 import { OnlineOrdersService } from './online-orders.service';
+import { modeOrganizationRepository } from '../payments/testing/mode-fixtures';
 
 jest.mock('uuid', () => ({
   v4: () => jest.requireActual<typeof import('crypto')>('crypto').randomUUID(),
@@ -48,7 +49,7 @@ function service(current: OnlineOrderSession) {
     none,
     orderRepository as never,
     none,
-    none,
+    modeOrganizationRepository(() => ({ id: 'org-1', settings: {} })) as never,
     none,
     none,
     none,

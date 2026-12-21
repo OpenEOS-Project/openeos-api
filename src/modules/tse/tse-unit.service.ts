@@ -1,3 +1,4 @@
+import { pinEventModes } from '../../common/utils/event-operating-mode';
 import {
   BadRequestException,
   ConflictException,
@@ -886,8 +887,12 @@ export class TseUnitService {
         `UPDATE organizations SET tse_active = true, updated_at = now() WHERE id = $1`,
         [unit.organizationId],
       );
-      // „Bargeldlos“ war die Betriebsart ohne TSE; mit TSE ist Bargeld
-      // moeglich, also „Alle Funktionen“ (protokolliert wie ein Wechsel).
+      /* „Bargeldlos“ war die Betriebsart ohne TSE; mit TSE ist Bargeld
+         moeglich, also wird „Alle Funktionen“ die Vorgabe fuer neue
+         Veranstaltungen (protokolliert wie ein Wechsel). Bestehende
+         Veranstaltungen behalten ihre Betriebsart: wer „Bargeldlos“
+         gewaehlt hat, bekommt nicht ungefragt Bargeld. */
+      await pinEventModes(manager, unit.organizationId);
       const rows = rowsOf<{ id: string }>(
         await manager.query(
           `UPDATE organizations
@@ -953,8 +958,8 @@ export class TseUnitService {
   /**
    * Alle 10 Minuten: TSE fuer Organisationen anlegen, deren bezahlte
    * Veranstaltung bald echt verkauft — der Verein muss nichts tun.
-   * Bedingungen: DE, Integration an, Betriebsart nicht „Nur Bons“, eine
-   * bezahlte Veranstaltung, die mit Cloud-TSE gekauft wurde (`tse_included`;
+   * Bedingungen: DE, Integration an, eine bezahlte
+   * Veranstaltung nicht in „Nur Bons“, die mit Cloud-TSE gekauft wurde (`tse_included`;
    * ein Kauf „ohne Cloud-TSE“ legt nie eine TSE an), keine laufende TSE,
    * hoechstens 3 gescheiterte Versuche in 24 h.
    *
@@ -999,7 +1004,7 @@ export class TseUnitService {
         WHERE o.deleted_at IS NULL
           AND upper(coalesce(o.country, '')) = 'DE'
           AND o.settings -> 'integrations' -> 'tse' -> 'enabled' = 'true'::jsonb
-          AND o.operating_mode <> 'orders_only'
+          AND COALESCE(e.operating_mode, o.operating_mode) <> 'orders_only'
           AND e.start_date IS NOT NULL
           AND NOT e.is_demo
           AND e.start_date < $1

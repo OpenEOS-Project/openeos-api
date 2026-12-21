@@ -13,6 +13,7 @@ import { OrderPrintService } from '../print-jobs/order-print.service';
 import { DeviceSplitPaymentDto, SplitPaymentDto } from './dto';
 import { planSplitPayment, type SplitOrder } from './split-payment';
 import { transactionManager } from './testing/transaction-manager';
+import { modeOrganizationRepository } from './testing/mode-fixtures';
 
 jest.mock('uuid', () => ({
   v4: () => jest.requireActual<typeof import('crypto')>('crypto').randomUUID(),
@@ -343,7 +344,7 @@ describe('POST /device-api/payments/split', () => {
       ]),
     });
     const controller = new DeviceApiController(
-      { findOne: jest.fn(() => Promise.resolve(organization)) } as never,
+      modeOrganizationRepository(() => organization) as never,
       {
         find: jest.fn(() => Promise.resolve([event])),
         findOne: jest.fn(() => Promise.resolve(event)),

@@ -49,9 +49,21 @@ export interface NachschauNotification {
 
 export interface NachschauModeChange {
   at: string;
-  fromMode: string;
+  /** `null`: Veranstaltung mit abweichender Betriebsart angelegt. */
+  fromMode: string | null;
   toMode: string;
   bySupport: boolean;
+  /** Veranstaltung; `null` = Vorgabe der Organisation. */
+  eventName: string | null;
+}
+
+export interface NachschauEventMode {
+  id: string;
+  name: string;
+  startDate: string | null;
+  endDate: string | null;
+  mode: string;
+  since: string | null;
 }
 
 export interface NachschauOutageYear {
@@ -103,9 +115,13 @@ export interface NachschauOverview {
     notifications: NachschauNotification[];
   };
   operatingMode: {
+    /** Vorgabe der Organisation fuer neue Veranstaltungen. */
     mode: string;
     since: string | null;
+    /** Wechsel der Vorgabe und der Veranstaltungen, aelteste zuerst. */
     history: NachschauModeChange[];
+    /** Betriebsart je Veranstaltung (ohne Demo und geloeschte). */
+    events: NachschauEventMode[];
   };
   outages: {
     total: number;

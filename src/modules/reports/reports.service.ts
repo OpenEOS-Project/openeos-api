@@ -1,3 +1,4 @@
+import { loadEventModeContext } from '../../common/utils/event-operating-mode';
 import { SERVICE_FEE_TAX_RATE, tipByRate } from '../refunds/refund-calc';
 
 /** § 19 Abs. 1 UStG (ab 2025): Grenzen fuer Kleinunternehmer in Euro. */
@@ -301,10 +302,15 @@ export const PAYMENT_TOKEN_REFUNDS = `COALESCE((SELECT SUM(rf.amount) FROM refun
  * Testbuchungen und gehoeren in keine Summe ueber die echten Feste. Mit
  * ausgewaehlter Demo zeigt der Bericht sie wie jede Testveranstaltung.
  */
-const NOT_DEMO_ORDER =
-  '(order.eventId IS NULL OR order.eventId NOT IN (SELECT demo_ev.id FROM events demo_ev WHERE demo_ev.is_demo))';
-const NOT_DEMO_RETURN =
-  '(ret.eventId IS NULL OR ret.eventId NOT IN (SELECT demo_ev.id FROM events demo_ev WHERE demo_ev.is_demo))';
+/* Dazu ohne Filter keine „Nur Bons“-Veranstaltungen, solange der Bericht
+   Betraege zeigt (Vorgabe nicht „Nur Bons“): dort hat OpenEOS nichts
+   kassiert, ihre Preise waeren kein Umsatz. */
+const HIDDEN_EVENTS = `SELECT hid_ev.id FROM events hid_ev
+    JOIN organizations hid_org ON hid_org.id = hid_ev.organization_id
+   WHERE hid_ev.is_demo
+      OR (hid_ev.operating_mode = 'orders_only' AND hid_org.operating_mode <> 'orders_only')`;
+const REPORTED_ORDER = `(order.eventId IS NULL OR order.eventId NOT IN (${HIDDEN_EVENTS}))`;
+const REPORTED_RETURN = `(ret.eventId IS NULL OR ret.eventId NOT IN (${HIDDEN_EVENTS}))`;
 
 @Injectable()
 export class ReportsService {
@@ -368,7 +374,23 @@ export class ReportsService {
     );
   }
 
-  async getOperatingMode(organizationId: string): Promise<OperatingMode> {
+  /**
+   * Betriebsart fuer einen Bericht: die der gefilterten Veranstaltung, ohne
+   * Filter die Vorgabe der Organisation.
+   */
+  async getOperatingMode(
+    organizationId: string,
+    eventId?: string | null,
+  ): Promise<OperatingMode> {
+    if (eventId) {
+      return getOperatingMode(
+        await loadEventModeContext(
+          this.organizationRepository.manager,
+          organizationId,
+          eventId,
+        ),
+      );
+    }
     const organization = await this.organizationRepository.findOne({
       where: { id: organizationId },
       select: OPERATING_MODE_SELECT,
@@ -396,7 +418,7 @@ export class ReportsService {
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
     } else {
-      queryBuilder.andWhere(NOT_DEMO_ORDER);
+      queryBuilder.andWhere(REPORTED_ORDER);
     }
     if (startDate && endDate) {
       queryBuilder.andWhere('order.createdAt BETWEEN :startDate AND :endDate', {
@@ -448,7 +470,7 @@ export class ReportsService {
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
     } else {
-      queryBuilder.andWhere(NOT_DEMO_ORDER);
+      queryBuilder.andWhere(REPORTED_ORDER);
     }
 
     if (startDate && endDate) {
@@ -492,7 +514,7 @@ export class ReportsService {
     if (eventId) {
       returnsQb.andWhere('ret.eventId = :eventId', { eventId });
     } else {
-      returnsQb.andWhere(NOT_DEMO_RETURN);
+      returnsQb.andWhere(REPORTED_RETURN);
     }
     if (startDate && endDate) {
       returnsQb.andWhere('ret.createdAt BETWEEN :startDate AND :endDate', {
@@ -530,7 +552,7 @@ export class ReportsService {
     if (eventId) {
       cancelledQueryBuilder.andWhere('order.eventId = :eventId', { eventId });
     } else {
-      cancelledQueryBuilder.andWhere(NOT_DEMO_ORDER);
+      cancelledQueryBuilder.andWhere(REPORTED_ORDER);
     }
 
     if (startDate && endDate) {
@@ -1012,7 +1034,7 @@ export class ReportsService {
     if (eventId) {
       queryBuilder.andWhere('ret.eventId = :eventId', { eventId });
     } else {
-      queryBuilder.andWhere(NOT_DEMO_RETURN);
+      queryBuilder.andWhere(REPORTED_RETURN);
     }
     if (startDate && endDate) {
       queryBuilder.andWhere('ret.createdAt BETWEEN :startDate AND :endDate', {
@@ -1055,7 +1077,7 @@ export class ReportsService {
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
     } else {
-      queryBuilder.andWhere(NOT_DEMO_ORDER);
+      queryBuilder.andWhere(REPORTED_ORDER);
     }
 
     if (startDate && endDate) {
@@ -1137,7 +1159,7 @@ export class ReportsService {
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
     } else {
-      queryBuilder.andWhere(NOT_DEMO_ORDER);
+      queryBuilder.andWhere(REPORTED_ORDER);
     }
 
     if (startDate && endDate) {
@@ -1220,7 +1242,7 @@ export class ReportsService {
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
     } else {
-      queryBuilder.andWhere(NOT_DEMO_ORDER);
+      queryBuilder.andWhere(REPORTED_ORDER);
     }
 
     if (startDate && endDate) {
@@ -1317,7 +1339,7 @@ export class ReportsService {
     if (eventId) {
       queryBuilder.andWhere('order.eventId = :eventId', { eventId });
     } else {
-      queryBuilder.andWhere(NOT_DEMO_ORDER);
+      queryBuilder.andWhere(REPORTED_ORDER);
     }
 
     if (startDate && endDate) {
@@ -1716,7 +1738,10 @@ export class ReportsService {
     }
 
     // „Nur Bons“: keine Betraege, nur Mengen.
-    if ((await this.getOperatingMode(organizationId)) === 'orders_only') {
+    if (
+      (await this.getOperatingMode(organizationId, queryDto.eventId)) ===
+      'orders_only'
+    ) {
       reportData = countsOnly(reportData);
     }
 

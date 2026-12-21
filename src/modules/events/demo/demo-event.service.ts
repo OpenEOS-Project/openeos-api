@@ -494,6 +494,8 @@ export class DemoEventService {
         status,
         isDemo: true,
         billingStatus: 'none',
+        operatingMode: getOperatingMode(organization),
+        operatingModeSince: now,
         settings: eventSettings,
       }),
     );

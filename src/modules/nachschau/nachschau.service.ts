@@ -13,7 +13,10 @@ import { Not, Repository } from 'typeorm';
 import { appVersion } from '../../common/constants/app-version';
 import { ErrorCodes, ErrorReasons } from '../../common/constants/error-codes';
 import { DeploymentService } from '../../common/services/deployment.service';
-import { operatingModeView } from '../../common/utils/operating-mode.util';
+import {
+  isCashAllowed,
+  operatingModeView,
+} from '../../common/utils/operating-mode.util';
 import {
   Device,
   Organization,
@@ -170,23 +173,33 @@ export class NachschauService {
     now: Date,
   ): Promise<NachschauOverview> {
     const organizationId = organization.id;
-    const [units, elster, rows, history, outageRows, admins] =
-      await Promise.all([
-        this.tseUnits.find({
-          where: { organizationId, state: Not('failed') },
-          order: { createdAt: 'ASC' },
-        }),
-        this.elster.elster(organizationId, user),
-        this.notifications.listForOrganization(organizationId),
-        this.operatingMode.history(organizationId),
-        this.outages.list(organizationId, 1000),
-        this.memberships.find({
-          where: { organizationId, role: OrganizationRole.ADMIN },
-          relations: { user: true },
-          order: { createdAt: 'ASC' },
-          take: 10,
-        }),
-      ]);
+    const [
+      units,
+      elster,
+      rows,
+      history,
+      outageRows,
+      admins,
+      eventHistory,
+      eventModes,
+    ] = await Promise.all([
+      this.tseUnits.find({
+        where: { organizationId, state: Not('failed') },
+        order: { createdAt: 'ASC' },
+      }),
+      this.elster.elster(organizationId, user),
+      this.notifications.listForOrganization(organizationId),
+      this.operatingMode.history(organizationId),
+      this.outages.list(organizationId, 1000),
+      this.memberships.find({
+        where: { organizationId, role: OrganizationRole.ADMIN },
+        relations: { user: true },
+        order: { createdAt: 'ASC' },
+        take: 10,
+      }),
+      this.operatingMode.eventHistory(organizationId),
+      this.operatingMode.eventModes(organization, now),
+    ]);
 
     const tse: NachschauTse[] = units.map((u) => {
       const facts = tseCertificateFacts(u.certificate);
@@ -291,12 +304,32 @@ export class NachschauService {
         since: organization.operatingModeSince
           ? new Date(organization.operatingModeSince).toISOString()
           : null,
-        history: [...history].reverse().map((h) => ({
-          at: new Date(h.createdAt).toISOString(),
-          fromMode: h.fromMode,
-          toMode: h.toMode,
-          bySupport: h.bySupport,
-        })),
+        history: [
+          ...history.map((h) => ({
+            at: new Date(h.createdAt).toISOString(),
+            fromMode: h.fromMode,
+            toMode: h.toMode,
+            bySupport: h.bySupport,
+            eventName: null,
+          })),
+          ...eventHistory.map((h) => ({
+            at: new Date(h.createdAt).toISOString(),
+            fromMode: h.fromMode,
+            toMode: h.toMode,
+            bySupport: false,
+            eventName: h.eventName,
+          })),
+        ].sort((a, b) => a.at.localeCompare(b.at)),
+        events: eventModes
+          .filter((e) => !e.isDemo && !e.deleted)
+          .map((e) => ({
+            id: e.id,
+            name: e.name,
+            startDate: e.startDate?.toISOString() ?? null,
+            endDate: e.endDate?.toISOString() ?? null,
+            mode: e.mode,
+            since: e.since ? new Date(e.since).toISOString() : null,
+          })),
       },
       outages: {
         ...outageSummary,
@@ -319,7 +352,7 @@ export class NachschauService {
           })),
       },
       certificateAvailable:
-        this.operatingMode.stateFor(organization).certificateAvailable,
+        await this.operatingMode.certificateAvailableFor(organization),
       defaultPeriod: defaultPeriod(firstActivated, lastActivity, now),
     };
   }
@@ -390,7 +423,13 @@ export class NachschauService {
       timeZone: settings?.timezone || 'Europe/Berlin',
       operator: this.operator(),
       vatExempt: settings?.vatExempt === true,
-      cashAllowed: operatingModeView(organization).cashAllowed,
+      // Bargeld in der Vorgabe oder in einer der Veranstaltungen?
+      cashAllowed: [
+        overview.operatingMode.mode,
+        ...overview.operatingMode.events.map((e) => e.mode),
+      ].some((operatingMode) =>
+        isCashAllowed({ ...organization, operatingMode }),
+      ),
       devices: devices.map(
         (d): VdDevice => ({ name: d.name, type: d.type, role: deviceRole(d) }),
       ),
@@ -509,7 +548,7 @@ export class NachschauService {
           }
         } else {
           notes.push(
-            'Herstellerbescheinigung nicht enthalten: Sie gibt es nur, solange OpenEOS für die Organisation kein Bargeld erfassen kann (keine aktive Cloud-TSE bzw. Betriebsart ohne Bargeld).',
+            'Herstellerbescheinigung nicht enthalten: Sie gibt es nur, solange OpenEOS für die Organisation kein Bargeld erfassen kann (keine aktive Cloud-TSE bzw. Vorgabe und alle Veranstaltungen in einer Betriebsart ohne Bargeld).',
           );
         }
 
@@ -615,12 +654,34 @@ export class NachschauService {
         await add(
           '06_Betriebsarten-Verlauf.csv',
           toCsv(
-            ['Zeitpunkt (UTC)', 'Von', 'Zu', 'Durch'],
+            ['Zeitpunkt (UTC)', 'Von', 'Zu', 'Durch', 'Gilt für'],
             overview.operatingMode.history.map((h) => [
               h.at,
-              modeShortLabel(h.fromMode),
+              h.fromMode ? modeShortLabel(h.fromMode) : 'angelegt',
               modeShortLabel(h.toMode),
               h.bySupport ? 'OpenEOS-Support' : 'Organisation',
+              h.eventName
+                ? `Veranstaltung ${h.eventName}`
+                : 'Vorgabe der Organisation',
+            ]),
+          ),
+        );
+        await add(
+          '06_Betriebsarten-Veranstaltungen.csv',
+          toCsv(
+            [
+              'Veranstaltung',
+              'Beginn (UTC)',
+              'Ende (UTC)',
+              'Betriebsart',
+              'Seit (UTC)',
+            ],
+            overview.operatingMode.events.map((e) => [
+              e.name,
+              e.startDate ?? '',
+              e.endDate ?? '',
+              modeShortLabel(e.mode),
+              e.since ?? '',
             ]),
           ),
         );
@@ -774,7 +835,9 @@ function readme(input: {
     '                                   berühren (auch Abschlussexporte außer Betrieb genommener TSEs).',
     '05_Mitteilungen-Finanzamt/         Übertragungsprotokolle (PDF) der Mitteilungen nach § 146a Abs. 4 AO',
     '                                   und eine Liste aller Mitteilungen mit Transferticket.',
-    '06_Betriebsarten-Verlauf.csv       Jeder Wechsel der Betriebsart (Zeitpunkte in UTC).',
+    '06_Betriebsarten-Verlauf.csv       Jeder Wechsel der Betriebsart: Vorgabe der Organisation und',
+    '                                   einzelne Veranstaltungen (Zeitpunkte in UTC).',
+    '06_Betriebsarten-Veranstaltungen.csv  Betriebsart jeder Veranstaltung (Stand der Erstellung).',
     '07_Ausfallprotokoll.csv            Alle TSE-Ausfälle (AEAO zu § 146a Nr. 1.14), Zeitpunkte in UTC.',
     'SHA256SUMS.txt                     SHA-256-Prüfsummen aller Dateien dieser Mappe.',
     '',

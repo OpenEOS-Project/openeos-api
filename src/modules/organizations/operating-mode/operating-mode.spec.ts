@@ -328,10 +328,9 @@ describe('OperatingModeService — switch by the club (admins)', () => {
       cashAllowed: false,
       tseSetup: { scheduledFor: '2026-12-12', eventName: 'Weihnachtsmarkt' },
     });
-    expect(t.tseAuto?.onModeSwitchedToFull).toHaveBeenCalledWith(
-      ORG_ID,
-      clubAdmin.id,
-    );
+    // Die Vorgabe allein loest nichts aus — nur der Wechsel der
+    // Veranstaltung selbst (event-operating-mode.db.spec.ts).
+    expect(t.tseAuto?.onModeSwitchedToFull).not.toHaveBeenCalled();
   });
 
   it('DE: without a paid event full is selectable, no Cloud-TSE is planned', async () => {

@@ -412,6 +412,9 @@ export class GatewayService {
       GatewayEvents.EVENT_STATUS_CHANGED,
       payload,
     );
+    // Die Kassen folgen der Betriebsart der laufenden Veranstaltung: mit
+    // jedem Statuswechsel laden sie Organisation und Betriebsart neu.
+    this.notifyOrganizationSettingsUpdated(organizationId);
   }
 
   // Kitchen notifications (fallback for items without station)

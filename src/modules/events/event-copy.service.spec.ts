@@ -190,6 +190,8 @@ function seedSource(db: FakeDb, opts: { vatExempt?: boolean } = {}) {
     name: 'Sportlergala 2026',
     startDate: new Date('2026-03-14T00:00:00+01:00'),
     endDate: new Date('2026-03-15T00:00:00+01:00'),
+    operatingMode: null,
+    operatingModeSince: null,
     status: EventStatus.INACTIVE,
     settings: {},
   });
@@ -198,6 +200,8 @@ function seedSource(db: FakeDb, opts: { vatExempt?: boolean } = {}) {
     name: 'Sommerfest',
     startDate: new Date('2026-07-10T00:00:00+02:00'),
     endDate: new Date('2026-07-10T00:00:00+02:00'),
+    operatingMode: null,
+    operatingModeSince: null,
     status: EventStatus.INACTIVE,
     settings: {},
   });
@@ -1216,6 +1220,7 @@ describe('EventsService – duplicate', () => {
     expect(result.event).toMatchObject({
       name: 'Sportlergala 2027',
       description: 'Gala mit Ehrungen',
+      operatingMode: 'full',
       status: EventStatus.INACTIVE,
       copiedFromEventId: s.source.id,
     });

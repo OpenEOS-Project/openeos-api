@@ -1,4 +1,8 @@
 import {
+  loadEventModeContext,
+  loadRunningModeContext,
+} from '../../common/utils/event-operating-mode';
+import {
   Injectable,
   NotFoundException,
   ForbiddenException,
@@ -10,6 +14,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, LessThan, MoreThan, Repository } from 'typeorm';
 import {
+  Order,
   PrintJob,
   Printer,
   PrintTemplate,
@@ -25,11 +30,8 @@ import {
 } from '../../common/dto/pagination.dto';
 import { CreatePrintJobDto, QueryPrintJobsDto } from './dto';
 import { assertReferencesInOrganization } from '../../common/utils/organization-references';
-import {
-  OPERATING_MODE_SELECT,
-  isOrdersOnly,
-} from '../../common/utils/operating-mode.util';
-import { Organization } from '../../database/entities/organization.entity';
+import { isOrdersOnly } from '../../common/utils/operating-mode.util';
+
 import { GatewayService } from '../gateway/gateway.service';
 import { agentTemplateMap, printAttributionPayload } from './builtin-templates';
 import { PRINT_JOB_CANCELLED_ERROR } from './print-health.service';
@@ -335,6 +337,8 @@ export class PrintJobsService {
      *  (`kitchen_ticket`, `order_ticket`, `receipt`). Defaults to `receipt`
      *  for backwards compatibility. */
     defaultTemplateName: string = 'receipt',
+    /** Veranstaltung ohne Bestellung (Abrechnung, Pfand-, Markenbeleg). */
+    eventId?: string | null,
   ): Promise<PrintJob> {
     const printer = await this.printerRepository.findOne({
       where: { id: printerId, organizationId },
@@ -359,10 +363,19 @@ export class PrintJobsService {
     // Betriebsart „Nur Bons“ (orders_only): keine Preise auf Bons.
     // `hide_prices` geht an jede Vorlage; die mitgelieferten Vorlagen
     // (builtin-templates.ts) lassen damit alle Betraege weg.
-    const organization = await this.printerRepository.manager.findOne(
-      Organization,
-      { where: { id: organizationId }, select: OPERATING_MODE_SELECT },
-    );
+    // Es zaehlt die Veranstaltung der Bestellung bzw. des Belegs.
+    const manager = this.printerRepository.manager;
+    const modeEventId = orderId
+      ? (
+          await manager.findOne(Order, {
+            where: { id: orderId, organizationId },
+            select: { id: true, eventId: true },
+          })
+        )?.eventId
+      : eventId;
+    const organization = modeEventId
+      ? await loadEventModeContext(manager, organizationId, modeEventId)
+      : await loadRunningModeContext(manager, organizationId);
     const hidePrices = isOrdersOnly(organization);
 
     const templateName = await this.resolveTemplateName(

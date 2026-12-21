@@ -37,6 +37,15 @@ import { User } from '../../database/entities';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 import { EVENTS_LIST_RESPONSE } from './events.openapi';
 import { EventPhaseService } from './event-phase.service';
+import { EventOperatingModeService } from './event-operating-mode.service';
+import { SetOperatingModeDto } from '../organizations/dto/operating-mode.dto';
+
+function clientOf(request: Request | undefined) {
+  return {
+    ipAddress: request?.ip ?? null,
+    userAgent: request?.headers['user-agent'] ?? null,
+  };
+}
 
 @ApiTags('Events')
 @ApiParam({
@@ -50,6 +59,7 @@ export class EventsController {
   constructor(
     private readonly eventsService: EventsService,
     private readonly eventPhase: EventPhaseService,
+    private readonly eventOperatingMode: EventOperatingModeService,
   ) {}
 
   @ApiTokenAccess(TokenScope.EVENTS_WRITE)
@@ -58,17 +68,19 @@ export class EventsController {
     operationId: 'createEvent',
     summary: 'Veranstaltung anlegen',
     description:
-      'Legt eine neue Veranstaltung mit Status `inactive` an. Scope `events:write` und Modulrecht Veranstaltungen; freischalten und aktivieren geht nur in der App. Mit `copyFromEventId` übernimmt sie Kategorien, Produkte und Produktionsstationen jener Veranstaltung in derselben Transaktion (Zusammenfassung in `copySummary`); ohne Angabe oder mit `null` bleibt sie leer. Dieselbe Vorlage mit gleichem Namen und Beginn binnen 30 Sekunden ein zweites Mal → 409 `EVENT_COPY_IN_PROGRESS`. `venue` setzt den Festort gleich beim Anlegen (`null` = Anschrift der Organisation; ohne Angabe übernimmt eine Vorlage ihren Festort).',
+      'Legt eine neue Veranstaltung mit Status `inactive` an. Scope `events:write` und Modulrecht Veranstaltungen; freischalten und aktivieren geht nur in der App. Mit `copyFromEventId` übernimmt sie Kategorien, Produkte und Produktionsstationen jener Veranstaltung in derselben Transaktion (Zusammenfassung in `copySummary`); ohne Angabe oder mit `null` bleibt sie leer. Dieselbe Vorlage mit gleichem Namen und Beginn binnen 30 Sekunden ein zweites Mal → 409 `EVENT_COPY_IN_PROGRESS`. `venue` setzt den Festort gleich beim Anlegen (`null` = Anschrift der Organisation; ohne Angabe übernimmt eine Vorlage ihren Festort). `operatingMode` setzt die Betriebsart (ohne Angabe die der Vorlage bzw. die Vorgabe der Organisation).',
   })
   async create(
     @Param('organizationId', ParseUUIDPipe) organizationId: string,
     @Body() createDto: CreateEventDto,
     @CurrentUser() user: User,
+    @Req() request: Request,
   ) {
     const event = await this.eventsService.create(
       organizationId,
       createDto,
       user,
+      clientOf(request),
     );
     return { data: await this.eventPhase.decorate(event) };
   }
@@ -115,6 +127,47 @@ export class EventsController {
       user,
     );
     return { data: await this.eventPhase.decorate(event) };
+  }
+
+  // Ohne @ApiTokenAccess: wechseln (und der Verlauf mit Namen) nur in der App.
+  @Get(':eventId/operating-mode')
+  @ApiOperation({
+    summary: 'Operating mode of an event with options and change log',
+    description:
+      'Betriebsart dieser Veranstaltung (`orders_only` „Nur Bons“, `cashless` „Bargeldlos“, `full` „Alle Funktionen“) mit den abgeleiteten Werten (`cashAllowed`, `tokensAllowed`, `pricesVisible`; Land und TSE gehören zur Organisation), Vorgabe der Organisation (`organizationOperatingMode`), wählbare Betriebsarten (`options`), Sperre (`lockedReason`: `real_orders`, `ended` oder `null`) und Verlauf (`fromMode` null = beim Anlegen gewählt).',
+  })
+  async getOperatingMode(
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @CurrentUser() user: User,
+  ) {
+    return {
+      data: await this.eventOperatingMode.get(organizationId, eventId, user),
+    };
+  }
+
+  @Patch(':eventId/operating-mode')
+  @ApiOperation({
+    summary: 'Switch the operating mode of an event (admins, logged)',
+    description:
+      'Wechselt die Betriebsart dieser Veranstaltung. Nur Admins; steht im Verlauf und im Protokoll und geht sofort an die Kassen. Mit echten Buchungen 409 `EVENT_MODE_LOCKED_REAL_ORDERS`, nach dem Ende 409 `EVENT_MODE_LOCKED_ENDED`, ohne Land der Organisation 400 `COUNTRY_REQUIRED`. `full` geht in Deutschland auch ohne aktive Cloud-TSE – Bargeld bleibt dann gesperrt.',
+  })
+  async setOperatingMode(
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Body() dto: SetOperatingModeDto,
+    @CurrentUser() user: User,
+    @Req() request: Request,
+  ) {
+    return {
+      data: await this.eventOperatingMode.set(
+        organizationId,
+        eventId,
+        dto.operatingMode,
+        user,
+        clientOf(request),
+      ),
+    };
   }
 
   @ApiTokenAccess(TokenScope.READ)

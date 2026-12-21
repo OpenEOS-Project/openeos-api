@@ -1,3 +1,4 @@
+import { loadEventModeContext } from '../../common/utils/event-operating-mode';
 import { isTestPaymentMethod } from '../../common/utils/test-payment.util';
 import {
   BadRequestException,
@@ -54,7 +55,6 @@ import { GatewayService } from '../gateway/gateway.service';
 import { isIntegrationEnabled } from '../integrations/integration-catalog';
 import {
   assertCashAllowed,
-  OPERATING_MODE_SELECT,
   isCashAllowed,
   isCashlessPaymentMethod,
   isOnlinePrepaymentMethod,
@@ -1321,10 +1321,12 @@ export class RefundsService {
       order: { sortOrder: 'ASC', createdAt: 'ASC' },
     });
     order.items = items;
-    const organization = await manager.findOne(Organization, {
-      where: { id: organizationId },
-      select: OPERATING_MODE_SELECT,
-    });
+    // Betriebsart der Veranstaltung, zu der die Bestellung gehoert.
+    const organization = await loadEventModeContext(
+      manager,
+      organizationId,
+      order.eventId,
+    );
     const event = order.eventId
       ? await manager.findOne(Event, {
           where: { id: order.eventId },

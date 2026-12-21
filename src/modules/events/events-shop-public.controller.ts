@@ -1,3 +1,4 @@
+import { withEventMode } from '../../common/utils/event-operating-mode';
 import {
   OPERATING_MODE_SELECT,
   getOperatingMode,
@@ -108,6 +109,7 @@ export class EventsShopPublicController {
     // Phase der Veranstaltung und Oeffnungszeiten zusammen: vor dem
     // Verkaufsfenster nur mit Vorverkauf, danach gar nicht mehr.
     const phase = this.eventPhase.resolveWith(event, organization, now);
+    const context = withEventMode(organization, event);
     const availability = shopAvailability(event, timezone, phase, now);
     const { windows, isOpenNow, nextOpening } = availability;
 
@@ -145,13 +147,13 @@ export class EventsShopPublicController {
           // Betriebsart „Nur Bons“: keine Online-Bestellungen (keine
           // Vorkasse, keine Preise) — der Shop zeigt „Bestellungen nur vor
           // Ort“ statt der Karte.
-          operatingMode: getOperatingMode(organization),
-          onlineOrderingAvailable: !isOrdersOnly(organization),
+          operatingMode: getOperatingMode(context),
+          onlineOrderingAvailable: !isOrdersOnly(context),
           // Bezahlt wird im Shop nur mit SumUp Online (im Testmodus mit
           // der Testzahlung). Ohne eingerichtetes SumUp zeigt der Shop die
           // Karte, nimmt aber keine Bestellungen an.
           onlinePaymentAvailable:
-            !isOrdersOnly(organization) &&
+            !isOrdersOnly(context) &&
             isSumupOnlineConfigured(organization?.settings),
           // „An den Tisch“ im Shop (Veranstaltung → Shop, Standard an).
           tableService: tableServiceEnabled(event),
@@ -237,10 +239,13 @@ export class EventsShopPublicController {
     // „Nur Bons“: keine Online-Bestellung, keine Preise.
     if (
       isOrdersOnly(
-        await this.organizationRepository.findOne({
-          where: { id: event.organizationId },
-          select: OPERATING_MODE_SELECT,
-        }),
+        withEventMode(
+          await this.organizationRepository.findOne({
+            where: { id: event.organizationId },
+            select: OPERATING_MODE_SELECT,
+          }),
+          event,
+        ),
       )
     ) {
       return { data: [] };

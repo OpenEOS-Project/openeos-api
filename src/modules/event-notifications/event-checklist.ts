@@ -314,9 +314,9 @@ export function buildChecklist(facts: ChecklistFacts): ChecklistItem[] {
       id: 'operating_mode',
       status: 'ok',
       title: 'Betriebsart gewählt',
-      detail: `„${MODE_NAMES[org.operatingMode]}“, Land: ${COUNTRY_NAMES[country] ?? country}.`,
-      url: `${app}/settings?tab=org-mode`,
-      linkLabel: 'Betriebsart',
+      detail: `„${MODE_NAMES[org.operatingMode]}“, Land: ${COUNTRY_NAMES[country] ?? country}. Sie gilt für diese Veranstaltung.`,
+      url: `${app}/events`,
+      linkLabel: 'Veranstaltungen',
     });
   }
 

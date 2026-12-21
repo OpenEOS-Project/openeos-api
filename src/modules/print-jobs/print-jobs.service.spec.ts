@@ -9,6 +9,7 @@ import {
   sanitizeAttempts,
   sanitizePrintedAt,
 } from './print-jobs.service';
+import { modeManager } from '../payments/testing/mode-fixtures';
 
 type AgentEvent = ReturnType<PrintJobsService['buildAgentJobEvent']>;
 
@@ -43,11 +44,12 @@ function setup(
     update: jest.fn(() => Promise.resolve()),
   };
   const printerRepository = {
-    manager: {
-      findOne: jest.fn(() =>
-        Promise.resolve({ id: ORG, country: 'DE', operatingMode, settings }),
-      ),
-    },
+    manager: modeManager(() => ({
+      id: ORG,
+      country: 'DE',
+      operatingMode,
+      settings,
+    })),
     findOne: jest.fn(() =>
       Promise.resolve({
         id: PRINTER,

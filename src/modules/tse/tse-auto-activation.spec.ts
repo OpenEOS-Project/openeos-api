@@ -116,6 +116,8 @@ function setup(
     name: 'Weihnachtsmarkt',
     startDate: eventStart,
     endDate: new Date(eventStart.getTime() + 8 * 3600_000),
+    operatingMode: null,
+    operatingModeSince: null,
     billingStatus: 'none',
     priceCharged: null,
     billedDays: null,
@@ -658,7 +660,11 @@ describe('Cloud-TSE after switching to „Alle Funktionen“', () => {
     const t = setup('de-full');
     t.event.billingStatus = 'paid';
     t.event.tseIncluded = true;
-    const result = await t.tseAuto.onModeSwitchedToFull(ORG, admin.id);
+    const result = await t.tseAuto.onModeSwitchedToFull(
+      ORG,
+      EVENT_ID,
+      admin.id,
+    );
     expect(result).toMatchObject({
       integrationEnabled: true,
       tseFollows: true,
@@ -677,7 +683,11 @@ describe('Cloud-TSE after switching to „Alle Funktionen“', () => {
     const t = setup('de-full');
     t.event.billingStatus = 'paid';
     t.event.tseIncluded = false;
-    const result = await t.tseAuto.onModeSwitchedToFull(ORG, admin.id);
+    const result = await t.tseAuto.onModeSwitchedToFull(
+      ORG,
+      EVENT_ID,
+      admin.id,
+    );
     expect(result.tseFollows).toBe(false);
     expect(t.integration()).toBeNull();
     expect(
@@ -687,7 +697,11 @@ describe('Cloud-TSE after switching to „Alle Funktionen“', () => {
 
   it('does nothing without a paid event', async () => {
     const t = setup('de-full');
-    const result = await t.tseAuto.onModeSwitchedToFull(ORG, admin.id);
+    const result = await t.tseAuto.onModeSwitchedToFull(
+      ORG,
+      EVENT_ID,
+      admin.id,
+    );
     expect(result.tseFollows).toBe(false);
     expect(t.integration()).toBeNull();
   });
