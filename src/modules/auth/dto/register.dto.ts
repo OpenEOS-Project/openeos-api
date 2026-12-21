@@ -23,6 +23,9 @@ import {
   Matches,
 } from 'class-validator';
 
+/** Steuerzeichen (etwa NUL) kann die Datenbank nicht speichern. */
+const NO_CONTROL_CHARACTERS = /^\P{Cc}*$/u;
+
 export class RegisterDto {
   @ApiProperty({
     example: 'max@example.com',
@@ -57,6 +60,9 @@ export class RegisterDto {
   @IsString()
   @MinLength(2, { message: 'Vorname muss mindestens 2 Zeichen lang sein' })
   @MaxLength(100, { message: 'Vorname darf maximal 100 Zeichen lang sein' })
+  @Matches(NO_CONTROL_CHARACTERS, {
+    message: 'Vorname enthält ungültige Zeichen',
+  })
   firstName: string;
 
   @ApiProperty({
@@ -68,6 +74,9 @@ export class RegisterDto {
   @IsString()
   @MinLength(2, { message: 'Nachname muss mindestens 2 Zeichen lang sein' })
   @MaxLength(100, { message: 'Nachname darf maximal 100 Zeichen lang sein' })
+  @Matches(NO_CONTROL_CHARACTERS, {
+    message: 'Nachname enthält ungültige Zeichen',
+  })
   lastName: string;
 
   @ApiProperty({
@@ -82,6 +91,9 @@ export class RegisterDto {
   })
   @MaxLength(200, {
     message: 'Organisationsname darf maximal 200 Zeichen lang sein',
+  })
+  @Matches(NO_CONTROL_CHARACTERS, {
+    message: 'Organisationsname enthält ungültige Zeichen',
   })
   organizationName: string;
 
