@@ -63,6 +63,22 @@ function run(
 }
 
 describe('HttpExceptionFilter', () => {
+  it('answers an oversized body with 413 instead of 500', () => {
+    const error = Object.assign(new Error('request entity too large'), {
+      type: 'entity.too.large',
+      status: 413,
+    });
+    const { status, body } = run(error);
+    expect(status).toBe(413);
+    expect(body.error.code).toBe(ErrorCodes.VALIDATION_ERROR);
+    expect(body.error.message).toBe('Die Anfrage ist zu groß');
+  });
+
+  it('keeps 500 for other errors that carry a status', () => {
+    const error = Object.assign(new Error('upstream'), { status: 404 });
+    expect(run(error).status).toBe(500);
+  });
+
   it('passes code, reason, message and params through', () => {
     const { status, body } = run(
       new BadRequestException({

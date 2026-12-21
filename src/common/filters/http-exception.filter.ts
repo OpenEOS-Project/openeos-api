@@ -116,6 +116,18 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
       // Map status codes to error codes
       errorCode = this.mapStatusToErrorCode(status, errorCode);
+    } else {
+      /* Fehler des Body-Parsers (http-errors) sind keine HttpException,
+         aber Fehler der Anfrage: 413 statt 500. */
+      const parserStatus = this.bodyParserStatus(exception);
+      if (parserStatus) {
+        status = parserStatus;
+        errorCode = ErrorCodes.VALIDATION_ERROR;
+        message =
+          parserStatus === 413
+            ? 'Die Anfrage ist zu groß'
+            : 'Die Anfrage konnte nicht gelesen werden';
+      }
     }
 
     // Log error
@@ -180,6 +192,25 @@ export class HttpExceptionFilter implements ExceptionFilter {
     }
 
     response.status(status).json(errorResponse);
+  }
+
+  /** 4xx status of a body-parser error (`type` like `entity.too.large`). */
+  private bodyParserStatus(exception: unknown): number | undefined {
+    if (!(exception instanceof Error)) return undefined;
+    const { type, status } = exception as Error & {
+      type?: unknown;
+      status?: unknown;
+    };
+    if (
+      typeof type !== 'string' ||
+      !/^(entity|encoding|charset|request|parameters)\./.test(type) ||
+      typeof status !== 'number' ||
+      status < 400 ||
+      status > 499
+    ) {
+      return undefined;
+    }
+    return status;
   }
 
   /** Only flat primitive values; anything else is dropped. */
