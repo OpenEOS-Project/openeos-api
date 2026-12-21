@@ -128,3 +128,8 @@ export * from './token-transaction.entity';
 // Kassenmeldung (§ 146a Abs. 4 AO) ueber ein Plugin
 export * from './tax-office-notification.entity';
 export * from './provider-notice-acknowledgement.entity';
+
+// Aktionen (Nachlass ueber Partner-Links)
+export * from './promo-campaign.entity';
+export * from './promo-redemption.entity';
+export * from './promo-pending-code.entity';

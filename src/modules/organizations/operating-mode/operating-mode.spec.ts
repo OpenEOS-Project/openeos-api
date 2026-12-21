@@ -551,7 +551,7 @@ describe('Routes', () => {
     };
     const organizationRepository = {
       findOne: jest.fn(() => Promise.resolve(structuredClone(org))),
-      save: jest.fn((o: Organization) => Promise.resolve(o)),
+      update: jest.fn(() => Promise.resolve({})),
     };
     const auditLogRepository = {
       create: jest.fn((x: object) => x),

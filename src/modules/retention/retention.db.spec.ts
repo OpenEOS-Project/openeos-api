@@ -1083,6 +1083,20 @@ describeWithDb('Retention jobs against Postgres', () => {
       const exportDir = path.join(uploadDir, 'tse-exports', orgId);
       mkdirSync(exportDir, { recursive: true });
       writeFileSync(path.join(exportDir, 'export.tar'), 'tar');
+      const { id: campaignId } = await one(
+        `INSERT INTO promo_campaigns (name, partner_name, code, percent, duration_months)
+         VALUES ('A', 'P', $1, 30, 12) RETURNING id`,
+        [randomUUID()],
+      );
+      await sql(
+        `INSERT INTO promo_redemptions (campaign_id, organization_id, user_id, percent, valid_until)
+         VALUES ($1, $2, $3, 30, '2027-01-31')`,
+        [campaignId, orgId, adminId],
+      );
+      await sql(
+        `INSERT INTO promo_pending_codes (user_id, campaign_id, organization_id) VALUES ($1, $2, $3)`,
+        [adminId, campaignId, orgId],
+      );
       const before = await fiscalSnapshot(orgId);
 
       await run('organization_purge'); // Ankuendigung
@@ -1113,6 +1127,17 @@ describeWithDb('Retention jobs against Postgres', () => {
       expect(
         await sql(`SELECT 1 FROM events WHERE organization_id = $1`, [orgId]),
       ).toHaveLength(1);
+      expect(
+        await sql(
+          `SELECT user_id, percent FROM promo_redemptions WHERE organization_id = $1`,
+          [orgId],
+        ),
+      ).toEqual([{ user_id: null, percent: 30 }]);
+      expect(
+        await sql(`SELECT 1 FROM promo_pending_codes WHERE user_id = $1`, [
+          adminId,
+        ]),
+      ).toHaveLength(0);
       const shell = await one(
         `SELECT name, slug, billing_email, settings FROM organizations WHERE id = $1`,
         [orgId],
@@ -1572,6 +1597,12 @@ describeWithDb('Retention jobs against Postgres', () => {
          VALUES ($1, 'tips', now(), 'settings')`,
         [userId],
       );
+      await sql(
+        `WITH c AS (INSERT INTO promo_campaigns (name, partner_name, code, percent, duration_months)
+                    VALUES ('A', 'P', $2, 30, 12) RETURNING id)
+         INSERT INTO promo_pending_codes (user_id, campaign_id) SELECT $1, id FROM c`,
+        [userId, randomUUID()],
+      );
       const email = (
         await one(`SELECT email FROM users WHERE id = $1`, [userId])
       ).email;
@@ -1612,6 +1643,11 @@ describeWithDb('Retention jobs against Postgres', () => {
           `SELECT 1 FROM newsletter_topic_consents WHERE user_id = $1`,
           [userId],
         ),
+      ).toHaveLength(0);
+      expect(
+        await sql(`SELECT 1 FROM promo_pending_codes WHERE user_id = $1`, [
+          userId,
+        ]),
       ).toHaveLength(0);
       expect(row.deleted_at).not.toBeNull();
       expect(

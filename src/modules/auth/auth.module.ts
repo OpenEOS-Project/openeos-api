@@ -11,6 +11,7 @@ import { JwtStrategy, LocalStrategy } from './strategies';
 import { EncryptionService } from '../../common/services/encryption.service';
 import { OrganizationViewModule } from '../organizations/organization-view.module';
 import { LegalModule } from '../legal/legal.module';
+import { PromoCampaignsModule } from '../promo-campaigns/promo-campaigns.module';
 import {
   User,
   Organization,
@@ -39,6 +40,7 @@ import {
     PassportModule.register({ defaultStrategy: 'jwt' }),
     OrganizationViewModule,
     LegalModule,
+    PromoCampaignsModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({

@@ -238,6 +238,7 @@ export class UserAccountsJob implements RetentionJob {
       'api_tokens',
       'user_organizations',
       'newsletter_topic_consents',
+      'promo_pending_codes',
     ]) {
       await affected(manager, `DELETE FROM ${table} WHERE user_id = $1`, [
         userId,

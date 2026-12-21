@@ -5,6 +5,7 @@ import {
   ConflictException,
   ForbiddenException,
   Logger,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -63,6 +64,7 @@ import { isKnownIntegration } from '../integrations/integration-catalog';
 import { recordDeletion } from '../retention/deletion-log';
 import { restoreOrganization } from '../retention/organization-restore';
 import { memberView, type MemberView } from './member-view';
+import { PromoCampaignsService } from '../promo-campaigns/promo-campaigns.service';
 
 const INVITATION_EXPIRY_DAYS = 7;
 const UUID_PATTERN =
@@ -88,6 +90,9 @@ export class OrganizationsService {
     private readonly configService: ConfigService,
     private readonly deployment: DeploymentService,
     private readonly limits: OrganizationLimitsService,
+    /* Optional, damit Tests ohne Aktionen auskommen. */
+    @Optional()
+    private readonly promoCampaigns?: PromoCampaignsService,
   ) {}
 
   async create(
@@ -147,6 +152,16 @@ export class OrganizationsService {
       // Outside the transaction so a slow/failed email provider never rolls
       // back the organization creation.
       await this.notifyAdminOfOrganizationCreated(organization, user);
+
+      // Registrierung ueber einen Aktionslink, noch ohne Organisation.
+      const promo = await this.promoCampaigns?.redeemPending(
+        user.id,
+        organization.id,
+      );
+      if (promo) {
+        organization.discountPercent = promo.percent;
+        organization.discountValidUntil = promo.validUntil as unknown as Date;
+      }
 
       return organization;
     } catch (error) {

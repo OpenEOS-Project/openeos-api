@@ -364,9 +364,16 @@ export class OrganizationPurgeJob implements RetentionJob {
       ['invitationsDeleted', 'invitations'],
       ['aiUsageDeleted', 'ai_usage'],
       ['membershipsDeleted', 'user_organizations'],
+      ['promoPendingCodesDeleted', 'promo_pending_codes'],
     ] as const) {
       await run(key, `DELETE FROM ${table} WHERE organization_id = $1`);
     }
+    // Eingeloeste Aktion: bleibt als Abrechnungsnachweis, ohne Person.
+    await run(
+      'promoRedemptionsAnonymised',
+      `UPDATE promo_redemptions SET user_id = NULL
+        WHERE organization_id = $1 AND user_id IS NOT NULL`,
+    );
 
     // Die Organisation bleibt als gesperrte Huelle mit den Stammdaten des
     // Steuerarchivs (Name, Anschrift, Steuernummer, Waehrung, Zeitzone,

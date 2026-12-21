@@ -17,6 +17,7 @@ import {
   Invitation,
 } from '../../database/entities';
 import { GatewayModule } from '../gateway/gateway.module';
+import { PromoCampaignsModule } from '../promo-campaigns/promo-campaigns.module';
 import { DevicesModule } from '../devices/devices.module';
 
 @Module({
@@ -31,6 +32,7 @@ import { DevicesModule } from '../devices/devices.module';
     DevicesModule,
     TseModule,
     OrganizationViewModule,
+    PromoCampaignsModule,
   ],
   controllers: [OrganizationsController, InvitationsController],
   providers: [

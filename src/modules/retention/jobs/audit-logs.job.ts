@@ -18,7 +18,7 @@ const EVIDENCE_ACTIONS = [
   'set_organization_country',
   'set_cash_policy',
 ];
-const EVIDENCE_PREFIXES = ['event_', 'tse_', 'dsfinvk_'];
+const EVIDENCE_PREFIXES = ['event_', 'tse_', 'dsfinvk_', 'promo_'];
 
 const EVIDENCE_SQL = `(action::text = ANY($2::text[])
   OR action::text LIKE ANY($3::text[]))`;

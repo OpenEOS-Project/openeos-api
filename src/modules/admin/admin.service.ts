@@ -13,6 +13,7 @@ import {
 } from '../../common/organization-closure/organization-closure.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, MoreThanOrEqual } from 'typeorm';
+import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import {
   Organization,
   User,
@@ -95,6 +96,7 @@ import {
   CreateSubscriptionConfigDto,
   UpdateSubscriptionConfigDto,
 } from './dto';
+import { markRedemptionRevoked } from '../promo-campaigns/promo-revocation';
 import { endOfDay } from '../../common/utils/date-range.util';
 import {
   keepCountryMirror,
@@ -213,7 +215,12 @@ export class AdminService {
     }
 
     Object.assign(org, updateDto);
-    await this.organizationRepository.save(org);
+    // Nicht `save(org)`: `org` traegt maskierte Zugangsdaten.
+    if (Object.keys(updateDto).length > 0) {
+      await this.organizationRepository.update(orgId, {
+        ...updateDto,
+      } as QueryDeepPartialEntity<Organization>);
+    }
 
     await this.createAuditLog(
       adminUserId,
@@ -246,7 +253,7 @@ export class AdminService {
     org.discountValidUntil = discountDto.validUntil
       ? new Date(discountDto.validUntil)
       : null;
-    await this.organizationRepository.save(org);
+    await this.saveDiscount(org);
 
     await this.createAuditLog(
       adminUserId,
@@ -283,7 +290,7 @@ export class AdminService {
 
     org.discountPercent = 0;
     org.discountValidUntil = null;
-    await this.organizationRepository.save(org);
+    await this.saveDiscount(org);
 
     await this.createAuditLog(
       adminUserId,
@@ -297,6 +304,21 @@ export class AdminService {
     );
 
     return org;
+  }
+
+  /**
+   * Nur die beiden Spalten: `org` kommt aus getOrganization() mit maskierten
+   * Zugangsdaten und darf nicht als Ganzes gespeichert werden. Ohne Nachlass
+   * gilt eine laufende Aktion als zurueckgenommen.
+   */
+  private async saveDiscount(org: Organization): Promise<void> {
+    await this.organizationRepository.manager.transaction(async (manager) => {
+      await manager.update(Organization, org.id, {
+        discountPercent: org.discountPercent,
+        discountValidUntil: org.discountValidUntil,
+      });
+      if (!org.discountPercent) await markRedemptionRevoked(manager, org.id);
+    });
   }
 
   async accessOrganizationWithPin(

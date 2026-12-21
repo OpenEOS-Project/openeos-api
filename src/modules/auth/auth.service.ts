@@ -59,6 +59,7 @@ import {
   TargetLimitService,
 } from '../../common/rate-limit/target-limit.service';
 import { LoginBackoffService } from './login-backoff.service';
+import { PromoCampaignsService } from '../promo-campaigns/promo-campaigns.service';
 
 /** Woher eine Anmeldung kam — fuer die Sitzungsliste. */
 export interface SessionClient {
@@ -136,6 +137,9 @@ export class AuthService {
     /* Bremse je Konto und Adresse fuer Passwort-Anmeldungen. */
     @Optional()
     private readonly loginBackoff?: LoginBackoffService,
+    /* Bei der Registrierung mitgegebene Aktion (Partner-Link). */
+    @Optional()
+    private readonly promoCampaigns?: PromoCampaignsService,
   ) {}
 
   /** Liegt ein Mailvorgang fuer diese Adresse noch in der Grenze? */
@@ -431,6 +435,13 @@ export class AuthService {
 
     this.logger.log(`User registered: ${user.email}`);
 
+    // Eingeloest wird erst mit bestaetigter Adresse.
+    await this.promoCampaigns?.remember(
+      registerDto.promoCode,
+      user.id,
+      registeredOrganization?.id ?? null,
+    );
+
     /* Ohne Passwort waeren es sonst zwei Mails hintereinander, die dasselbe
        verlangen: Adresse bestaetigen und dann anmelden. Der Anmeldelink
        erledigt beides — das Einloesen setzt die Bestaetigung mit. */
@@ -545,6 +556,7 @@ export class AuthService {
     await this.userRepository.save(user);
 
     this.logger.log(`Email verified for user: ${user.email}`);
+    await this.promoCampaigns?.redeemPending(user.id);
   }
 
   async resendVerificationEmail(email: string): Promise<void> {
@@ -1143,6 +1155,7 @@ export class AuthService {
     user.lockedUntil = null;
     user.lastLoginAt = new Date();
     await this.userRepository.save(user);
+    await this.promoCampaigns?.redeemPending(user.id);
 
     return user;
   }
