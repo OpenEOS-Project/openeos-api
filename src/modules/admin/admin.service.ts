@@ -103,6 +103,12 @@ import {
   stripModeSettings,
 } from '../../common/utils/operating-mode.util';
 
+/** Mitglieder vorhanden, aber keines mit bestaetigter Adresse (`org`). */
+const ORGANIZATION_UNCONFIRMED_SQL = `(
+  EXISTS (SELECT 1 FROM user_organizations m WHERE m.organization_id = org.id)
+  AND NOT EXISTS (SELECT 1 FROM user_organizations m JOIN users mu ON mu.id = m.user_id
+                   WHERE m.organization_id = org.id AND mu.email_verified_at IS NOT NULL))`;
+
 @Injectable()
 export class AdminService {
   private readonly logger = new Logger(AdminService.name);
@@ -137,12 +143,24 @@ export class AdminService {
   // === Organizations ===
 
   async findAllOrganizations(queryDto: QueryOrganizationsDto): Promise<{
-    data: Array<Organization & { closure: OrganizationClosure | null }>;
+    data: Array<
+      Organization & {
+        closure: OrganizationClosure | null;
+        /** Kein Mitglied hat seine E-Mail-Adresse bestaetigt. */
+        emailUnconfirmed: boolean;
+      }
+    >;
     total: number;
     page: number;
     limit: number;
   }> {
-    const { search, page = 1, limit = 20, status = 'active' } = queryDto;
+    const {
+      search,
+      page = 1,
+      limit = 20,
+      status = 'active',
+      emailStatus = 'all',
+    } = queryDto;
 
     const queryBuilder = this.organizationRepository.createQueryBuilder('org');
 
@@ -155,6 +173,11 @@ export class AdminService {
       queryBuilder.andWhere(
         '(org.name ILIKE :search OR org.slug ILIKE :search)',
         { search: `%${search}%` },
+      );
+    }
+    if (emailStatus !== 'all') {
+      queryBuilder.andWhere(
+        `${emailStatus === 'confirmed' ? 'NOT ' : ''}${ORGANIZATION_UNCONFIRMED_SQL}`,
       );
     }
 
@@ -171,12 +194,25 @@ export class AdminService {
           rohdaten.filter((o) => o.deletedAt).map((o) => o.id),
         )
       : new Map<string, OrganizationClosure>();
+    const unconfirmed = await this.unconfirmedAmong(rohdaten.map((o) => o.id));
     const data = rohdaten.map((o) => ({
       ...redigiereAdminOrganisation(o),
       closure: closures.get(o.id) ?? null,
+      emailUnconfirmed: unconfirmed.has(o.id),
     }));
 
     return { data, total, page, limit };
+  }
+
+  private async unconfirmedAmong(ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const rows: { id: string }[] =
+      await this.organizationRepository.manager.query(
+        `SELECT org.id FROM organizations org
+          WHERE org.id = ANY($1::uuid[]) AND ${ORGANIZATION_UNCONFIRMED_SQL}`,
+        [ids],
+      );
+    return new Set(rows.map((row) => row.id));
   }
 
   async getOrganization(orgId: string): Promise<Organization> {
@@ -384,7 +420,13 @@ export class AdminService {
     page: number;
     limit: number;
   }> {
-    const { search, isLocked, page = 1, limit = 20 } = queryDto;
+    const {
+      search,
+      isLocked,
+      page = 1,
+      limit = 20,
+      emailStatus = 'all',
+    } = queryDto;
 
     const queryBuilder = this.userRepository
       .createQueryBuilder('user')
@@ -400,6 +442,11 @@ export class AdminService {
 
     if (isLocked !== undefined) {
       queryBuilder.andWhere('user.isLocked = :isLocked', { isLocked });
+    }
+    if (emailStatus !== 'all') {
+      queryBuilder.andWhere(
+        `user.emailVerifiedAt IS ${emailStatus === 'confirmed' ? 'NOT ' : ''}NULL`,
+      );
     }
 
     const total = await queryBuilder.getCount();

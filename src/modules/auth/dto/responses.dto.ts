@@ -26,6 +26,13 @@ export class UserResponseDto {
   })
   hasPassword: boolean;
 
+  @ApiProperty({
+    example: false,
+    description:
+      'true: Das Passwort der Registrierung ist beim ersten Anmeldelink entfallen und noch kein neues gesetzt. Endet mit einem neuen Passwort oder POST /auth/password-hint/dismiss.',
+  })
+  passwordHint: boolean;
+
   @ApiProperty({ example: '2024-01-15T10:30:00.000Z', nullable: true })
   lastLoginAt: Date | null;
 

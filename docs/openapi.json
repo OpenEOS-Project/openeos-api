@@ -274,7 +274,7 @@
             }
           },
           "400": {
-            "description": "Invalid input data"
+            "description": "Invalid input data. `reason` EMAIL_DOMAIN_WITHOUT_MAIL: the mail domain accepts no mail (hosted only); REGISTRATION_TOO_FAST: submitted within two seconds. Neither depends on existing accounts."
           }
         },
         "summary": "Register a new user",
@@ -632,6 +632,34 @@
           }
         ],
         "summary": "Change password",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/password-hint/dismiss": {
+      "post": {
+        "description": "Clears `passwordHint` of the signed-in user. Setting a password clears it as well.",
+        "operationId": "auth_dismissPasswordHint",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Hint dismissed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "JWT-auth": []
+          }
+        ],
+        "summary": "Dismiss the request to set a new password",
         "tags": [
           "Auth"
         ]
@@ -12802,6 +12830,21 @@
                 "all"
               ]
             }
+          },
+          {
+            "name": "emailStatus",
+            "required": false,
+            "in": "query",
+            "description": "`unconfirmed`: Organisationen, in denen kein Mitglied seine E-Mail-Adresse bestätigt hat, `confirmed`: alle anderen",
+            "schema": {
+              "default": "all",
+              "type": "string",
+              "enum": [
+                "all",
+                "confirmed",
+                "unconfirmed"
+              ]
+            }
           }
         ],
         "responses": {
@@ -13144,6 +13187,21 @@
             "schema": {
               "example": false,
               "type": "boolean"
+            }
+          },
+          {
+            "name": "emailStatus",
+            "required": false,
+            "in": "query",
+            "description": "Benutzer mit bestätigter bzw. unbestätigter E-Mail-Adresse",
+            "schema": {
+              "default": "all",
+              "type": "string",
+              "enum": [
+                "all",
+                "confirmed",
+                "unconfirmed"
+              ]
             }
           },
           {
@@ -20915,6 +20973,7 @@
                 "assistant_imports",
                 "webhook_deliveries",
                 "receipt_links",
+                "unconfirmed_accounts",
                 "organization_inactivity",
                 "organization_purge",
                 "user_accounts",
@@ -23829,6 +23888,15 @@
             "example": "k7mq2xw9hd4p",
             "description": "Code eines Aktionslinks. Wird mit bestätigter Adresse eingelöst; ungültige Codes werden ignoriert, die Antwort bleibt gleich."
           },
+          "remark": {
+            "type": "string",
+            "description": "Leer lassen. Unsichtbares Feld gegen automatische Registrierungen; ist es gefüllt, wird nichts angelegt, die Antwort bleibt gleich."
+          },
+          "formFillMs": {
+            "type": "number",
+            "example": 24000,
+            "description": "Millisekunden vom Öffnen bis zum Absenden des Formulars. Unter 2000 wird die Registrierung mit `REGISTRATION_TOO_FAST` abgelehnt; ohne Angabe entfällt die Prüfung."
+          },
           "acceptTerms": {
             "type": "boolean",
             "example": true,
@@ -23968,6 +24036,11 @@
             "example": true,
             "description": "Konto hat ein Passwort. false: Anmeldung nur per Anmeldelink; Passwort ändern (PATCH /auth/change-password) und E-Mail ändern (POST /users/me/email/change) gehen dann ohne aktuelles Passwort."
           },
+          "passwordHint": {
+            "type": "boolean",
+            "example": false,
+            "description": "true: Das Passwort der Registrierung ist beim ersten Anmeldelink entfallen und noch kein neues gesetzt. Endet mit einem neuen Passwort oder POST /auth/password-hint/dismiss."
+          },
           "lastLoginAt": {
             "type": "object",
             "example": "2024-01-15T10:30:00.000Z",
@@ -23997,6 +24070,7 @@
           "isActive",
           "isSuperAdmin",
           "hasPassword",
+          "passwordHint",
           "lastLoginAt",
           "createdAt",
           "updatedAt",
@@ -24154,6 +24228,11 @@
             "example": true,
             "description": "Konto hat ein Passwort. false: Anmeldung nur per Anmeldelink; Passwort ändern (PATCH /auth/change-password) und E-Mail ändern (POST /users/me/email/change) gehen dann ohne aktuelles Passwort."
           },
+          "passwordHint": {
+            "type": "boolean",
+            "example": false,
+            "description": "true: Das Passwort der Registrierung ist beim ersten Anmeldelink entfallen und noch kein neues gesetzt. Endet mit einem neuen Passwort oder POST /auth/password-hint/dismiss."
+          },
           "lastLoginAt": {
             "type": "object",
             "example": "2024-01-15T10:30:00.000Z",
@@ -24193,6 +24272,7 @@
           "isActive",
           "isSuperAdmin",
           "hasPassword",
+          "passwordHint",
           "lastLoginAt",
           "createdAt",
           "updatedAt",
@@ -30204,6 +30284,7 @@
                 "assistant_imports",
                 "webhook_deliveries",
                 "receipt_links",
+                "unconfirmed_accounts",
                 "organization_inactivity",
                 "organization_purge",
                 "user_accounts",

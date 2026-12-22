@@ -36,6 +36,7 @@ import { StreamableFile } from '@nestjs/common';
 export const SECRET_FIELDS: ReadonlySet<string> = new Set([
   // Benutzer
   'passwordHash',
+  'passwordDroppedAt',
   'passwordResetToken',
   'passwordResetExpiresAt',
   'emailVerificationToken',

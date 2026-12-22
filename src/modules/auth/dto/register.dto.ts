@@ -22,6 +22,8 @@ import {
   MinLength,
   MaxLength,
   Matches,
+  IsInt,
+  Min,
 } from 'class-validator';
 
 /** Steuerzeichen (etwa NUL) kann die Datenbank nicht speichern. */
@@ -143,6 +145,27 @@ export class RegisterDto {
   @IsOptional()
   @Transform(({ value }) => normalizePromoCode(value) ?? undefined)
   promoCode?: string;
+
+  /* Lockfeld: im Formular unsichtbar, nur Skripte fuellen es. Der Name
+     sagt Browsern und Passwortmanagern nichts, sonst fuellten sie es fuer
+     echte Menschen aus. */
+  @ApiPropertyOptional({
+    description:
+      'Leer lassen. Unsichtbares Feld gegen automatische Registrierungen; ist es gefüllt, wird nichts angelegt, die Antwort bleibt gleich.',
+  })
+  @IsOptional()
+  @IsString()
+  remark?: string;
+
+  @ApiPropertyOptional({
+    example: 24000,
+    description:
+      'Millisekunden vom Öffnen bis zum Absenden des Formulars. Unter 2000 wird die Registrierung mit `REGISTRATION_TOO_FAST` abgelehnt; ohne Angabe entfällt die Prüfung.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  formFillMs?: number;
 
   @ApiProperty({
     example: true,

@@ -117,7 +117,11 @@ export class AuthController {
     description: 'Request accepted; further steps by email',
     type: RegisterResponseDto,
   })
-  @ApiResponse({ status: 400, description: 'Invalid input data' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Invalid input data. `reason` EMAIL_DOMAIN_WITHOUT_MAIL: the mail domain accepts no mail (hosted only); REGISTRATION_TOO_FAST: submitted within two seconds. Neither depends on existing accounts.',
+  })
   async register(@Body() registerDto: RegisterDto, @Req() request: Request) {
     const result = await this.authService.register(
       registerDto,
@@ -490,6 +494,24 @@ export class AuthController {
     return {
       message: 'Passwort wurde erfolgreich geändert',
     };
+  }
+
+  @Post('password-hint/dismiss')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({
+    summary: 'Dismiss the request to set a new password',
+    description:
+      'Clears `passwordHint` of the signed-in user. Setting a password clears it as well.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Hint dismissed',
+    type: MessageResponseDto,
+  })
+  async dismissPasswordHint(@CurrentUser() user: User) {
+    await this.authService.dismissPasswordHint(user.id);
+    return { message: 'Hinweis ausgeblendet' };
   }
 
   @Get('me')
@@ -926,7 +948,9 @@ export class AuthController {
     };
   }
 
-  private sanitizeUser(user: User): Partial<User> & { hasPassword: boolean } {
+  private sanitizeUser(
+    user: User,
+  ): Partial<User> & { hasPassword: boolean; passwordHint: boolean } {
     const {
       passwordHash,
       passwordResetToken,
@@ -938,11 +962,17 @@ export class AuthController {
       twoFactorSecretEncrypted,
       twoFactorBackupCodesHash,
       pendingEmailToken,
+      passwordDroppedAt,
       ...sanitized
     } = user;
     /* Konten ohne Passwort (nur Anmeldelink) brauchen beim Aendern von
        Passwort und E-Mail-Adresse kein aktuelles Passwort; die Oberflaeche
        blendet das Feld danach aus. */
-    return { ...sanitized, hasPassword: !!passwordHash };
+    return {
+      ...sanitized,
+      hasPassword: !!passwordHash,
+      // Beim ersten Anmeldelink entfallen und noch kein neues gesetzt.
+      passwordHint: !!passwordDroppedAt && !passwordHash,
+    };
   }
 }

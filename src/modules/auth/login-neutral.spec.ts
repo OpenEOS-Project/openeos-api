@@ -64,6 +64,7 @@ function setup(user: typeof base | null) {
     {
       findOne: jest.fn(() => Promise.resolve(user)),
       save: jest.fn((u: unknown) => Promise.resolve(u)),
+      update: jest.fn(() => Promise.resolve({ affected: 1 })),
     } as never,
     none,
     none,

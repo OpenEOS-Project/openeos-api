@@ -55,6 +55,16 @@ export class QueryOrganizationsDto {
   @IsOptional()
   @IsIn(['active', 'closed', 'all'])
   status?: 'active' | 'closed' | 'all' = 'active';
+
+  @ApiPropertyOptional({
+    enum: ['all', 'confirmed', 'unconfirmed'],
+    default: 'all',
+    description:
+      '`unconfirmed`: Organisationen, in denen kein Mitglied seine E-Mail-Adresse bestätigt hat, `confirmed`: alle anderen',
+  })
+  @IsOptional()
+  @IsIn(['all', 'confirmed', 'unconfirmed'])
+  emailStatus?: 'all' | 'confirmed' | 'unconfirmed' = 'all';
 }
 
 export class QueryUsersDto {
@@ -73,6 +83,15 @@ export class QueryUsersDto {
   @IsOptional()
   @Type(() => Boolean)
   isLocked?: boolean;
+
+  @ApiPropertyOptional({
+    enum: ['all', 'confirmed', 'unconfirmed'],
+    default: 'all',
+    description: 'Benutzer mit bestätigter bzw. unbestätigter E-Mail-Adresse',
+  })
+  @IsOptional()
+  @IsIn(['all', 'confirmed', 'unconfirmed'])
+  emailStatus?: 'all' | 'confirmed' | 'unconfirmed' = 'all';
 
   @ApiPropertyOptional({
     example: 1,

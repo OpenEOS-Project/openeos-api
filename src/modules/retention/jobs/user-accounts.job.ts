@@ -251,6 +251,7 @@ export class UserAccountsJob implements RetentionJob {
           first_name = 'Gelöschtes',
           last_name = 'Konto',
           password_hash = NULL,
+          password_dropped_at = NULL,
           avatar_url = NULL,
           is_active = false,
           email_verification_token = NULL,

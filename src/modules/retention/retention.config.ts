@@ -52,6 +52,12 @@ export interface RetentionConfig {
   inactiveOrganizationMonths: number;
   /** Benutzerkonten ohne Organisation und ohne Anmeldung. */
   inactiveUserMonths: number;
+  /** Unbestaetigte Konten: Tage nach der Registrierung bis zur Erinnerung. */
+  unconfirmedReminderDays: number;
+  /** Unbestaetigte Konten: fruehestens so viele Tage nach der Registrierung. */
+  unconfirmedDeleteDays: number;
+  /** … und fruehestens so viele Tage nach dem Versand der Erinnerung. */
+  unconfirmedNoticeDays: number;
   /** Vorlauf zwischen Ankuendigung und Schliessung bzw. Loeschung. */
   noticeDays: number;
   /** Exportfrist nach dem Loeschen bzw. Schliessen einer Organisation. */
@@ -138,6 +144,9 @@ export function loadRetentionConfig(env: Env = process.env): RetentionConfig {
     contentReportMonths: int(env, 'RETENTION_CONTENT_REPORT_MONTHS', 12),
     inactiveOrganizationMonths: int(env, 'RETENTION_INACTIVE_ORG_MONTHS', 24),
     inactiveUserMonths: int(env, 'RETENTION_INACTIVE_USER_MONTHS', 24),
+    unconfirmedReminderDays: int(env, 'RETENTION_UNCONFIRMED_REMINDER_DAYS', 1),
+    unconfirmedDeleteDays: int(env, 'RETENTION_UNCONFIRMED_DELETE_DAYS', 7, 7),
+    unconfirmedNoticeDays: int(env, 'RETENTION_UNCONFIRMED_NOTICE_DAYS', 6, 6),
     noticeDays: int(
       env,
       'RETENTION_NOTICE_DAYS',

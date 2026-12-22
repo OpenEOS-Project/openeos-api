@@ -86,6 +86,18 @@ export class User extends SoftDeleteEntity {
   })
   passwordHash: string | null;
 
+  /**
+   * Beim ersten Anmeldelink ist das Passwort der Registrierung entfallen
+   * (siehe AuthService.consumeLoginMagicLink). Solange gesetzt, bittet die
+   * Oberflaeche um ein neues; leer nach dem Setzen oder Wegklicken.
+   */
+  @Column({
+    name: 'password_dropped_at',
+    type: 'timestamp with time zone',
+    nullable: true,
+  })
+  passwordDroppedAt: Date | null;
+
   @Column({ name: 'first_name', type: 'varchar', length: 100 })
   firstName: string;
 

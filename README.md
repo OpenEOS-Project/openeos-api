@@ -828,6 +828,36 @@ eigenen Installationen weiterhin nicht: Der Betreiber kontrolliert Server,
 Umgebung (`ALLOW_CASH_WITHOUT_TSE`) und Code, OpenEOS kann das dort nicht
 zusichern.
 
+## Schutz vor automatischen Registrierungen
+
+`POST /auth/register` (nur gehostet) prüft in dieser Reihenfolge, alles vor
+dem Blick in die Konten. Die Antwort verrät also nie, ob es ein Konto gibt.
+Kein Captcha, kein fremder Dienst.
+
+1. **Lockfeld** `remark`: im Formular unsichtbar. Ist es gefüllt, kommt
+   dieselbe 201-Antwort nach derselben Mindestdauer, angelegt und verschickt
+   wird nichts. Im Log steht nur, dass es passiert ist. Der Name sagt Browsern
+   und Passwortmanagern nichts, damit sie das Feld nicht für Menschen füllen.
+2. **Ausfüllzeit** `formFillMs`: unter 2 Sekunden Ablehnung mit
+   `REGISTRATION_TOO_FAST`. Bewusst sichtbar statt still: Trifft es doch einen
+   Menschen, schickt er noch einmal ab und kommt durch. Es zählt die Dauer im
+   Browser, nicht die Uhrzeit, damit eine falsch gestellte Uhr niemanden
+   aussperrt. Fehlt die Angabe (ältere Oberfläche), entfällt die Prüfung.
+3. **Mail-Domain** (`MailDomainService`): Ablehnung mit
+   `EMAIL_DOMAIN_WITHOUT_MAIL`, wenn die Domain nicht existiert, einen Null-MX
+   (RFC 7505) oder nur `localhost` als MX hat oder weder MX noch A/AAAA. Bei
+   Zeitüberschreitung (1 s je Abfrage, 2,5 s insgesamt) oder Fehlern des
+   Namensservers wird die Adresse angenommen. Ergebnisse bleiben eine Stunde
+   im Speicher, Ablehnungen 5 Minuten.
+
+| Variable | Standard |
+|---|---|
+| `REGISTRATION_CHECK_MAIL_DOMAIN` | `true`, bei `DEPLOYMENT_MODE=selfhosted` `false` |
+| `REGISTRATION_MAIL_DOMAIN_EXEMPT` | leer – Domains ohne Prüfung, kommagetrennt; auf Testsystemen `example.com` (hat einen Null-MX) |
+
+Was trotzdem unbestätigt liegen bleibt, räumt der Löschlauf
+`unconfirmed_accounts` weg.
+
 ## Aufbewahrung und Löschung
 
 Das Modul `retention` löscht bzw. anonymisiert personenbezogene Daten nach
@@ -864,6 +894,7 @@ Beginn/Ende, Probelauf und Fehler in `retention_runs` – ohne Inhalte.
 | `assistant_imports` | hochgeladene Speisekarten / Vorschläge | 24 Stunden / 30 Tage (stündlicher Job im Assistenten, hier protokolliert) | löschen |
 | `webhook_deliveries` | Zustellprotokoll der Webhooks (gesendeter Inhalt, ggf. mit Gästeangaben, erste 1 KB der Antwort) | 30 Tage (`WEBHOOKS_DELIVERY_RETENTION_DAYS`; stündlicher Job im Webhook-Modul, hier protokolliert) | löschen |
 | `receipt_links` | Links auf digitale Belege (QR-Code an der Kasse, Beleg-Mail): Prüfwert des Tokens, Bestellungen, Ablaufdatum – keine Gästeangaben | nach Ablauf (Standard 90 Tage, `RECEIPT_LINK_DAYS`) | löschen; der Beleg selbst bleibt als Kassendatum im Steuerarchiv |
+| `unconfirmed_accounts` | Konten aus der Registrierung, deren E-Mail-Adresse nie bestätigt wurde, mit ihrer leeren Organisation, der Newsletter-Einwilligung und dem Nachweis der angenommenen Rechtstexte | eine Erinnerung nach 1 Tag, Löschung frühestens 7 Tage nach der Registrierung und 6 Tage nach dem Versand der Erinnerung | löschen (siehe unten) |
 | `organization_inactivity` | Organisationen ohne Nutzung | Ankündigung nach 24 Monaten, Schließung frühestens 30 Tage später | Mail an die Admins mit Exportlink, dann wie „Organisation löschen“ |
 | `organization_purge` | gelöschte bzw. geschlossene Organisationen | Ankündigung, endgültig nach Exportfrist (30 Tage) und frühestens 30 Tage nach der Ankündigung | Kundendaten löschen; Steuerarchiv, Abrechnungsdaten des Betreibers (auch die eingelöste Aktion, ohne Benutzer) und die Organisation als gesperrte Hülle (Name, Anschrift, Steuernummer) bleiben |
 | `user_accounts` | Benutzerkonten ohne bestehende Organisation | Ankündigung nach 24 Monaten ohne Nutzung, Löschung frühestens 30 Tage später | anonymisieren (Name, E-Mail, Zugangsdaten, Tokens, Avatar), gemerkten Aktionscode löschen |
@@ -877,6 +908,8 @@ Regeln, die für alle Läufe gelten:
   erst gelöscht, wenn die Ankündigung (`retention_notices`) mindestens 30
   Tage alt ist – auch wenn die Organisation schon länger gelöscht war.
   Fristen für Kundendaten lassen sich nicht unter 30 Tage setzen.
+  Ausnahme: nie bestätigte Konten (`unconfirmed_accounts`), weil es dort
+  noch nichts zu exportieren gibt.
 - **Nicht während des Kassenbetriebs**: Eine Organisation mit aktiver
   Cloud-TSE, mit noch abzuholenden TSE-Exporten (35 Tage nach der
   Deaktivierung) oder mit Vorgängen ohne Kassenabschluss wird weder
@@ -896,6 +929,34 @@ Regeln, die für alle Läufe gelten:
   Organisationen, deren Admins ihr Konto mitlöschen lassen, bekommen keine
   eigene Mail: Die Erinnerung zur Kontolöschung nennt sie. Probelauf: nur
   zählen (`remindersDue`).
+
+**Unbestätigte Konten** (`unconfirmed_accounts`):
+
+- Betroffen sind nur Konten aus der Selbstregistrierung (erkennbar am
+  Bestätigungscode), nie bestätigt, nie angemeldet, aktiv und kein
+  Super-Admin. Konten aus der Einrichtung oder von einem Admin sind sofort
+  bestätigt und werden nie angefasst. Selbst gehostet gibt es keine
+  Selbstregistrierung, dort findet der Lauf also nichts.
+- Genau eine Erinnerung je Konto, mit neuem Bestätigungslink und Datum. Der
+  Lauf merkt sie in `retention_notices` vor (eindeutiger Index je Konto) und
+  verschickt sie erst nach dem Commit; parallele Instanzen senden sie nicht
+  doppelt. Lehnt der Mailserver ab, versucht es der nächste Lauf erneut
+  (`remindersFailed`). `remindersUnclear`: vorgemerkt, aber ohne Nachweis des
+  Versands (Absturz dazwischen) – solche Konten bekommen keine zweite Mail und
+  werden nicht gelöscht. Ohne eingerichteten Mailversand ruht der Lauf
+  (`skippedMailDisabled`).
+- Ältere unbestätigte Konten bekommen im ersten echten Lauf die Erinnerung und
+  werden frühestens 6 Tage danach gelöscht.
+- Gelöscht wird nur, wenn Konto und Organisation außer den Zeilen der
+  Registrierung nichts haben. Geprüft wird jede Tabelle, die auf sie verweist
+  (aus dem Datenbankkatalog, also auch künftige). Sonst bleibt beides
+  (`skippedOrganizationInUse`, `skippedAccountInUse`), der Grund steht im Log.
+  Legt die Registrierung künftig weitere Zeilen an, gehören deren Tabellen in
+  `SIGNUP_TABLES`.
+- Bestätigen oder anmelden hebt die Löschung bis zuletzt auf; der Lauf sperrt
+  die Zeile des Kontos vor der letzten Prüfung.
+- Einladungen anderer Organisationen an dieselbe Adresse, Bedienungen,
+  Helferanmeldungen und Newsletter-Anmeldungen der Website bleiben.
 
 **Probelauf.** `RETENTION_DRY_RUN=true` führt jeden Lauf vollständig aus
 und rollt ihn am Ende zurück: Die Zahlen im Protokoll stimmen, geändert
@@ -1045,6 +1106,7 @@ Der Super-Admin sieht sie mit den übrigen Läufen und Einzellöschungen unter
 | `RETENTION_WITHDRAWAL_MONTHS` (Widerrufe von Shop-Bestellungen nach dem Eingang) | 36 |
 | `RETENTION_CONTENT_REPORT_MONTHS` (Inhaltsmeldungen nach dem Abschluss) | 12 |
 | `RETENTION_INACTIVE_ORG_MONTHS` / `RETENTION_INACTIVE_USER_MONTHS` | 24 / 24 |
+| `RETENTION_UNCONFIRMED_REMINDER_DAYS` / `RETENTION_UNCONFIRMED_DELETE_DAYS` / `RETENTION_UNCONFIRMED_NOTICE_DAYS` | 1 / 7 (min. 7) / 6 (min. 6) – unbestätigte Konten: Erinnerung und Löschung nach der Registrierung; Abstand zwischen Erinnerung und Löschung |
 | `RETENTION_NOTICE_DAYS` / `RETENTION_EXPORT_PERIOD_DAYS` | 30 / 30 (min. 30) |
 | `RETENTION_FISCAL_ARCHIVE_YEARS` / `RETENTION_RUN_LOG_YEARS` | 10 (min. 10) / 3 |
 
