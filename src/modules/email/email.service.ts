@@ -114,6 +114,11 @@ export class EmailService {
     }
   }
 
+  /** Mailversand eingeschaltet und vollstaendig eingerichtet? */
+  get canSend(): boolean {
+    return this.isEnabled && this.transporter !== null;
+  }
+
   private initializeTransporter(): void {
     const host = this.configService.get<string>('email.host');
     const port = this.configService.get<number>('email.port') || 587;

@@ -27,6 +27,7 @@ import { WaiterDataJob } from './jobs/waiter-data.job';
 import { OrganizationInactivityJob } from './jobs/organization-inactivity.job';
 import { OrganizationPurgeJob } from './jobs/organization-purge.job';
 import { SupportMessagesJob } from './jobs/support-messages.job';
+import { UnconfirmedAccountsJob } from './jobs/unconfirmed-accounts.job';
 import { UserAccountsJob } from './jobs/user-accounts.job';
 import { AccountDeletionController } from './account-deletion.controller';
 import { AccountDeletionService } from './account-deletion.service';
@@ -90,6 +91,7 @@ import { RETENTION_JOBS, type RetentionJob } from './retention.types';
           new AssistantImportsJob(menuImports),
           new WebhookDeliveriesJob(webhookDeliveries),
           new ReceiptLinksJob(),
+          new UnconfirmedAccountsJob(notices),
           new OrganizationInactivityJob(notices),
           new OrganizationPurgeJob(notices, options),
           new UserAccountsJob(notices, options),

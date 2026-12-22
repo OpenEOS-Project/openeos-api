@@ -20,6 +20,7 @@ export const RETENTION_CATEGORIES = [
   'assistant_imports',
   'webhook_deliveries',
   'receipt_links',
+  'unconfirmed_accounts',
   'organization_inactivity',
   'organization_purge',
   'user_accounts',

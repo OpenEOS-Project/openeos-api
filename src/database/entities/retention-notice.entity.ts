@@ -17,17 +17,22 @@ export type RetentionNoticeSubject = 'organization' | 'user';
  * - `account_deletion`: Benutzer hat sein Konto geloescht und war einziges
  *   Mitglied einer Organisation; das Konto wird mit ihr endgueltig
  *   geloescht (`details.organizationIds`)
+ * - `unconfirmed_account`: Adresse nach der Registrierung nie bestaetigt,
+ *   Erinnerung mit Loeschtermin; je Konto genau eine Zeile (eindeutiger
+ *   Index). `recipient_count = 0`: vorgemerkt, aber nicht verschickt
  */
 export type RetentionNoticeKind =
   | 'organization_inactivity'
   | 'organization_deletion'
   | 'user_inactivity'
-  | 'account_deletion';
+  | 'account_deletion'
+  | 'unconfirmed_account';
 
 /**
  * Ankuendigung vor einer Schliessung oder endgueltigen Loeschung. Ohne
  * eine mindestens 30 Tage alte Ankuendigung (mit Exportangebot) loescht
- * kein Lauf eine Organisation oder ein Konto.
+ * kein Lauf eine Organisation oder ein Konto (kuerzer nur bei nie
+ * bestaetigten Konten, die noch keine Daten haben).
  */
 @Entity('retention_notices')
 @Index(['subjectType', 'subjectId'])

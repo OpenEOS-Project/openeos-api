@@ -16,6 +16,25 @@ import type { ChangelogEintrag, ChangelogVersionsArt } from './changelog.types';
  */
 export const CHANGELOG: ChangelogEintrag[] = [
   // ---------------------------------------------------------------------
+  // Registrierung: Tippfehler, unbestaetigte Konten, neues Passwort
+  // ---------------------------------------------------------------------
+  {
+    datum: '2026-12-23',
+    art: 'verbessert',
+    titel: {
+      de: 'Registrierung: Tippfehler in der Adresse fallen sofort auf',
+      en: 'Sign-up: typos in the address show up right away',
+    },
+    kurz: {
+      de: 'Kommen unter der eingegebenen E-Mail-Adresse keine Mails an, sagt dir das Formular gleich Bescheid. Konten, die niemand bestätigt, löschen wir nach etwa einer Woche.',
+      en: 'If the email address you enter cannot receive mail, the form tells you right away. Accounts that nobody confirms are deleted after about a week.',
+    },
+    text: {
+      de: 'Bestätigst du dein neues Konto nicht, erinnern wir dich nach einem Tag einmal per E-Mail, mit neuem Link und dem Datum der Löschung. Danach kannst du dich jederzeit neu registrieren. Meldest du dich in einem unbestätigten Konto zuerst über einen Anmeldelink an, gilt das Passwort aus der Registrierung nicht mehr. Darauf weist dich OpenEOS jetzt hin und führt dich direkt zu der Stelle, an der du ein neues festlegst.',
+      en: 'If you do not confirm your new account, we remind you once by email after a day, with a new link and the date of deletion. After that you can register again at any time. If you first sign in to an unconfirmed account with a login link, the password from the registration no longer works. OpenEOS now tells you so and takes you straight to where you set a new one.',
+    },
+  },
+  // ---------------------------------------------------------------------
   // Eine Meldung bei fehlgeschlagener Anmeldung
   // ---------------------------------------------------------------------
   {

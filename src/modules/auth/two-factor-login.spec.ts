@@ -178,6 +178,7 @@ describe('Trusted devices after a password change', () => {
     const users = {
       findOne: () => Promise.resolve(userRow),
       save: (u: unknown) => Promise.resolve(u),
+      update: () => Promise.resolve({ affected: 1 }),
     };
     const refreshTokens = {
       createQueryBuilder: () => {

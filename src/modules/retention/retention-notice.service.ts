@@ -33,6 +33,11 @@ export class RetentionNoticeService {
     return this.emailService.appUrl;
   }
 
+  /** Verlassen Mails das System? Sonst zaehlt keine Ankuendigung als verschickt. */
+  get canSend(): boolean {
+    return this.emailService.canSend;
+  }
+
   /** Administratoren einer Organisation (auch einer geloeschten). */
   async organizationRecipients(
     manager: EntityManager,

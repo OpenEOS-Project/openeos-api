@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, IsNull } from 'typeorm';
+import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { CACHE_MANAGER, Cache } from '@nestjs/cache-manager';
 import { gesperrterTokenSchluessel } from './token-blocklist';
 import * as bcrypt from 'bcrypt';
@@ -60,6 +61,7 @@ import {
 } from '../../common/rate-limit/target-limit.service';
 import { LoginBackoffService } from './login-backoff.service';
 import { PromoCampaignsService } from '../promo-campaigns/promo-campaigns.service';
+import { MailDomainService } from '../../common/mail-domain/mail-domain.service';
 
 /** Woher eine Anmeldung kam — fuer die Sitzungsliste. */
 export interface SessionClient {
@@ -90,6 +92,10 @@ const BCRYPT_ROUNDS = 12;
 /* Mindestdauer einer Registrierung: Suche, Organisation und Nachweise fallen
    darin nicht auf. Liegt ueber der ueblichen Dauer samt Passwort-Hash. */
 const REGISTER_MIN_DURATION_MS = 1000;
+/* Schneller fuellt niemand vier Schritte und zwei Pflichthaken aus, auch
+   nicht mit einem Passwortmanager. Bewusst niedrig: Trifft es doch einen
+   Menschen, bekommt er eine Meldung und schickt noch einmal ab. */
+const REGISTER_MIN_FILL_MS = 2000;
 /* organizations.slug fasst 100 Zeichen; Rest fuer den angehaengten Zaehler. */
 const SLUG_BASE_MAX_LENGTH = 90;
 const REFRESH_TOKEN_EXPIRY_DAYS = 7;
@@ -145,6 +151,9 @@ export class AuthService {
     /* Bei der Registrierung mitgegebene Aktion (Partner-Link). */
     @Optional()
     private readonly promoCampaigns?: PromoCampaignsService,
+    /* Empfaengt die Mail-Domain ueberhaupt E-Mails? */
+    @Optional()
+    private readonly mailDomains?: MailDomainService,
   ) {}
 
   /** Liegt ein Mailvorgang fuer diese Adresse noch in der Grenze? */
@@ -182,6 +191,13 @@ export class AuthService {
    * laufen nach der Antwort, Fehler dabei stehen im Log; beide Wege dauern
    * mindestens REGISTER_MIN_DURATION_MS. Unter hoher Last kann eine neue
    * Registrierung trotzdem etwas laenger brauchen.
+   *
+   * Gegen automatische Registrierungen, alles vor dem Blick in die Konten:
+   * - Lockfeld gefuellt: gleiche Antwort, aber nichts angelegt oder
+   *   verschickt. Menschen sehen das Feld nicht.
+   * - Zu schnell: sichtbare Ablehnung statt stillem Verwerfen, weil das
+   *   auch einen Menschen treffen koennte; der zweite Versuch geht durch.
+   * - Mail-Domain ohne Empfang: Ablehnung mit Hinweis am Adressfeld.
    */
   async register(
     registerDto: RegisterDto,
@@ -222,6 +238,37 @@ export class AuthService {
     const minDuration = new Promise((resolve) =>
       setTimeout(resolve, REGISTER_MIN_DURATION_MS),
     );
+
+    if (registerDto.remark?.trim()) {
+      this.logger.log('Registration dropped: hidden field was filled');
+      await minDuration;
+      return { requiresEmailVerification: true, magicLinkSent: !password };
+    }
+    if (
+      registerDto.formFillMs !== undefined &&
+      registerDto.formFillMs < REGISTER_MIN_FILL_MS
+    ) {
+      this.logger.log('Registration refused: form submitted too fast');
+      throw new BadRequestException({
+        code: ErrorCodes.VALIDATION_ERROR,
+        reason: ErrorReasons.REGISTRATION_TOO_FAST,
+        message:
+          'Das ging sehr schnell. Bitte warte einen Moment und schick das Formular noch einmal ab.',
+      });
+    }
+    if (await this.mailDomains?.refuses(email)) {
+      this.logger.log('Registration refused: mail domain accepts no mail');
+      const message =
+        'Unter dieser Domain kommen keine E-Mails an. Prüfe die Schreibweise nach dem @ oder nimm eine andere Adresse.';
+      throw new BadRequestException({
+        code: ErrorCodes.VALIDATION_ERROR,
+        reason: ErrorReasons.EMAIL_DOMAIN_WITHOUT_MAIL,
+        message,
+        details: [
+          { field: 'email', code: 'EMAIL_DOMAIN_WITHOUT_MAIL', message },
+        ],
+      });
+    }
 
     /* Ohne Passwort bleibt die Spalte leer — das Konto laeuft dann ueber
        Anmeldelinks. */
@@ -515,7 +562,11 @@ export class AuthService {
     user.emailVerificationExpiresAt = new Date(
       Date.now() + EMAIL_VERIFICATION_EXPIRY_HOURS * 60 * 60 * 1000,
     );
-    await this.userRepository.save(user);
+    const stored = await this.updateExisting(user, {
+      emailVerificationToken: user.emailVerificationToken,
+      emailVerificationExpiresAt: user.emailVerificationExpiresAt,
+    });
+    if (!stored) return;
 
     const appUrl =
       this.configService.get<string>('APP_URL') || 'http://localhost:3000';
@@ -525,6 +576,20 @@ export class AuthService {
       firstName: user.firstName,
       verifyUrl,
     });
+  }
+
+  /**
+   * Aendert ein geladenes Konto, legt aber nie eins an. `save()` wuerde ein
+   * inzwischen geloeschtes, unbestaetigtes Konto (Loeschlauf
+   * `unconfirmed_accounts`) wieder einfuegen. `false`: es ist weg.
+   */
+  private async updateExisting(
+    user: User,
+    changes: QueryDeepPartialEntity<User>,
+  ): Promise<boolean> {
+    const result = await this.userRepository.update({ id: user.id }, changes);
+    Object.assign(user, changes);
+    return !!result.affected;
   }
 
   async verifyEmail(token: string): Promise<void> {
@@ -553,10 +618,18 @@ export class AuthService {
       });
     }
 
-    user.emailVerifiedAt = new Date();
-    user.emailVerificationToken = null;
-    user.emailVerificationExpiresAt = null;
-    await this.userRepository.save(user);
+    const confirmed = await this.updateExisting(user, {
+      emailVerifiedAt: new Date(),
+      emailVerificationToken: null,
+      emailVerificationExpiresAt: null,
+    });
+    if (!confirmed) {
+      throw new BadRequestException({
+        code: ErrorCodes.INVALID_TOKEN,
+        reason: ErrorReasons.VERIFICATION_LINK_INVALID,
+        message: 'Ungültiger oder abgelaufener Bestätigungslink',
+      });
+    }
 
     this.logger.log(`Email verified for user: ${user.email}`);
     await this.promoCampaigns?.redeemPending(user.id);
@@ -674,7 +747,10 @@ export class AuthService {
       this.logger.warn(`Password login locked for user ${user.id}`);
     }
 
-    await this.userRepository.save(user);
+    await this.updateExisting(user, {
+      failedLoginAttempts: user.failedLoginAttempts,
+      lockedUntil: user.lockedUntil,
+    });
 
     if (accountLocked || backoffMs > 0) {
       const minutes = accountLocked
@@ -891,7 +967,11 @@ export class AuthService {
     user.passwordResetExpiresAt = new Date(
       Date.now() + PASSWORD_RESET_EXPIRY_HOURS * 60 * 60 * 1000,
     );
-    await this.userRepository.save(user);
+    const stored = await this.updateExisting(user, {
+      passwordResetToken: user.passwordResetToken,
+      passwordResetExpiresAt: user.passwordResetExpiresAt,
+    });
+    if (!stored) return;
 
     const appUrl =
       this.configService.get<string>('APP_URL') || 'http://localhost:3000';
@@ -942,12 +1022,14 @@ export class AuthService {
     }
 
     // Update password
-    user.passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    user.passwordResetToken = null;
-    user.passwordResetExpiresAt = null;
-    user.failedLoginAttempts = 0;
-    user.lockedUntil = null;
-    await this.userRepository.save(user);
+    await this.updateExisting(user, {
+      passwordHash: await bcrypt.hash(password, BCRYPT_ROUNDS),
+      passwordDroppedAt: null,
+      passwordResetToken: null,
+      passwordResetExpiresAt: null,
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+    });
 
     // Revoke all refresh tokens
     await this.refreshTokenRepository
@@ -994,6 +1076,7 @@ export class AuthService {
 
     // Update password
     user.passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+    user.passwordDroppedAt = null;
     await this.userRepository.save(user);
     await this.twoFactorService.revokeTrustedDevices(user.id);
 
@@ -1008,6 +1091,14 @@ export class AuthService {
     await others.execute();
 
     this.logger.log(`Password changed for user: ${user.email}`);
+  }
+
+  /** Hinweis „Bitte lege ein neues Passwort fest“ weggeklickt. */
+  async dismissPasswordHint(userId: string): Promise<void> {
+    await this.userRepository.update(
+      { id: userId },
+      { passwordDroppedAt: null },
+    );
   }
 
   async getCurrentUser(userId: string): Promise<User> {
@@ -1126,25 +1217,29 @@ export class AuthService {
     /* Wer den Link aus dem Postfach geholt hat, hat die Adresse belegt —
        genau das, was die Bestaetigungsmail sonst prueft. Ein zweiter
        Nachweis waere eine Huerde ohne Erkenntnisgewinn. */
+    const changes: QueryDeepPartialEntity<User> = {
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+      lastLoginAt: new Date(),
+    };
     if (!user.emailVerifiedAt) {
-      user.emailVerifiedAt = new Date();
-      user.emailVerificationToken = null;
-      user.emailVerificationExpiresAt = null;
+      changes.emailVerifiedAt = new Date();
+      changes.emailVerificationToken = null;
+      changes.emailVerificationExpiresAt = null;
       /* Das Passwort stammt aus der Zeit vor dem Nachweis und kann von
          jemand anderem gesetzt sein, der die fremde Adresse registriert
          hat. Bliebe es, kaeme er ab jetzt damit in das Konto. Also weg
-         damit; ein neues setzt die Person ueber „Passwort vergessen“. */
+         damit; `passwordDroppedAt` laesst die Oberflaeche um ein neues
+         bitten. */
       if (user.passwordHash) {
-        user.passwordHash = null;
+        changes.passwordHash = null;
+        changes.passwordDroppedAt = new Date();
         this.logger.log(
           `Unverified password dropped on first login link for user ${user.id}`,
         );
       }
     }
-    user.failedLoginAttempts = 0;
-    user.lockedUntil = null;
-    user.lastLoginAt = new Date();
-    await this.userRepository.save(user);
+    if (!(await this.updateExisting(user, changes))) throw ungueltig();
     await this.promoCampaigns?.redeemPending(user.id);
 
     return user;

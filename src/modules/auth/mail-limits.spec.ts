@@ -19,6 +19,7 @@ function setup(user: Record<string, unknown>) {
   const userRepository = {
     findOne: jest.fn(() => Promise.resolve({ ...user })),
     save: jest.fn((u: unknown) => Promise.resolve(u)),
+    update: jest.fn(() => Promise.resolve({ affected: 1 })),
   };
   const magicLinks = {
     update: jest.fn(() => Promise.resolve({})),

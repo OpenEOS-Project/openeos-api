@@ -99,6 +99,22 @@ export default () => ({
         'true',
   },
 
+  registration: {
+    // Vor dem Anlegen eines Kontos pruefen, ob die Mail-Domain ueberhaupt
+    // E-Mails empfaengt (MailDomainService). Eigenstaendig aus: dort kann
+    // der Server ohne Internet laufen.
+    checkMailDomain: process.env.REGISTRATION_CHECK_MAIL_DOMAIN?.trim()
+      ? process.env.REGISTRATION_CHECK_MAIL_DOMAIN.trim().toLowerCase() ===
+        'true'
+      : !IS_SELF_HOSTED,
+    // Domains ohne Pruefung, kommagetrennt. Fuer Testsysteme, die mit
+    // example.com arbeiten (hat einen Null-MX).
+    mailDomainExempt: (process.env.REGISTRATION_MAIL_DOMAIN_EXEMPT ?? '')
+      .split(',')
+      .map((domain) => domain.trim().toLowerCase())
+      .filter(Boolean),
+  },
+
   platform: {
     // Impressum und Datenschutz des Plattformbetreibers. Shop und
     // Helferseiten zeigen sie klein unter den Angaben des Vereins

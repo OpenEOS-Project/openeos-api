@@ -11,8 +11,8 @@ import {
 } from '../email/email-template';
 
 /** Datum fuer Mails, z. B. „4. Dezember 2026“ (Europe/Berlin). */
-export function formatDate(date: Date): string {
-  return new Intl.DateTimeFormat('de-DE', {
+export function formatDate(date: Date, locale: 'de' | 'en' = 'de'): string {
+  return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'de-DE', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
@@ -362,6 +362,63 @@ export function userInactivityMail(o: {
     ),
   });
   const text = [intro, '', keep, `Anmelden: ${loginUrl}`].join('\n');
+  return { subject, html, text };
+}
+
+/** Erinnerung: Adresse nach der Registrierung noch nicht bestaetigt. */
+export function unconfirmedAccountMail(o: {
+  to: string;
+  appUrl: string;
+  locale: 'de' | 'en';
+  token: string;
+  registeredAt: Date;
+  dueAt: Date;
+}): RetentionMail {
+  const en = o.locale === 'en';
+  const registered = formatDate(o.registeredAt, o.locale);
+  const due = formatDate(o.dueAt, o.locale);
+  const url = `${o.appUrl}${en ? '/en' : ''}/verify-email?token=${o.token}`;
+  const subject = en
+    ? 'Please confirm your OpenEOS account'
+    : 'Bitte bestätige dein OpenEOS-Konto';
+  const intro = en
+    ? `On ${registered} an OpenEOS account was created with this address. It is not confirmed yet.`
+    : `Am ${registered} wurde mit dieser Adresse ein OpenEOS-Konto angelegt. Es ist noch nicht bestätigt.`;
+  const deadline = en
+    ? `Without confirmation we delete the account and everything stored with it on or after ${due}. After that you can register again at any time.`
+    : `Ohne Bestätigung löschen wir das Konto mit allen Angaben dazu ab dem ${due}. Danach kannst du dich jederzeit neu registrieren.`;
+  const ignoreTitle = en ? 'Not you?' : 'Das warst du nicht?';
+  const ignore = en
+    ? 'Then you don’t have to do anything. The account is deleted automatically and this is our only reminder.'
+    : 'Dann musst du nichts tun. Das Konto wird automatisch gelöscht, und wir erinnern dich nur dieses eine Mal.';
+  const button = en ? 'Confirm email address' : 'E-Mail-Adresse bestätigen';
+  const html = rahmen({
+    kontext: en ? 'Account' : 'Konto',
+    titel: `OpenEOS — ${subject}`,
+    preheader: en
+      ? `Without confirmation the account is deleted on or after ${due}`
+      : `Ohne Bestätigung wird das Konto ab dem ${due} gelöscht`,
+    empfaenger: o.to,
+    appUrl: o.appUrl,
+    sprache: o.locale,
+    inhalt: stapeln(
+      ueberschrift(subject),
+      absatz(intro),
+      knopf(url, button),
+      ersatzlink(url, o.locale),
+      absatz(deadline),
+      hinweis(ignoreTitle, ignore),
+    ),
+  });
+  const text = [
+    intro,
+    '',
+    `${button}: ${url}`,
+    '',
+    deadline,
+    '',
+    `${ignoreTitle} ${ignore}`,
+  ].join('\n');
   return { subject, html, text };
 }
 

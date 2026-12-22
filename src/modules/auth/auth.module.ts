@@ -10,6 +10,7 @@ import { TwoFactorService } from './two-factor.service';
 import { JwtStrategy, LocalStrategy } from './strategies';
 import { EncryptionService } from '../../common/services/encryption.service';
 import { OrganizationViewModule } from '../organizations/organization-view.module';
+import { MailDomainService } from '../../common/mail-domain/mail-domain.service';
 import { LegalModule } from '../legal/legal.module';
 import { PromoCampaignsModule } from '../promo-campaigns/promo-campaigns.module';
 import {
@@ -61,6 +62,7 @@ import {
     JwtStrategy,
     LocalStrategy,
     LoginBackoffService,
+    MailDomainService,
   ],
   exports: [AuthService, TwoFactorService, JwtModule],
 })
