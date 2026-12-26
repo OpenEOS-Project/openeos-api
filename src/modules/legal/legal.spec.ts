@@ -115,7 +115,7 @@ describe('initial version (baseline)', () => {
       expect(reacceptanceNeeded(builtIn, doc, '2026-11-18')).toBe(true);
       expect(reacceptanceNeeded(builtIn, doc, '2026-12-18')).toBe(false);
     }
-    expect(builtIn.versions.privacy).toBe('2026-12-18');
+    expect(builtIn.versions.privacy).toBe('2026-12-27');
     expect(builtIn.versions.imprint).toBe('2026-11-18');
   });
 
